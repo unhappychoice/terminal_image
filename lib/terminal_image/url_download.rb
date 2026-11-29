@@ -41,18 +41,32 @@ module TerminalImage
       def receive(uri, file)
         Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == 'https', max_retries: 0) do |http|
           request = Net::HTTP::Get.new(uri.request_uri, 'Accept-Encoding' => 'identity')
-          http.request(request) { |response| write_body(response, file) }
+          http.request(request) { |response| write_body(response, file, http) }
         end
       end
 
-      def write_body(response, file)
+      def write_body(response, file, http)
         check_size(response.content_length.to_i)
         bytes = 0
-        response.read_body do |chunk|
+        read_chunks(response, http) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
           file.write(chunk)
         end
+      end
+
+      def read_chunks(response, http)
+        size_error = nil
+        response.read_body do |chunk|
+          yield chunk
+        rescue ImageTooLarge => e
+          size_error = e
+          http.finish
+          raise
+        end
+      ensure
+        # Net::HTTP can read the chunk terminator while unwinding the body callback.
+        raise size_error, cause: nil if size_error
       end
 
       def check_size(bytes)

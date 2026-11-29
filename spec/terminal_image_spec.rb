@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'io/wait'
+require 'socket'
 require 'terminal_image'
 
 RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
@@ -22,6 +24,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     before do
       allow(Net::HTTP).to receive(:start).with('example.com', 80, use_ssl: false, max_retries: 0).and_yield(http)
+      allow(http).to receive(:finish)
       allow(http).to receive(:request).and_yield(response).and_return(response)
       allow(response).to receive(:read_body).and_yield(image)
       stub_const('TerminalImage::URLDownload::MAX_BYTES', image.bytesize)
@@ -64,6 +67,36 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     it 'removes the temporary file when rendering fails' do
       allow(TerminalImage).to receive(:encode).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
+    end
+  end
+
+  describe 'stalled chunked URL downloads' do
+    %i[show_url encode_url].each do |method|
+      it "closes the connection and preserves ImageTooLarge from #{method}" do
+        stub_const('TerminalImage::URLDownload::MAX_BYTES', 3)
+        allow(Net::HTTP).to receive(:start).and_wrap_original do |start, host, port, **options, &block|
+          start.call(host, port, nil, **options, read_timeout: 0.5, &block)
+        end
+        expect(TerminalImage).not_to receive(:encode)
+
+        TCPServer.open('127.0.0.1', 0) do |server|
+          socket = nil
+          peer = Thread.new do
+            socket = server.accept
+            socket.each_line { |line| break if line == "\r\n" }
+            socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n1234")
+          end
+          url = "http://127.0.0.1:#{server.addr[1]}/sample.png"
+
+          expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+          peer.value
+          expect(socket.wait_readable(1)).to be_truthy
+          expect(socket.read(1)).to be_nil
+        ensure
+          peer&.kill&.join
+          socket&.close
+        end
+      end
     end
   end
 
@@ -112,6 +145,24 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   describe '#encode_url' do
     include_context 'with an image URL'
     include_examples 'a bounded URL renderer', :encode_url
+
+    it 'rejects URL userinfo before connecting' do
+      expect(Net::HTTP).not_to receive(:start)
+
+      expect { TerminalImage.encode_url('http://user@example.com/sample.png') }
+        .to raise_error(ArgumentError, /without userinfo/)
+    end
+
+    it 'rejects a redirect from HTTPS to HTTP before connecting to the target' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = url
+      allow(redirect).to receive(:read_body)
+      expect(Net::HTTP).to receive(:start).with('example.com', 443, use_ssl: true, max_retries: 0).and_yield(http)
+      expect(http).to receive(:request).once.and_yield(redirect).and_return(redirect)
+
+      expect { TerminalImage.encode_url('https://example.com/sample.png') }
+        .to raise_error(ArgumentError, 'HTTPS to HTTP redirect is forbidden')
+    end
 
     it 'follows a relative redirect and renders only the final response' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
