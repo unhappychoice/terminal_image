@@ -131,12 +131,6 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
-      it 'does not call ImageMagick for PNG' do
-        allow(Open3).to receive(:capture3)
-        TerminalImage.encode(file)
-        expect(Open3).not_to have_received(:capture3)
-      end
-
       it 'raises for other formats when ImageMagick is not installed' do
         expect { TerminalImage.encode(File.open('spec/files/sample.gif')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
@@ -159,6 +153,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       def stub_commands(*available, image_magick: available)
         allow(TerminalImage).to receive(:which) { |cmd| available.include?(cmd) ? "/usr/bin/#{cmd}" : nil }
         allow(TerminalImage::PngConverter).to receive(:image_magick?) { |cmd| image_magick.include?(cmd) }
+      end
+
+      it 'encodes PNG as ANSI without probing or invoking ImageMagick' do
+        stub_commands('magick')
+        allow(TerminalImage::PngConverter).to receive(:convert).and_return(StringIO.new(png))
+
+        expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
+        expect(TerminalImage::PngConverter).not_to have_received(:image_magick?)
+        expect(TerminalImage::PngConverter).not_to have_received(:convert)
       end
 
       it 'converts the first frame to PNG with magick' do
