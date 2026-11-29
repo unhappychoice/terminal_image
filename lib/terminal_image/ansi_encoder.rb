@@ -19,7 +19,7 @@ module TerminalImage
         ensure_within_pixel_limit(*png_dimensions(file))
         file.rewind
         image = fit_to_width(ChunkyPNG::Image.from_io(file), width)
-        row_pairs(image).map { |top, bottom| encode_line(top, bottom) }.join("\n")
+        encode_rows(image)
       end
 
       def terminal_width
@@ -52,10 +52,15 @@ module TerminalImage
         image.resample_nearest_neighbor(width, height)
       end
 
-      def row_pairs(image)
-        (0...image.height).step(2).map do |y|
-          [image.row(y), y + 1 < image.height ? image.row(y + 1) : []]
+      def encode_rows(image)
+        output = +''
+        (0...image.height).step(2) do |y|
+          top = image.row(y)
+          bottom = y + 1 < image.height ? image.row(y + 1) : []
+          output << "\n" if y.positive?
+          output << encode_line(top, bottom)
         end
+        output
       end
 
       def encode_line(top, bottom)
