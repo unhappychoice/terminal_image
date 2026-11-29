@@ -19,6 +19,9 @@ jobs:
         run: bundle exec rubocop lib
   test:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     services:
       redis:
         image: redis
@@ -47,6 +50,11 @@ jobs:
       - name: Run test
         env:
           COVERAGE: true
-          CODECOV_TOKEN: d3d0fd4f-db2c-439b-9331-8e1d992813ad
           AWS_REGION: ap-northeast-1
         run: bundle exec rspec
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          use_oidc: true
+          files: coverage/coverage.xml
+          disable_search: true
