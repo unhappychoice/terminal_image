@@ -150,9 +150,25 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
       before { allow(TerminalImage::PngConverter).to receive(:pipe) { [png, status] } }
 
+      around do |example|
+        Dir.mktmpdir do |directory|
+          @bin = directory
+          example.run
+        end
+      end
+
       def stub_commands(*available, image_magick: available)
-        allow(TerminalImage).to receive(:which) { |cmd| available.include?(cmd) ? "/usr/bin/#{cmd}" : nil }
-        allow(TerminalImage::PngConverter).to receive(:image_magick?) { |cmd| image_magick.include?(cmd) }
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with('PATH').and_return(@bin)
+        available.each { |cmd| create_command(cmd) }
+        allow(TerminalImage::PngConverter).to receive(:image_magick?) { |path| image_magick.include?(File.basename(path)) }
+      end
+
+      def create_command(name)
+        path = File.join(@bin, name)
+        File.write(path, '')
+        File.chmod(0o755, path)
+        path
       end
 
       it 'encodes PNG as ANSI without probing or invoking ImageMagick' do
@@ -168,13 +184,56 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         stub_commands('magick', 'convert')
         expect(TerminalImage.encode(gif)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with(['magick', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+          .with([File.join(@bin, 'magick'), *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
       end
 
       it 'falls back to convert without magick' do
         stub_commands('convert')
         TerminalImage.encode(gif)
-        expect(TerminalImage::PngConverter).to have_received(:pipe).with(['convert', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([File.join(@bin, 'convert'), *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+      end
+
+      it 'probes ImageMagick once and converts every render' do
+        stub_commands('magick')
+        allow(TerminalImage::PngConverter).to receive(:image_magick?).and_call_original
+        allow(Open3).to receive(:capture2e).with(File.join(@bin, 'magick'), '-version').and_return(['ImageMagick', status])
+
+        2.times { TerminalImage.encode(gif) }
+
+        expect(Open3).to have_received(:capture2e).once
+        expect(TerminalImage::PngConverter).to have_received(:pipe).twice
+      end
+
+      it 'validates the executable selected after PATH changes' do
+        stub_commands('magick')
+        first = File.join(@bin, 'magick')
+        TerminalImage.encode(gif)
+
+        Dir.mktmpdir do |directory|
+          allow(ENV).to receive(:[]).with('PATH').and_return(directory)
+          second = File.join(directory, 'magick')
+          File.rename(first, second)
+          TerminalImage.encode(gif)
+
+          expect(TerminalImage::PngConverter).to have_received(:image_magick?).with(first).once
+          expect(TerminalImage::PngConverter).to have_received(:image_magick?).with(second).once
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([second, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+        end
+      end
+
+      it 'revalidates an executable modified in place and rejects an unrelated convert' do
+        stub_commands('convert')
+        path = File.join(@bin, 'convert')
+        TerminalImage.encode(gif)
+
+        File.write(path, 'different executable')
+        allow(TerminalImage::PngConverter).to receive(:image_magick?).with(path).and_return(false)
+
+        2.times { expect { TerminalImage.encode(gif) }.to raise_error(TerminalImage::UnsupportedFormat) }
+        expect(TerminalImage::PngConverter).to have_received(:image_magick?).with(path).twice
+        expect(TerminalImage::PngConverter).to have_received(:pipe).once
       end
 
       it 'ignores a convert command that is not ImageMagick' do

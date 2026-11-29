@@ -13,6 +13,11 @@ module TerminalImage
   class UnsupportedFormat < UnsupportedTerminal; end
   class ImageTooLarge < UnsupportedTerminal; end
 
+  IMAGE_MAGICK_VALIDATION_LOCK = Mutex.new
+  private_constant :IMAGE_MAGICK_VALIDATION_LOCK
+
+  @image_magick_validations = {}
+
   class << self
     def show_url(url)
       with_downloaded_image(url) { |file| TerminalImage.show(file) }
@@ -73,7 +78,33 @@ module TerminalImage
     end
 
     def image_magick_command
-      PngConverter::COMMANDS.find { |cmd| which(cmd) && PngConverter.image_magick?(cmd) }
+      PngConverter::COMMANDS.each do |name|
+        candidate = which(name)
+        next unless candidate
+
+        path = File.expand_path(candidate)
+        return path if validated_image_magick?(name, path)
+      end
+      nil
+    end
+
+    def validated_image_magick?(name, path)
+      IMAGE_MAGICK_VALIDATION_LOCK.synchronize do
+        identity = executable_identity(path)
+        cached_identity, valid = @image_magick_validations[name]
+        return valid if cached_identity == identity
+
+        valid = PngConverter.image_magick?(path)
+        @image_magick_validations[name] = [identity, valid]
+        valid
+      end
+    rescue SystemCallError
+      false
+    end
+
+    def executable_identity(path)
+      stat = File.stat(path)
+      [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
     end
 
     def unsupported_format_message(type)
