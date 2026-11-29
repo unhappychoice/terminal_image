@@ -42,6 +42,7 @@ module TerminalImage
       Tempfile.create do |file|
         file.binmode
         URI.parse(url).open { |source| file.write(source.read) }
+        file.flush
         file.rewind
         yield file
       end
