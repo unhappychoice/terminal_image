@@ -41,6 +41,15 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         .to eq("#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m")
     end
 
+    it 'encodes and resets every line of a tall odd-height image with transparency' do
+      rows = ([[transparent, red], [blue, transparent]] * 500) + [[red, transparent]]
+      paired_line = "#{fg(0, 0, 255)}\e[49m▄#{fg(255, 0, 0)}\e[49m▀\e[0m\n"
+      last_line = "#{fg(255, 0, 0)}\e[49m▀\e[49m \e[0m"
+
+      expected = (paired_line * 500) + last_line
+      expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
+    end
+
     it 'scales wide images down to the given width, keeping the aspect ratio' do
       lines = described_class.encode(File.open('spec/files/sample.png'), width: 30).lines
 
