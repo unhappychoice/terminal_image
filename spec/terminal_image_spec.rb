@@ -7,25 +7,50 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     expect(TerminalImage::VERSION).not_to be nil
   end
 
-  shared_context 'with mocked tempfile' do
-    let(:tempfile) { double('tempfile') }
+  shared_context 'with an image URL' do
+    let(:url) { 'http://example.com/sample.png' }
+    let(:source) { URI.parse(url) }
+
+    around do |example|
+      Dir.mktmpdir do |directory|
+        @download_directory = directory
+        example.run
+      end
+    end
 
     before do
-      allow(Tempfile).to receive(:create) { tempfile }
-      allow(tempfile).to receive(:binmode)
-      allow(tempfile).to receive(:path) { File.open('spec/files/sample.png').path }
-      allow(tempfile).to receive(:read) { File.read('spec/files/sample.png') }
-      allow(URI).to receive_message_chain(:parse, :open)
+      allow(URI).to receive(:parse).with(url).and_return(source)
+      allow(source).to receive(:open).and_yield(StringIO.new(File.binread('spec/files/sample.png')))
+      allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
+        create.call('image', @download_directory, &block)
+      end
+    end
+
+    after do
+      expect(Dir.children(@download_directory)).to be_empty
+    end
+  end
+
+  shared_examples 'a URL renderer that cleans up on failure' do |method|
+    it 'removes the temporary file when the download fails' do
+      allow(source).to receive(:open).and_raise(IOError, 'download failed')
+      expect { TerminalImage.public_send(method, url) }.to raise_error(IOError, 'download failed')
+    end
+
+    it 'removes the temporary file when rendering fails' do
+      allow(TerminalImage).to receive(:encode).and_raise(ArgumentError, 'rendering failed')
+      expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
     end
   end
 
   describe '#show_url' do
-    include_context 'with mocked tempfile'
+    include_context 'with an image URL'
+    include_examples 'a URL renderer that cleans up on failure', :show_url
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
-      it { expect { TerminalImage.show_url('http://example.com/sample.png') }.to output(expected).to_stdout }
+      it { expect { TerminalImage.show_url(url) }.to output(expected).to_stdout }
     end
 
     context 'with sixel' do
@@ -34,7 +59,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         allow(ENV).to receive(:fetch) { 'Not a iTerm' }
         allow(TerminalImage).to receive(:which) { true }
       end
-      it { expect { TerminalImage.show_url('http://example.com/sample.png') }.to output(expected).to_stdout }
+      it { expect { TerminalImage.show_url(url) }.to output(expected).to_stdout }
     end
   end
 
@@ -58,19 +83,20 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   end
 
   describe '#encode_url' do
-    include_context 'with mocked tempfile'
+    include_context 'with an image URL'
+    include_examples 'a URL renderer that cleans up on failure', :encode_url
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
-      it { expect(TerminalImage.encode_url('http://example.com/sample.png')).to eq(expected) }
+      it { expect(TerminalImage.encode_url(url)).to eq(expected) }
     end
 
     context 'with sixel' do
       let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\" }
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       before { allow(TerminalImage).to receive(:which) { true } }
-      it { expect(TerminalImage.encode_url('http://example.com/sample.png')).to eq(expected) }
+      it { expect(TerminalImage.encode_url(url)).to eq(expected) }
     end
   end
 

@@ -15,10 +15,7 @@ module TerminalImage
 
   class << self
     def show_url(url)
-      tempfile = Tempfile.create
-      tempfile.binmode
-      URI.parse(url).open { |o| tempfile.write o.read }
-      TerminalImage.show(tempfile)
+      with_downloaded_image(url) { |file| TerminalImage.show(file) }
     end
 
     def show(file)
@@ -26,10 +23,7 @@ module TerminalImage
     end
 
     def encode_url(url)
-      tempfile = Tempfile.create
-      tempfile.binmode
-      URI.parse(url).open { |o| tempfile.write o.read }
-      TerminalImage.encode(tempfile)
+      with_downloaded_image(url) { |file| TerminalImage.encode(file) }
     end
 
     def encode(file)
@@ -43,6 +37,15 @@ module TerminalImage
     end
 
     private
+
+    def with_downloaded_image(url)
+      Tempfile.create do |file|
+        file.binmode
+        URI.parse(url).open { |source| file.write(source.read) }
+        file.rewind
+        yield file
+      end
+    end
 
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
