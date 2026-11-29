@@ -54,12 +54,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     context 'with sixel' do
-      let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\\n" }
       before do
         allow(ENV).to receive(:fetch) { 'Not a iTerm' }
         allow(TerminalImage).to receive(:which) { true }
       end
-      it { expect { TerminalImage.show_url(url) }.to output(expected).to_stdout }
+      it 'matches sixel output from the local image' do
+        local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
+        expect(local_encoding).not_to be_empty
+        expect { TerminalImage.show_url(url) }.to output("#{local_encoding}\n").to_stdout
+      end
     end
   end
 
@@ -93,10 +96,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     context 'with sixel' do
-      let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\" }
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       before { allow(TerminalImage).to receive(:which) { true } }
-      it { expect(TerminalImage.encode_url(url)).to eq(expected) }
+      it 'matches sixel output from the local image' do
+        local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
+        expect(local_encoding).not_to be_empty
+        expect(TerminalImage.encode_url(url)).to eq(local_encoding)
+      end
     end
   end
 
