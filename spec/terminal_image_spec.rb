@@ -9,7 +9,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   shared_context 'with an image URL' do
     let(:url) { 'http://example.com/sample.png' }
-    let(:source) { URI.parse(url) }
+    let(:image) { File.binread('spec/files/sample.png') }
+    let(:http) { instance_double(Net::HTTP) }
+    let(:response) { Net::HTTPOK.new('1.1', '200', 'OK') }
 
     around do |example|
       Dir.mktmpdir do |directory|
@@ -19,8 +21,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     before do
-      allow(URI).to receive(:parse).with(url).and_return(source)
-      allow(source).to receive(:open).and_yield(StringIO.new(File.binread('spec/files/sample.png')))
+      allow(Net::HTTP).to receive(:start).with('example.com', 80, use_ssl: false, max_retries: 0).and_yield(http)
+      allow(http).to receive(:request).and_yield(response).and_return(response)
+      allow(response).to receive(:read_body).and_yield(image)
+      stub_const('TerminalImage::URLDownload::MAX_BYTES', image.bytesize)
       allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
         create.call('image', @download_directory, &block)
       end
@@ -31,10 +35,30 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
-  shared_examples 'a URL renderer that cleans up on failure' do |method|
+  shared_examples 'a bounded URL renderer' do |method|
     it 'removes the temporary file when the download fails' do
-      allow(source).to receive(:open).and_raise(IOError, 'download failed')
+      allow(http).to receive(:request).and_raise(IOError, 'download failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(IOError, 'download failed')
+    end
+
+    it 'rejects an oversized Content-Length before reading the body' do
+      response['Content-Length'] = (image.bytesize + 1).to_s
+      expect(response).not_to receive(:read_body)
+      expect(TerminalImage).not_to receive(:encode)
+
+      expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+    end
+
+    it 'stops reading when chunks exceed the limit without a Content-Length' do
+      response['Transfer-Encoding'] = 'chunked'
+      allow(response).to receive(:read_body) do |&consume|
+        consume.call(image)
+        consume.call('a')
+        raise 'Read beyond the byte limit'
+      end
+      expect(TerminalImage).not_to receive(:encode)
+
+      expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
 
     it 'removes the temporary file when rendering fails' do
@@ -45,7 +69,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#show_url' do
     include_context 'with an image URL'
-    include_examples 'a URL renderer that cleans up on failure', :show_url
+    include_examples 'a bounded URL renderer', :show_url
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
@@ -87,7 +111,28 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#encode_url' do
     include_context 'with an image URL'
-    include_examples 'a URL renderer that cleans up on failure', :encode_url
+    include_examples 'a bounded URL renderer', :encode_url
+
+    it 'follows a relative redirect and renders only the final response' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = '/redirected.png'
+      allow(redirect).to receive(:read_body).and_yield('Redirect body')
+      allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
+      allow(response).to receive(:read_body).and_yield('PNG')
+      expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq('PNG') }
+
+      TerminalImage.encode_url(url)
+    end
+
+    it 'rejects an oversized redirect body before following the redirect' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = '/redirected.png'
+      allow(redirect).to receive(:read_body).and_yield(image + 'a')
+      expect(http).to receive(:request).once.and_yield(redirect)
+      expect(TerminalImage).not_to receive(:encode)
+
+      expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+    end
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }

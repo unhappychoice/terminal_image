@@ -41,6 +41,9 @@ string = TerminalImage.encode(File.open('your-image-path.png'))
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 ```
 
+`show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
+Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
+
 ## Fallback
 
 When the terminal is not iTerm2 and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.

@@ -5,7 +5,7 @@ require 'terminal_image/ansi_encoder'
 require 'terminal_image/png_converter'
 require 'base64'
 require 'fastimage'
-require 'open-uri'
+require 'terminal_image/url_download'
 require 'tempfile'
 
 module TerminalImage
@@ -41,7 +41,7 @@ module TerminalImage
     def with_downloaded_image(url)
       Tempfile.create do |file|
         file.binmode
-        URI.parse(url).open { |source| file.write(source.read) }
+        URLDownload.write(url, file)
         file.flush
         file.rewind
         yield file

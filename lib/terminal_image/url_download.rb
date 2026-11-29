@@ -1,0 +1,72 @@
+# frozen_string_literal: true
+
+require 'net/http'
+require 'uri'
+
+module TerminalImage
+  module URLDownload
+    MAX_BYTES = 10 * 1024 * 1024
+    REDIRECT_CODES = %w[301 302 303 307 308].freeze
+
+    class << self
+      def write(url, file)
+        uri = URI.parse(url)
+        visited = Set.new
+        loop do
+          validate_uri(uri)
+          raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
+
+          response = receive(uri, file)
+          return if response.is_a?(Net::HTTPSuccess)
+
+          uri = redirect_uri(uri, response)
+          reset_file(file)
+        end
+      end
+
+      private
+
+      def reset_file(file)
+        file.rewind
+        file.truncate(0)
+      end
+
+      def validate_uri(uri)
+        return if uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
+
+        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo'
+      end
+
+      def receive(uri, file)
+        Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == 'https', max_retries: 0) do |http|
+          request = Net::HTTP::Get.new(uri.request_uri, 'Accept-Encoding' => 'identity')
+          http.request(request) { |response| write_body(response, file) }
+        end
+      end
+
+      def write_body(response, file)
+        check_size(response.content_length.to_i)
+        bytes = 0
+        response.read_body do |chunk|
+          bytes += chunk.bytesize
+          check_size(bytes)
+          file.write(chunk)
+        end
+      end
+
+      def check_size(bytes)
+        return if bytes <= MAX_BYTES
+
+        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit"
+      end
+
+      def redirect_uri(uri, response)
+        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
+        target = uri + response['location']
+        return target unless uri.scheme == 'https' && target.scheme == 'http'
+
+        raise ArgumentError, 'HTTPS to HTTP redirect is forbidden'
+      end
+    end
+  end
+end
