@@ -74,6 +74,33 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  context 'when sixel conversion fails' do
+    around do |example|
+      Tempfile.create('invalid-image') do |file|
+        file.write('not an image')
+        file.flush
+        @invalid_image = file
+        example.run
+      end
+    end
+
+    before do
+      allow(ENV).to receive(:fetch) { 'Not a iTerm' }
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(true)
+    end
+
+    it 'raises a conversion error from encode' do
+      expect { TerminalImage.encode(@invalid_image) }
+        .to raise_error(TerminalImage::ConversionError, /img2sixel could not convert the image.*exit \d+/)
+    end
+
+    it 'raises a conversion error from show without printing' do
+      expect do
+        expect { TerminalImage.show(@invalid_image) }.to raise_error(TerminalImage::ConversionError)
+      end.not_to output.to_stdout
+    end
+  end
+
   describe '#encode' do # rubocop:disable Metrics/BlockLength
     let(:file) { File.open('spec/files/sample.png') }
 
