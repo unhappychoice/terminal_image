@@ -6,6 +6,7 @@ require 'uri'
 module TerminalImage
   module URLDownload
     MAX_BYTES = 10 * 1024 * 1024
+    MAX_REDIRECTS = 64
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
 
     class << self
@@ -19,7 +20,7 @@ module TerminalImage
           response = receive(uri, file)
           return if response.is_a?(Net::HTTPSuccess)
 
-          uri = redirect_uri(uri, response)
+          uri = redirect_uri(uri, response, visited.size)
           reset_file(file)
         end
       end
@@ -60,8 +61,10 @@ module TerminalImage
         raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit"
       end
 
-      def redirect_uri(uri, response)
+      def redirect_uri(uri, response, redirect_count)
         response.value unless REDIRECT_CODES.include?(response.code) && response['location']
+        raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
+
         target = uri + response['location']
         return target unless uri.scheme == 'https' && target.scheme == 'http'
 

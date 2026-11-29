@@ -134,6 +134,43 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
 
+    context 'with a chain of distinct redirect targets' do
+      let(:url) { 'http://example.com/image-0.png' }
+
+      before do
+        redirect_count.times do |index|
+          redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+          redirect['Location'] = "/image-#{index + 1}.png"
+          allow(redirect).to receive(:read_body)
+          expect(http).to receive(:request).with(have_attributes(path: "/image-#{index}.png")).ordered
+            .and_yield(redirect).and_return(redirect)
+        end
+      end
+
+      context 'at the redirect limit' do
+        let(:redirect_count) { 64 }
+
+        it 'fetches and renders the final image' do
+          expect(http).to receive(:request).with(have_attributes(path: '/image-64.png')).ordered
+            .and_yield(response).and_return(response)
+          expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq(image) }
+
+          TerminalImage.encode_url(url)
+        end
+      end
+
+      context 'beyond the redirect limit' do
+        let(:redirect_count) { 65 }
+
+        it 'stops before fetching the next target or rendering' do
+          expect(http).not_to receive(:request).with(have_attributes(path: '/image-65.png'))
+          expect(TerminalImage).not_to receive(:encode)
+
+          expect { TerminalImage.encode_url(url) }.to raise_error(ArgumentError, 'Too many HTTP redirects')
+        end
+      end
+    end
+
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
