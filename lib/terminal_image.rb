@@ -73,7 +73,14 @@ module TerminalImage
     end
 
     def image_magick_command
-      PngConverter::COMMANDS.find { |cmd| which(cmd) && PngConverter.image_magick?(cmd) }
+      PngConverter::COMMANDS.each do |name|
+        executable = which(name)
+        next unless executable
+
+        path = File.absolute_path(executable)
+        return path if PngConverter.validated_image_magick?(name, path)
+      end
+      nil
     end
 
     def unsupported_format_message(type)

@@ -9,6 +9,9 @@ module TerminalImage
     COMMANDS = %w[magick convert].freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
 
+    @validations = {}
+    @validation_lock = Mutex.new
+
     class << self
       def convert(file, command:)
         file.rewind
@@ -25,7 +28,26 @@ module TerminalImage
         false
       end
 
+      def validated_image_magick?(name, path)
+        @validation_lock.synchronize do
+          identity = executable_identity(path)
+          previous_identity, valid = @validations[name]
+          return valid if identity == previous_identity
+
+          valid = image_magick?(path)
+          @validations[name] = [identity, valid]
+          valid
+        end
+      rescue SystemCallError
+        false
+      end
+
       private
+
+      def executable_identity(path)
+        stat = File.stat(path)
+        [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
+      end
 
       def pipe(args, input)
         Open3.popen2(*args, err: File::NULL) do |stdin, stdout, wait|
