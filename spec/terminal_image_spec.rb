@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require 'terminal_image'
+require 'fileutils'
+require 'tmpdir'
 
 RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   it 'has a version number' do
@@ -88,6 +90,18 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       before { allow(TerminalImage).to receive(:which) { true } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      ['sample image.png', 'sample directory/sample.png'].each do |relative_path|
+        it "encodes the same sixel output from #{relative_path}" do
+          Dir.mktmpdir('terminal_image', '.') do |directory|
+            path = File.join(directory, relative_path)
+            FileUtils.mkdir_p(File.dirname(path))
+            FileUtils.cp(file.path, path)
+
+            expect(File.open(path, 'rb') { |image| TerminalImage.encode(image) }).to eq(expected)
+          end
+        end
+      end
     end
 
     context 'without iTerm2 and libsixel' do

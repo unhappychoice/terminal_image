@@ -50,7 +50,7 @@ module TerminalImage
     end
 
     def encode_for_libsixel(file)
-      `img2sixel < #{file.path} 2>/dev/null`
+      IO.popen([%w[img2sixel img2sixel]], 'rb', in: file.path, err: File::NULL, &:read)
     end
 
     def encode_for_ansi(file)
