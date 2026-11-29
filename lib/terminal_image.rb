@@ -41,7 +41,7 @@ module TerminalImage
     def with_downloaded_image(url)
       Tempfile.create do |file|
         file.binmode
-        URI.parse(url).open { |source| file.write(source.read) }
+        URI.parse(url).open { |source| IO.copy_stream(source, file) }
         file.flush
         file.rewind
         yield file

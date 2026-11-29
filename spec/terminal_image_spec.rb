@@ -20,7 +20,12 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     before do
       allow(URI).to receive(:parse).with(url).and_return(source)
-      allow(source).to receive(:open).and_yield(StringIO.new(File.binread('spec/files/sample.png')))
+      allow(source).to receive(:open) do |&block|
+        File.open('spec/files/sample.png', 'rb') do |response|
+          expect(response).not_to receive(:read).with(no_args)
+          block.call(response)
+        end
+      end
       allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
         create.call('image', @download_directory, &block)
       end
