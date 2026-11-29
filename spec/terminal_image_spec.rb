@@ -141,6 +141,20 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
     end
 
+    context 'with an installed ImageMagick' do
+      it 'renders a PPM image as ANSI colors' do
+        skip 'ImageMagick is not installed' unless TerminalImage.send(:image_magick_command)
+
+        allow(ENV).to receive(:fetch).and_call_original
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+        allow(TerminalImage).to receive(:which).and_call_original
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+        ppm = StringIO.new("P3\n1 1\n255\n255 0 0\n")
+
+        expect(TerminalImage.encode(ppm)).to eq("\e[38;2;255;0;0m\e[49m▀\e[0m")
+      end
+    end
+
     context 'without iTerm2 and libsixel but with ImageMagick' do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
@@ -181,10 +195,20 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage::PngConverter).not_to have_received(:pipe)
       end
 
-      it 'raises when the conversion fails' do
+      it 'rejects oversized converted PNGs before decoding them' do
+        stub_commands('magick')
+        stub_const('TerminalImage::AnsiEncoder::MAX_PIXELS', 1)
+        allow(ChunkyPNG::Image).to receive(:from_io)
+
+        expect { TerminalImage.encode(StringIO.new("P3\n1 1\n255\n255 0 0\n")) }
+          .to raise_error(TerminalImage::ImageTooLarge)
+        expect(ChunkyPNG::Image).not_to have_received(:from_io)
+      end
+
+      it 'raises when conversion fails for an image with unknown dimensions' do
         stub_commands('convert')
         allow(status).to receive(:success?) { false }
-        expect { TerminalImage.encode(gif) }
+        expect { TerminalImage.encode(StringIO.new('invalid image')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /convert could not convert the image/)
       end
     end

@@ -67,7 +67,8 @@ module TerminalImage
       command = image_magick_command
       raise UnsupportedFormat, unsupported_format_message(type) unless command
 
-      AnsiEncoder.ensure_within_pixel_limit(*FastImage.size(file))
+      dimensions = FastImage.size(file)
+      AnsiEncoder.ensure_within_pixel_limit(*dimensions) if dimensions
       PngConverter.convert(file, command: command)
     end
 
