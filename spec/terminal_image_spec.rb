@@ -159,56 +159,135 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
       let(:png) { File.binread('spec/files/sample.png') }
+      let(:magick) { File.join(@command_directory, 'magick') }
+      let(:convert) { File.join(@command_directory, 'convert') }
+
+      around do |example|
+        Dir.mktmpdir do |directory|
+          @command_directory = directory
+          example.run
+        end
+      end
 
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
+      before { allow(ENV).to receive(:[]).and_call_original }
+      before { allow(ENV).to receive(:[]).with('PATH').and_return(@command_directory) }
+      before { allow(ENV).to receive(:[]).with('PATHEXT').and_return(nil) }
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
       before { allow(TerminalImage::PngConverter).to receive(:pipe) { [png, status] } }
 
-      def stub_commands(*available, image_magick: available)
-        allow(TerminalImage).to receive(:which) { |cmd| available.include?(cmd) ? "/usr/bin/#{cmd}" : nil }
-        allow(TerminalImage::PngConverter).to receive(:image_magick?) { |cmd| image_magick.include?(cmd) }
+      def stub_command(path, version: 'Version: ImageMagick')
+        File.write(path, version)
+        File.chmod(0o755, path)
+        probe_status = instance_double(Process::Status, success?: true)
+        allow(Open3).to receive(:capture2e).with(path, '-version').and_return([version, probe_status])
       end
 
       it 'encodes PNG as ANSI without probing or invoking ImageMagick' do
-        stub_commands('magick')
+        stub_command(magick)
         allow(TerminalImage::PngConverter).to receive(:convert).and_return(StringIO.new(png))
 
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
-        expect(TerminalImage::PngConverter).not_to have_received(:image_magick?)
+        expect(Open3).not_to have_received(:capture2e)
         expect(TerminalImage::PngConverter).not_to have_received(:convert)
       end
 
-      it 'converts the first frame to PNG with magick' do
-        stub_commands('magick', 'convert')
-        expect(TerminalImage.encode(gif)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
+      it 'probes magick once and converts the first frame on every render' do
+        stub_command(magick)
+        stub_command(convert)
+        expected = TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30)
+        2.times { expect(TerminalImage.encode(gif)).to eq(expected) }
+
+        expect(Open3).to have_received(:capture2e).with(magick, '-version').once
+        expect(Open3).not_to have_received(:capture2e).with(convert, '-version')
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with(['magick', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif).twice
+      end
+
+      it 'retries a failed magick probe and caches the successful retry' do
+        stub_command(magick)
+        failed_status = instance_double(Process::Status, success?: false)
+        allow(Open3).to receive(:capture2e).with(magick, '-version')
+          .and_return(['Temporary failure', failed_status], ['Version: ImageMagick', status])
+
+        expect { TerminalImage.encode(gif) }
+          .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick/)
+        expected = TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30)
+        2.times { expect(TerminalImage.encode(gif)).to eq(expected) }
+
+        expect(Open3).to have_received(:capture2e).with(magick, '-version').twice
+        expect(TerminalImage::PngConverter).to have_received(:pipe).twice
+      end
+
+      it 'validates the executable discovered after PATH changes' do
+        stub_command(magick)
+        TerminalImage.encode(gif)
+
+        Dir.mktmpdir do |directory|
+          new_magick = File.join(directory, 'magick')
+          stub_command(new_magick)
+          allow(ENV).to receive(:[]).with('PATH').and_return(directory)
+          TerminalImage.encode(gif)
+
+          expect(Open3).to have_received(:capture2e).with(new_magick, '-version').once
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+        end
+      end
+
+      it 'validates and invokes the executable found through a symlink followed by dot-dot' do
+        target = File.join(@command_directory, 'target')
+        Dir.mkdir(target)
+        Dir.mkdir(File.join(target, 'bin'))
+        link = File.join(@command_directory, 'link')
+        File.symlink(File.join(target, 'bin'), link)
+        path = File.join(link, '..')
+        executable = File.join(path, 'magick')
+        stub_command(executable)
+        stub_command(magick, version: 'Another conversion tool')
+        allow(ENV).to receive(:[]).with('PATH').and_return(path)
+
+        TerminalImage.encode(gif)
+
+        expect(Open3).to have_received(:capture2e).with(executable, '-version').once
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+      end
+
+      it 'revalidates convert when its contents change at the same path' do
+        stub_command(convert)
+        TerminalImage.encode(gif)
+
+        stub_command(convert, version: 'Another conversion tool')
+        2.times do
+          expect { TerminalImage.encode(gif) }
+            .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick/)
+        end
+        expect(Open3).to have_received(:capture2e).with(convert, '-version').exactly(3).times
+        expect(TerminalImage::PngConverter).to have_received(:pipe).once
       end
 
       it 'falls back to convert without magick' do
-        stub_commands('convert')
+        stub_command(convert)
         TerminalImage.encode(gif)
-        expect(TerminalImage::PngConverter).to have_received(:pipe).with(['convert', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
-      end
-
-      it 'ignores a convert command that is not ImageMagick' do
-        stub_commands('convert', image_magick: [])
-        expect { TerminalImage.encode(gif) }.to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick/)
-        expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
       end
 
       it 'rejects oversized images before converting them' do
-        stub_commands('magick')
+        stub_command(magick)
         allow(FastImage).to receive(:size) { [10_000, 10_000] }
         expect { TerminalImage.encode(gif) }.to raise_error(TerminalImage::ImageTooLarge)
         expect(TerminalImage::PngConverter).not_to have_received(:pipe)
       end
 
-      it 'raises when the conversion fails' do
-        stub_commands('convert')
-        allow(status).to receive(:success?) { false }
-        expect { TerminalImage.encode(gif) }
-          .to raise_error(TerminalImage::UnsupportedFormat, /convert could not convert the image/)
+      %w[magick convert].each do |command|
+        it "reports only the #{command} command name when conversion fails" do
+          stub_command(File.join(@command_directory, command))
+          allow(status).to receive(:success?) { false }
+          expect { TerminalImage.encode(gif) }
+            .to raise_error(TerminalImage::UnsupportedFormat, "#{command} could not convert the image to PNG")
+        end
       end
     end
   end
