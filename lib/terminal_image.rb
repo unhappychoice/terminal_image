@@ -2,6 +2,7 @@
 
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
+require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'base64'
 require 'fastimage'
@@ -34,6 +35,8 @@ module TerminalImage
     def encode(file)
       if iterm2?
         encode_for_iterm2(file)
+      elsif direct_kitty? && FastImage.type(file) == :png
+        KittyEncoder.encode(file)
       elsif which 'img2sixel'
         encode_for_libsixel(file)
       else
@@ -42,6 +45,10 @@ module TerminalImage
     end
 
     private
+
+    def direct_kitty?
+      ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
+    end
 
     def with_downloaded_image(url)
       Tempfile.create do |file|
