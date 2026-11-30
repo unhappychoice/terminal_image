@@ -1,0 +1,47 @@
+# frozen_string_literal: true
+
+require 'yaml'
+
+RSpec.describe 'GitHub Actions test workflow' do
+  subject(:workflow) { YAML.safe_load_file(File.expand_path('../.github/workflows/test.yaml', __dir__), aliases: true) }
+
+  let(:jobs) { workflow.fetch('jobs') }
+  let(:test_job) { jobs.fetch('test') }
+  let(:coverage_job) { jobs.fetch('coverage') }
+  let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
+
+  it 'runs the Ruby test matrix on pull requests with read-only permissions' do
+    expect(workflow.fetch(true).fetch('pull_request').fetch('branches')).to eq(['master'])
+    expect(test_job['if']).to be_nil
+    expect(test_job.dig('strategy', 'matrix', 'ruby')).to eq(%w[3.4.4 3.3.8])
+    expect(test_job.fetch('steps')).to include(a_hash_including('run' => 'bundle exec rspec'))
+    expect(workflow.fetch('permissions')).to eq('contents' => 'read')
+    expect(jobs.fetch('lint')).not_to have_key('permissions')
+    expect(test_job).not_to have_key('permissions')
+  end
+
+  it 'grants OIDC only to the master push job that uploads coverage' do
+    expect(workflow.fetch(true).fetch('push').fetch('branches')).to eq(['master'])
+    expect(jobs.select { |_, job| job.dig('permissions', 'id-token') == 'write' }.keys).to eq(['coverage'])
+    expect(coverage_job).to include('if' => push_only, 'needs' => 'test')
+    expect(coverage_job.fetch('steps')).to include(a_hash_including(
+      'uses' => a_string_starting_with('codecov/codecov-action@'),
+      'with' => a_hash_including('use_oidc' => true, 'files' => 'coverage/coverage.xml')
+    ))
+  end
+
+  it 'passes each Ruby coverage report to the corresponding upload job' do
+    save = artifact_step(test_job, 'upload')
+    download = artifact_step(coverage_job, 'download')
+
+    expect(coverage_job.fetch('strategy')).to eq(test_job.fetch('strategy'))
+    expect(save.fetch('if')).to eq(push_only)
+    expect(save.fetch('with')).to include('path' => 'coverage/coverage.xml', 'if-no-files-found' => 'error')
+    expect(download.fetch('with')).to include('name' => save.fetch('with').fetch('name'), 'path' => 'coverage')
+    expect(download.fetch('with').fetch('name')).to include('${{ matrix.ruby }}')
+  end
+
+  def artifact_step(job, direction)
+    job.fetch('steps').find { |step| step.fetch('uses', '').start_with?("actions/#{direction}-artifact@") }
+  end
+end
