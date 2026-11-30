@@ -1,5 +1,6 @@
 # TerminalImage
 
+[![CI](https://github.com/unhappychoice/terminal_image/actions/workflows/test.yaml/badge.svg?branch=master)](https://github.com/unhappychoice/terminal_image/actions/workflows/test.yaml)
 [![Gem Version](https://badge.fury.io/rb/terminal_image.svg)](https://badge.fury.io/rb/terminal_image)
 [![Code Climate](https://codeclimate.com/github/unhappychoice/terminal_image/badges/gpa.svg)](https://codeclimate.com/github/unhappychoice/terminal_image)
 [![codecov](https://codecov.io/gh/unhappychoice/terminal_image/branch/master/graph/badge.svg)](https://codecov.io/gh/unhappychoice/terminal_image)
@@ -8,7 +9,7 @@
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
 TerminalImage is a library to show images on terminals. 
-It supports [iTerm2](https://iterm2.com/index.html), sixel via [libsixel](https://github.com/saitoha/libsixel), and 24-bit ANSI colors (see [Fallback](#fallback)).
+TerminalImage supports [iTerm2](https://iterm2.com/index.html), [Kitty](https://sw.kovidgoyal.net/kitty/graphics-protocol/) for PNG images, sixel via [libsixel](https://github.com/saitoha/libsixel), and 24-bit ANSI colors (see [Fallback](#fallback)).
 
 ![](./images/example.png)
 
@@ -38,12 +39,17 @@ string = TerminalImage.encode(File.open('your-image-path.png'))
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 ```
 
+## Kitty
+
+PNG images use Kitty graphics automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The original PNG is sent inline without external tools.
+Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
+
 ## Fallback
 
 All four methods accept a `sixel:` keyword. For a known destination, pass `sixel: false` to select ANSI
 or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
-When omitted or set to `nil`, the library uses its default selection: iTerm2 when `TERM_PROGRAM` is
-`iTerm.app`, then sixel if `img2sixel` is available, then ANSI.
+When omitted or set to `nil`, the library tries iTerm2 when `TERM_PROGRAM` is `iTerm.app`, then Kitty
+for PNG images under the conditions above, then sixel if `img2sixel` is available, then ANSI.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell is an upper half block (`▀`): the foreground color is one pixel and the background color is the pixel below it.
