@@ -8,11 +8,14 @@ module TerminalImage
   module PngConverter
     COMMANDS = %w[magick convert].freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
+    GIF_HEADER_SIZE = 13
+    GIF_GLOBAL_COLOR_TABLE = 0x80
+    GIF_MAX_PALETTE_SIZE = 256 * 3
 
     class << self
       def convert(file, command:)
-        file.rewind
-        png, status = pipe([command, *RESOURCE_LIMITS, '-[0]', 'png:-'], file)
+        options = canvas_options(file)
+        png, status = pipe([command, *RESOURCE_LIMITS, '-[0]', *options, 'png:-'], file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
@@ -26,6 +29,29 @@ module TerminalImage
       end
 
       private
+
+      def canvas_options(file)
+        file.rewind
+        header = file.read(GIF_HEADER_SIZE + GIF_MAX_PALETTE_SIZE).to_s
+        return [] unless header.start_with?('GIF87a', 'GIF89a')
+
+        background = gif_background(header)
+        return %w[-alpha set -background none -coalesce] unless background
+
+        ['-background', background, '-coalesce']
+      ensure
+        file.rewind
+      end
+
+      def gif_background(header)
+        # Read the logical screen background from the global palette.
+        packed, index = header.byteslice(10, 2).to_s.bytes
+        return unless packed && index && packed.anybits?(GIF_GLOBAL_COLOR_TABLE)
+        return if index >= (2 << (packed & 0x07))
+
+        rgb = header.byteslice(GIF_HEADER_SIZE + (index * 3), 3)
+        "##{rgb.unpack1('H*')}" if rgb&.bytesize == 3
+      end
 
       def pipe(args, input)
         Open3.popen2(*args, err: File::NULL) do |stdin, stdout, wait|

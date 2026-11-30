@@ -152,10 +152,43 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
     end
 
+    context 'with animated GIFs in the ANSI fallback' do
+      before do
+        skip 'ImageMagick is not installed' unless TerminalImage.send(:image_magick_command)
+
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+        allow(TerminalImage).to receive(:which).and_call_original
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+        allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(10)
+      end
+
+      it 'preserves the logical background and places the first frame at its offset' do
+        green = "\e[38;2;0;255;0m\e[48;2;0;255;0m▀"
+        red = "\e[38;2;255;0;0m\e[48;2;255;0;0m▀"
+        expect_gif_canvas('offset-opaque.gif', green, red * 2)
+      end
+
+      it 'preserves transparency inside and outside the first frame' do
+        blank = "\e[49m "
+        red = "\e[38;2;255;0;0m\e[49m▀"
+        expect_gif_canvas('offset-transparent.gif', blank, red + blank)
+      end
+
+      def expect_gif_canvas(name, background, frame)
+        rows = Array.new(5, background * 10 + "\e[0m")
+        rows[2] = background * 4 + frame + background * 4 + "\e[0m"
+
+        File.open("spec/files/#{name}", 'rb') do |gif|
+          expect(TerminalImage.encode(gif)).to eq(rows.join("\n"))
+        end
+      end
+    end
+
     context 'without iTerm2 and libsixel but with ImageMagick' do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
       let(:png) { File.binread('spec/files/sample.png') }
+      let(:gif_options) { %w[-[0] -background #ffffff -coalesce png:-] }
 
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
@@ -179,13 +212,14 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         stub_commands('magick', 'convert')
         expect(TerminalImage.encode(gif)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with(['magick', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+          .with(['magick', *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], gif)
       end
 
       it 'falls back to convert without magick' do
         stub_commands('convert')
         TerminalImage.encode(gif)
-        expect(TerminalImage::PngConverter).to have_received(:pipe).with(['convert', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with(['convert', *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], gif)
       end
 
       it 'ignores a convert command that is not ImageMagick' do
