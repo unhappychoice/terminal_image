@@ -13,12 +13,17 @@ module TerminalImage
   class UnsupportedFormat < UnsupportedTerminal; end
   class ImageTooLarge < UnsupportedTerminal; end
 
+  ITERM2_READ_SIZE = 3 * 16_384 # Encode complete Base64 groups until the final read.
+  private_constant :ITERM2_READ_SIZE
+
   class << self
     def show_url(url)
       with_downloaded_image(url) { |file| TerminalImage.show(file) }
     end
 
     def show(file)
+      return show_for_iterm2(file) if iterm2?
+
       puts encode(file)
     end
 
@@ -27,7 +32,7 @@ module TerminalImage
     end
 
     def encode(file)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+      if iterm2?
         encode_for_iterm2(file)
       elsif which 'img2sixel'
         encode_for_libsixel(file)
@@ -48,9 +53,25 @@ module TerminalImage
       end
     end
 
+    def iterm2?
+      ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+    end
+
+    def show_for_iterm2(file)
+      $stdout.write(iterm2_header(file))
+      while (chunk = file.read(ITERM2_READ_SIZE))
+        $stdout.write(Base64.strict_encode64(chunk))
+      end
+      puts "\a"
+    end
+
     def encode_for_iterm2(file)
+      "#{iterm2_header(file)}#{Base64.strict_encode64(file.read)}\a"
+    end
+
+    def iterm2_header(file)
       width, height = FastImage.size(file)
-      "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
+      "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:"
     end
 
     def encode_for_libsixel(file)

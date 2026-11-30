@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'terminal_image'
+require 'stringio'
 
 RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   it 'has a version number' do
@@ -84,6 +85,24 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
+
+      [0, 1, 2].each do |remainder|
+        it "streams a multi-chunk image with #{remainder} trailing Base64 input bytes" do
+          image = File.binread('spec/files/sample.png').ljust(150_000 + remainder, "\xff".b)
+          encoded = TerminalImage.encode(StringIO.new(image))
+          input = StringIO.new(image)
+          allow(input).to receive(:read).and_wrap_original do |read, length|
+            expect(length).to be_between(1, 64 * 1024)
+            if input.pos >= 64 * 1024 && !input.eof?
+              expect($stdout.string).to start_with("\e]1337;File=inline=1;")
+              expect($stdout.string.split(':', 2).last).not_to be_empty
+            end
+            read.call(length)
+          end
+
+          expect { TerminalImage.show(input) }.to output("#{encoded}\n").to_stdout
+        end
+      end
     end
 
     context 'with sixel' do
