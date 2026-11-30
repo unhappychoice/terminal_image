@@ -2,6 +2,7 @@
 
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
+require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'base64'
 require 'fastimage'
@@ -19,7 +20,7 @@ module TerminalImage
     end
 
     def show(file)
-      encoder = image_encoder
+      encoder = image_encoder(file)
       return puts send(encoder, file) unless encoder == :encode_for_ansi
 
       show_ansi(file)
@@ -30,14 +31,16 @@ module TerminalImage
     end
 
     def encode(file)
-      send(image_encoder, file)
+      send(image_encoder(file), file)
     end
 
     private
 
-    def image_encoder
+    def image_encoder(file)
       if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
         :encode_for_iterm2
+      elsif direct_kitty? && FastImage.type(file) == :png
+        :encode_for_kitty
       elsif which 'img2sixel'
         :encode_for_libsixel
       else
@@ -54,6 +57,10 @@ module TerminalImage
       puts unless printed
     end
 
+    def direct_kitty?
+      ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
+    end
+
     def with_downloaded_image(url)
       Tempfile.create do |file|
         file.binmode
@@ -67,6 +74,10 @@ module TerminalImage
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
+    end
+
+    def encode_for_kitty(file)
+      KittyEncoder.encode(file)
     end
 
     def encode_for_libsixel(file)
