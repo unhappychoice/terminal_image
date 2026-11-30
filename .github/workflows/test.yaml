@@ -1,12 +1,16 @@
 name: test
 
-on: [push]
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
 
 jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@master
+      - uses: actions/checkout@v7.0.1
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
@@ -36,7 +40,7 @@ jobs:
       matrix:
         ruby: ['3.4.4', '3.3.8']
     steps:
-      - uses: actions/checkout@master
+      - uses: actions/checkout@v7.0.1
       - name: Set up Rub
         uses: ruby/setup-ruby@v1
         with:
@@ -53,6 +57,7 @@ jobs:
           AWS_REGION: ap-northeast-1
         run: bundle exec rspec
       - name: Upload coverage to Codecov
+        if: github.event_name == 'push'
         uses: codecov/codecov-action@v7.1.1
         with:
           use_oidc: true
