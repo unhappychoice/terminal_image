@@ -93,6 +93,22 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.encode(file, width: 80)).to include(fg(255, 0, 0))
     end
 
+    it 'skips text chunks before parsing them and preserves indexed colors and transparency' do
+      image = ChunkyPNG::Image.new(1, 2, [transparent, blue])
+      stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_INDEXED)
+      plain_png = stream.to_blob
+      stream.other_chunks = [
+        ChunkyPNG::Chunk::Text.new('Title', 'Sample'),
+        ChunkyPNG::Chunk::CompressedText.new('Comment', 'Sample'),
+        ChunkyPNG::Chunk::InternationalText.new('Title', 'Sample', 'en', 'Title', ChunkyPNG::COMPRESSED_CONTENT)
+      ]
+      stream.other_chunks.each { |chunk| expect(chunk.class).not_to receive(:read) }
+
+      expected = described_class.encode(StringIO.new(plain_png), width: 80)
+      expect(expected).to eq("#{fg(0, 0, 255)}\e[49m▄\e[0m")
+      expect(described_class.encode(StringIO.new(stream.to_blob), width: 80)).to eq(expected)
+    end
+
     it 'rejects images above the pixel limit before decoding them' do
       header = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".b + [10_000, 10_000].pack('N2')
       allow(ChunkyPNG::Image).to receive(:from_io)
