@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [master]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-24.04
@@ -23,9 +26,6 @@ jobs:
         run: bundle exec rubocop lib
   test:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
     services:
       redis:
         image: redis
@@ -37,7 +37,7 @@ jobs:
         ports:
           - 6379:6379
     strategy:
-      matrix:
+      matrix: &ruby_matrix
         ruby: ['3.4.4', '3.3.8']
     steps:
       - uses: actions/checkout@v7.0.1
@@ -56,8 +56,34 @@ jobs:
           COVERAGE: true
           AWS_REGION: ap-northeast-1
         run: bundle exec rspec
+      - name: Save coverage report
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-ruby-${{ matrix.ruby }}
+          path: coverage/coverage.xml
+          if-no-files-found: error
+          overwrite: true
+
+  coverage:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      matrix: *ruby_matrix
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download coverage report
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-ruby-${{ matrix.ruby }}
+          path: coverage
       - name: Upload coverage to Codecov
-        if: github.event_name == 'push'
         uses: codecov/codecov-action@v7.1.1
         with:
           use_oidc: true
