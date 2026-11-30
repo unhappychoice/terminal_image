@@ -1,5 +1,6 @@
 # TerminalImage
 
+[![CI](https://github.com/unhappychoice/terminal_image/actions/workflows/test.yaml/badge.svg?branch=master)](https://github.com/unhappychoice/terminal_image/actions/workflows/test.yaml)
 [![Gem Version](https://badge.fury.io/rb/terminal_image.svg)](https://badge.fury.io/rb/terminal_image)
 [![Code Climate](https://codeclimate.com/github/unhappychoice/terminal_image/badges/gpa.svg)](https://codeclimate.com/github/unhappychoice/terminal_image)
 [![codecov](https://codecov.io/gh/unhappychoice/terminal_image/branch/master/graph/badge.svg)](https://codecov.io/gh/unhappychoice/terminal_image)
