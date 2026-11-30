@@ -5,6 +5,7 @@ if ENV['COVERAGE']
   require 'simplecov-cobertura'
   SimpleCov.start do
     skip 'spec'
+    minimum_coverage line: 98
     formatters = [SimpleCov::Formatter::HTMLFormatter, SimpleCov::Formatter::CoberturaFormatter]
     formatter SimpleCov::Formatter::MultiFormatter.new(formatters)
   end
