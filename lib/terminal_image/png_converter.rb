@@ -10,9 +10,9 @@ module TerminalImage
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
 
     class << self
-      def convert(file, command:)
+      def convert(file, command:, width:)
         file.rewind
-        png, status = pipe([command, *RESOURCE_LIMITS, '-[0]', 'png:-'], file)
+        png, status = pipe([command, *RESOURCE_LIMITS, '-[0]', '-sample', "#{width}x>", 'png:-'], file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)

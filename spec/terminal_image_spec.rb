@@ -179,13 +179,14 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         stub_commands('magick', 'convert')
         expect(TerminalImage.encode(gif)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with(['magick', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+          .with(['magick', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
       end
 
       it 'falls back to convert without magick' do
         stub_commands('convert')
         TerminalImage.encode(gif)
-        expect(TerminalImage::PngConverter).to have_received(:pipe).with(['convert', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with(['convert', *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
       end
 
       it 'ignores a convert command that is not ImageMagick' do
