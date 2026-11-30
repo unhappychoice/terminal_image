@@ -6,7 +6,7 @@ source 'https://rubygems.org'
 gemspec
 
 group :development do
-  gem 'bundler', '~> 2.0'
+  gem 'bundler', '~> 4.1'
   gem 'guard'
   gem 'guard-rspec'
   gem 'guard-rubocop'
