@@ -19,7 +19,10 @@ module TerminalImage
     end
 
     def show(file)
-      puts encode(file)
+      encoder = image_encoder
+      return puts send(encoder, file) unless encoder == :encode_for_ansi
+
+      show_ansi(file)
     end
 
     def encode_url(url)
@@ -27,16 +30,29 @@ module TerminalImage
     end
 
     def encode(file)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
-        encode_for_iterm2(file)
-      elsif which 'img2sixel'
-        encode_for_libsixel(file)
-      else
-        encode_for_ansi(file)
-      end
+      send(image_encoder, file)
     end
 
     private
+
+    def image_encoder
+      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+        :encode_for_iterm2
+      elsif which 'img2sixel'
+        :encode_for_libsixel
+      else
+        :encode_for_ansi
+      end
+    end
+
+    def show_ansi(file)
+      printed = false
+      AnsiEncoder.each_row(png_source(file)) do |row|
+        puts row
+        printed = true
+      end
+      puts unless printed
+    end
 
     def with_downloaded_image(url)
       Tempfile.create do |file|

@@ -36,6 +36,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  shared_context 'with ANSI fallback' do
+    let(:ansi_encoder) { TerminalImage::AnsiEncoder }
+
+    before do
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+      allow(ansi_encoder).to receive(:terminal_width).and_return(2)
+    end
+  end
+
   shared_examples 'a URL renderer that cleans up on failure' do |method|
     it 'rejects a malformed URL' do
       malformed_url = 'https://example.com/invalid path.png'
@@ -49,7 +59,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     it 'removes the temporary file when rendering fails' do
-      allow(TerminalImage).to receive(:encode).and_raise(ArgumentError, 'rendering failed')
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app')
+      allow(FastImage).to receive(:size).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
     end
   end
@@ -57,6 +68,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   describe '#show_url' do
     include_context 'with an image URL'
     include_examples 'a URL renderer that cleans up on failure', :show_url
+
+    context 'with ANSI fallback' do
+      include_context 'with ANSI fallback'
+
+      it 'prints the complete URL encoding with a final newline' do
+        encoding = File.open('spec/files/sample.png', 'rb') { |image| ansi_encoder.encode(image) }
+        expect(TerminalImage.encode_url(url)).to eq(encoding)
+        expect { TerminalImage.show_url(url) }.to output("#{encoding}\n").to_stdout
+      end
+    end
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
@@ -79,6 +100,26 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#show' do
     let(:file) { File.open('spec/files/sample.png') }
+
+    context 'with ANSI fallback' do
+      include_context 'with ANSI fallback'
+
+      it 'writes each row before encoding the next row' do
+        image = ChunkyPNG::Image.new(1, 3, ChunkyPNG::Color::TRANSPARENT)
+        row = "\e[49m \e[0m"
+        encoding = TerminalImage.encode(StringIO.new(image.to_blob))
+        expect(encoding).to eq("#{row}\n#{row}")
+
+        rows_encoded = 0
+        allow(ansi_encoder).to receive(:encode_line).and_wrap_original do |encode_line, *pixels|
+          expect($stdout.string).to eq("#{row}\n" * rows_encoded)
+          rows_encoded += 1
+          encode_line.call(*pixels)
+        end
+
+        expect { TerminalImage.show(StringIO.new(image.to_blob)) }.to output("#{encoding}\n").to_stdout
+      end
+    end
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
