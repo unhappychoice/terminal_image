@@ -14,7 +14,9 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(workflow.fetch(true).fetch('pull_request').fetch('branches')).to eq(['master'])
     expect(test_job['if']).to be_nil
     expect(test_job.dig('strategy', 'matrix', 'ruby')).to eq(%w[3.4.4 3.3.8])
-    expect(test_job.fetch('steps')).to include(a_hash_including('run' => 'bundle exec rspec'))
+    expect(test_job.fetch('steps')).to include(a_hash_including(
+      'run' => 'bundle exec rspec', 'env' => a_hash_including('COVERAGE' => true)
+    ))
     expect(workflow.fetch('permissions')).to eq('contents' => 'read')
     expect(jobs.fetch('lint')).not_to have_key('permissions')
     expect(test_job).not_to have_key('permissions')
