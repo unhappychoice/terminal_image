@@ -41,6 +41,10 @@ string = TerminalImage.encode(File.open('your-image-path.png'))
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 ```
 
+On iTerm2, `encode`, `show`, and their URL variants raise `TerminalImage::InvalidImage`
+when the image width or height cannot be determined. In that case, `show` and
+`show_url` write nothing to stdout.
+
 ## Fallback
 
 When the terminal is not iTerm2 and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.

@@ -12,6 +12,7 @@ module TerminalImage
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
   class ImageTooLarge < UnsupportedTerminal; end
+  class InvalidImage < StandardError; end
 
   class << self
     def show_url(url)
@@ -50,6 +51,8 @@ module TerminalImage
 
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
+      raise InvalidImage, 'Could not determine image dimensions' unless width && height
+
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 

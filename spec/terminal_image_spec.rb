@@ -84,6 +84,14 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
+
+      it 'raises without writing to stdout for invalid image input' do
+        File.open('README.md', 'rb') do |invalid_image|
+          expect do
+            expect { TerminalImage.show(invalid_image) }.to raise_error(TerminalImage::InvalidImage)
+          end.not_to output.to_stdout
+        end
+      end
     end
 
     context 'with sixel' do
@@ -124,6 +132,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      it 'rejects invalid image input' do
+        File.open('README.md', 'rb') do |invalid_image|
+          expect { TerminalImage.encode(invalid_image) }
+            .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
+        end
+      end
     end
 
     context 'with sixel' do
