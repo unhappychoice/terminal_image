@@ -3,15 +3,25 @@
 require 'terminal_image'
 
 RSpec.describe TerminalImage::PngConverter do
-  let(:command) { TerminalImage.send(:image_magick_command) }
-
   it 'converts a GIF to PNG with the installed ImageMagick' do
+    command, executable = TerminalImage.send(:image_magick_command)
     skip 'ImageMagick is not installed' unless command
 
-    png = described_class.convert(File.open('spec/files/sample.gif'), command: command)
+    png = described_class.convert(File.open('spec/files/sample.gif'), command: command, executable: executable)
 
     expect(FastImage.type(png)).to eq(:png)
     expect(FastImage.size(png)).to eq([150, 150])
+  end
+
+  describe '.validated_image_magick?' do
+    it 'rejects an executable that disappears before its identity is checked' do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, 'magick')
+
+        expect(Open3).not_to receive(:capture2e)
+        expect(described_class.validated_image_magick?('magick', path)).to be(false)
+      end
+    end
   end
 
   describe '.image_magick?' do
