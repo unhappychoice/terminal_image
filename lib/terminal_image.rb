@@ -4,6 +4,7 @@ require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
 require 'terminal_image/png_converter'
 require 'base64'
+require 'English'
 require 'fastimage'
 require 'open-uri'
 require 'tempfile'
@@ -50,11 +51,16 @@ module TerminalImage
 
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
+      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
+
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
     def encode_for_libsixel(file)
-      `img2sixel < #{file.path} 2>/dev/null`
+      output = IO.popen(['img2sixel'], 'rb', in: file.path, err: File::NULL, &:read)
+      return output if $CHILD_STATUS.success? && !output.empty?
+
+      raise UnsupportedFormat, 'img2sixel could not render the image'
     end
 
     def encode_for_ansi(file)
