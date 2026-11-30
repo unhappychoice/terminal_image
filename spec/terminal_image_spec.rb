@@ -26,7 +26,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(Net::HTTP).to receive(:start).with('example.com', 80, use_ssl: false, max_retries: 0).and_yield(http)
       allow(http).to receive(:finish)
       allow(http).to receive(:request).and_yield(response).and_return(response)
-      allow(response).to receive(:read_body).and_yield(image)
+      allow(response).to receive(:read_body)
+        .and_yield(image.byteslice(0, 16)).and_yield(image.byteslice(16..))
       stub_const('TerminalImage::URLDownload::MAX_BYTES', image.bytesize)
       allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
         create.call('image', @download_directory, &block)
@@ -39,6 +40,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   end
 
   shared_examples 'a bounded URL renderer' do |method|
+    it 'rejects a malformed URL before connecting' do
+      expect(Net::HTTP).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'https://example.com/invalid path.png') }
+        .to raise_error(URI::InvalidURIError)
+    end
+
     it 'removes the temporary file when the download fails' do
       allow(http).to receive(:request).and_raise(IOError, 'download failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(IOError, 'download failed')
@@ -264,12 +272,6 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
-      it 'does not call ImageMagick for PNG' do
-        allow(Open3).to receive(:capture3)
-        TerminalImage.encode(file)
-        expect(Open3).not_to have_received(:capture3)
-      end
-
       it 'raises for other formats when ImageMagick is not installed' do
         expect { TerminalImage.encode(File.open('spec/files/sample.gif')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
@@ -292,6 +294,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       def stub_commands(*available, image_magick: available)
         allow(TerminalImage).to receive(:which) { |cmd| available.include?(cmd) ? "/usr/bin/#{cmd}" : nil }
         allow(TerminalImage::PngConverter).to receive(:image_magick?) { |cmd| image_magick.include?(cmd) }
+      end
+
+      it 'encodes PNG as ANSI without probing or invoking ImageMagick' do
+        stub_commands('magick')
+        allow(TerminalImage::PngConverter).to receive(:convert).and_return(StringIO.new(png))
+
+        expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
+        expect(TerminalImage::PngConverter).not_to have_received(:image_magick?)
+        expect(TerminalImage::PngConverter).not_to have_received(:convert)
       end
 
       it 'converts the first frame to PNG with magick' do
