@@ -64,33 +64,62 @@ module TerminalImage
       end
 
       def encode_line(top, bottom)
-        top.each_with_index.map { |color, x| encode_cell(color, bottom[x]) }.join + RESET
+        row = Row.new
+        top.each_with_index { |color, x| row.append(color, bottom[x]) }
+        row.finish
+      end
+    end
+
+    class Row
+      def initialize
+        @output = +''
+        @foreground = nil
+        @background = :unknown
       end
 
-      def encode_cell(top, bottom)
-        case [visible?(top), visible?(bottom)]
-        when [true, true] then "#{foreground(top)}#{background(bottom)}#{UPPER_HALF_BLOCK}"
-        when [true, false] then "#{foreground(top)}#{DEFAULT_BACKGROUND}#{UPPER_HALF_BLOCK}"
-        when [false, true] then "#{foreground(bottom)}#{DEFAULT_BACKGROUND}#{LOWER_HALF_BLOCK}"
-        else "#{DEFAULT_BACKGROUND} "
-        end
+      def append(top, bottom)
+        upper = visible_rgb(top)
+        lower = visible_rgb(bottom)
+        emit_foreground(upper || lower)
+        emit_background(upper && lower)
+        @output << glyph(upper, lower)
       end
 
-      def visible?(color)
-        !color.nil? && ChunkyPNG::Color.a(color) >= MIN_VISIBLE_ALPHA
+      def finish
+        @output << RESET
       end
 
-      def foreground(color)
-        "\e[38;2;#{rgb(color)}m"
+      private
+
+      def emit_foreground(color)
+        return if color.nil? || color == @foreground
+
+        @output << "\e[38;2;#{rgb(color)}m"
+        @foreground = color
       end
 
-      def background(color)
-        "\e[48;2;#{rgb(color)}m"
+      def emit_background(color)
+        return if color == @background
+
+        @output << (color ? "\e[48;2;#{rgb(color)}m" : DEFAULT_BACKGROUND)
+        @background = color
+      end
+
+      def glyph(upper, lower)
+        return UPPER_HALF_BLOCK if upper
+        return LOWER_HALF_BLOCK if lower
+
+        ' '
+      end
+
+      def visible_rgb(color)
+        ChunkyPNG::Color.opaque!(color) if color && ChunkyPNG::Color.a(color) >= MIN_VISIBLE_ALPHA
       end
 
       def rgb(color)
         ChunkyPNG::Color.to_truecolor_bytes(color).join(';')
       end
     end
+    private_constant :Row
   end
 end

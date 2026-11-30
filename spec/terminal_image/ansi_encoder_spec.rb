@@ -24,6 +24,30 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         .to eq("#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀\e[0m")
     end
 
+    it 'sets each color once for an 80-column white row' do
+      white = ChunkyPNG::Color.rgb(255, 255, 255)
+      row = Array.new(80, white)
+
+      expect(described_class.encode(png([row, row]), width: 80))
+        .to eq("#{fg(255, 255, 255)}#{bg(255, 255, 255)}#{'▀' * 80}\e[0m")
+    end
+
+    it 'updates foreground and background independently across transparent cells' do
+      rows = [[red, red, blue, transparent, transparent, blue], [red, blue, blue, transparent, blue, blue]]
+      expected = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀#{bg(0, 0, 255)}▀#{fg(0, 0, 255)}▀\e[49m ▄" \
+                 "#{bg(0, 0, 255)}▀\e[0m"
+
+      expect(described_class.encode(png(rows), width: 80)).to eq(expected)
+    end
+
+    it 'reuses RGB colors when visible alpha changes' do
+      translucent_red = ChunkyPNG::Color.rgba(255, 0, 0, 128)
+      rows = [[red, translucent_red], [translucent_red, red]]
+
+      expect(described_class.encode(png(rows), width: 80))
+        .to eq("#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀▀\e[0m")
+    end
+
     it 'keeps the default background below the last row of an odd-height image' do
       expect(described_class.encode(png([[red]]), width: 80)).to eq("#{fg(255, 0, 0)}\e[49m▀\e[0m")
     end
@@ -37,14 +61,16 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
     end
 
     it 'separates cell rows with newlines' do
-      expect(described_class.encode(png([[red], [red], [blue], [blue]]), width: 80))
-        .to eq("#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m")
+      rows = [[red], [blue]] * 2
+      line = "#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀\e[0m"
+
+      expect(described_class.encode(png(rows), width: 80)).to eq("#{line}\n#{line}")
     end
 
     it 'encodes and resets every line of a tall odd-height image with transparency' do
       rows = ([[transparent, red], [blue, transparent]] * 500) + [[red, transparent]]
-      paired_line = "#{fg(0, 0, 255)}\e[49m▄#{fg(255, 0, 0)}\e[49m▀\e[0m\n"
-      last_line = "#{fg(255, 0, 0)}\e[49m▀\e[49m \e[0m"
+      paired_line = "#{fg(0, 0, 255)}\e[49m▄#{fg(255, 0, 0)}▀\e[0m\n"
+      last_line = "#{fg(255, 0, 0)}\e[49m▀ \e[0m"
 
       expected = (paired_line * 500) + last_line
       expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
