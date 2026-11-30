@@ -12,10 +12,13 @@ module TerminalImage
     GIF_GLOBAL_COLOR_TABLE = 0x80
     GIF_MAX_PALETTE_SIZE = 256 * 3
 
+    @validations = {}
+    @validation_lock = Mutex.new
+
     class << self
-      def convert(file, command:)
+      def convert(file, command:, executable: command)
         options = canvas_options(file)
-        png, status = pipe([command, *RESOURCE_LIMITS, '-[0]', *options, 'png:-'], file)
+        png, status = pipe([executable, *RESOURCE_LIMITS, '-[0]', *options, 'png:-'], file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
@@ -24,6 +27,19 @@ module TerminalImage
       def image_magick?(command)
         output, status = Open3.capture2e(command, '-version')
         status.success? && output.include?('ImageMagick')
+      rescue SystemCallError
+        false
+      end
+
+      def validated_image_magick?(name, path)
+        @validation_lock.synchronize do
+          identity = executable_identity(path)
+          return true if identity == @validations[name]
+          return false unless image_magick?(path)
+
+          @validations[name] = identity
+          true
+        end
       rescue SystemCallError
         false
       end
@@ -51,6 +67,11 @@ module TerminalImage
 
         rgb = header.byteslice(GIF_HEADER_SIZE + (index * 3), 3)
         "##{rgb.unpack1('H*')}" if rgb&.bytesize == 3
+      end
+
+      def executable_identity(path)
+        stat = File.stat(path)
+        [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
       end
 
       def pipe(args, input)
