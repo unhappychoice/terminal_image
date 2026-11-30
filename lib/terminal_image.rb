@@ -66,10 +66,13 @@ module TerminalImage
 
     def show_for_iterm2(file)
       $stdout.write(iterm2_header(file))
-      while (chunk = file.read(ITERM2_READ_SIZE))
-        $stdout.write(Base64.strict_encode64(chunk))
+      begin
+        while (chunk = file.read(ITERM2_READ_SIZE))
+          $stdout.write(Base64.strict_encode64(chunk))
+        end
+      ensure
+        puts "\a"
       end
-      puts "\a"
     end
 
     def encode_for_iterm2(file)

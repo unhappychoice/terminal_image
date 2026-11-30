@@ -113,6 +113,21 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
 
+      it 'terminates a partial frame and propagates the image read error' do
+        input = StringIO.new('abc')
+        error = IOError.new('image read failed')
+        allow(FastImage).to receive(:size).with(input).and_return([1, 1])
+        allow(input).to receive(:read).and_wrap_original do |read, length|
+          raise error if input.eof?
+
+          read.call(length)
+        end
+
+        expect do
+          expect { TerminalImage.show(input) }.to raise_error(IOError) { |raised| expect(raised).to equal(error) }
+        end.to output("\e]1337;File=inline=1;width=1px;height=1px:YWJj\a\n").to_stdout
+      end
+
       [0, 1, 2].each do |remainder|
         it "streams a multi-chunk image with #{remainder} trailing Base64 input bytes" do
           image = File.binread('spec/files/sample.png').ljust(150_000 + remainder, "\xff".b)
