@@ -98,8 +98,8 @@ module TerminalImage
         active_bg = :unknown
         top.each_index.with_object(+'') do |x, output|
           fg, bg, glyph = cell_attributes(top[x], bottom[x])
-          output << foreground(fg) if fg && fg != active_fg
-          output << (bg ? background(bg) : DEFAULT_BACKGROUND) if bg != active_bg
+          output << color_sequence(38, fg) if fg && fg != active_fg
+          output << (bg ? color_sequence(48, bg) : DEFAULT_BACKGROUND) if bg != active_bg
           active_fg = fg || active_fg
           active_bg = bg
           output << glyph
@@ -119,16 +119,8 @@ module TerminalImage
         color & 0xffffff00 if color && ChunkyPNG::Color.a(color) >= MIN_VISIBLE_ALPHA
       end
 
-      def foreground(color)
-        "\e[38;2;#{rgb(color)}m"
-      end
-
-      def background(color)
-        "\e[48;2;#{rgb(color)}m"
-      end
-
-      def rgb(color)
-        ChunkyPNG::Color.to_truecolor_bytes(color).join(';')
+      def color_sequence(code, color)
+        "\e[#{code};2;#{ChunkyPNG::Color.to_truecolor_bytes(color).join(';')}m"
       end
     end
   end
