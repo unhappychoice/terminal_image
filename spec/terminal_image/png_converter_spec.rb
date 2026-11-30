@@ -5,13 +5,51 @@ require 'terminal_image'
 RSpec.describe TerminalImage::PngConverter do
   let(:command) { TerminalImage.send(:image_magick_command) }
 
-  it 'converts a GIF to PNG with the installed ImageMagick' do
-    skip 'ImageMagick is not installed' unless command
+  describe 'conversion with ImageMagick' do
+    before { skip 'ImageMagick is not installed' unless command }
 
-    png = described_class.convert(File.open('spec/files/sample.gif'), command: command)
+    def image_input(*args)
+      bytes, error, status = Open3.capture3(command, *args, binmode: true)
+      raise error unless status.success?
 
-    expect(FastImage.type(png)).to eq(:png)
-    expect(FastImage.size(png)).to eq([150, 150])
+      StringIO.new(bytes)
+    end
+
+    it 'keeps the dimensions of a GIF narrower than the terminal' do
+      File.open('spec/files/sample.gif', 'rb') do |file|
+        png = described_class.convert(file, command: command, width: 200)
+
+        expect(FastImage.type(png)).to eq(:png)
+        expect(FastImage.size(png)).to eq([150, 150])
+      end
+    end
+
+    it 'samples the first frame without blending its colors or transparency' do
+      gif = image_input('-size', '8x6', 'xc:none', '-fill', 'red', '-draw', 'rectangle 0,0 3,5', 'xc:blue', 'gif:-')
+      png = described_class.convert(gif, command: command, width: 4)
+      image = ChunkyPNG::Image.from_io(png)
+
+      expect([image.width, image.height]).to eq([4, 3])
+      red = ChunkyPNG::Color.rgb(255, 0, 0)
+      expect(image.row(0).first(2)).to eq([red, red])
+      expect(image.row(0).last(2).map { |color| ChunkyPNG::Color.a(color) }).to eq([0, 0])
+    end
+
+    it 'passes an 80 by 80 PNG to the ANSI decoder for a 4000 by 4000 JPEG' do
+      jpeg = image_input('-size', '4000x4000', 'xc:red', 'jpeg:-')
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+      allow(TerminalImage).to receive(:image_magick_command).and_return(command)
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
+      expect(ChunkyPNG::Image).to receive(:from_io).and_wrap_original do |decode, png|
+        expect(FastImage.size(png)).to eq([80, 80])
+        png.rewind
+        decode.call(png)
+      end
+
+      TerminalImage.encode(jpeg)
+    end
   end
 
   describe '.image_magick?' do
