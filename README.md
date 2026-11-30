@@ -44,9 +44,14 @@ string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoi
 ## Fallback
 
 When the terminal is not iTerm2 and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.
-Each character cell is an upper half block (`▀`): the foreground color is one pixel and the background color is the pixel below it.
+Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
+uses the top pixel as its foreground color and the bottom pixel as its background color if the bottom pixel is visible.
+When only the bottom pixel is visible, a lower half block (`▄`) uses the bottom pixel as its foreground color.
+When both pixels are transparent, the cell is a space. Transparent pixels use the terminal's default background.
+
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
-Transparent pixels keep the terminal's default background.
+The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exceeds 50 million pixels (width × height)
+before resizing, even if the resized image would fit.
 
 Supported formats:
 
