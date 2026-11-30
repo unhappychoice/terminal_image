@@ -77,15 +77,21 @@ module TerminalImage
       type = FastImage.type(file)
       return file if type == :png
 
-      command = image_magick_command
+      command, executable = image_magick_command
       raise UnsupportedFormat, unsupported_format_message(type) unless command
 
       AnsiEncoder.ensure_within_pixel_limit(*FastImage.size(file))
-      PngConverter.convert(file, command: command)
+      PngConverter.convert(file, command: command, executable: executable)
     end
 
     def image_magick_command
-      PngConverter::COMMANDS.find { |cmd| which(cmd) && PngConverter.image_magick?(cmd) }
+      PngConverter::COMMANDS.each do |name|
+        executable = which(name)
+        next unless executable
+
+        return [name, executable] if PngConverter.validated_image_magick?(name, executable)
+      end
+      nil
     end
 
     def unsupported_format_message(type)
