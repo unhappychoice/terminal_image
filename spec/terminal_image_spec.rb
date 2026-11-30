@@ -201,6 +201,21 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif).twice
       end
 
+      it 'retries a failed magick probe and caches the successful retry' do
+        stub_command(magick)
+        failed_status = instance_double(Process::Status, success?: false)
+        allow(Open3).to receive(:capture2e).with(magick, '-version')
+          .and_return(['Temporary failure', failed_status], ['Version: ImageMagick', status])
+
+        expect { TerminalImage.encode(gif) }
+          .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick/)
+        expected = TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30)
+        2.times { expect(TerminalImage.encode(gif)).to eq(expected) }
+
+        expect(Open3).to have_received(:capture2e).with(magick, '-version').twice
+        expect(TerminalImage::PngConverter).to have_received(:pipe).twice
+      end
+
       it 'validates the executable discovered after PATH changes' do
         stub_command(magick)
         TerminalImage.encode(gif)
@@ -245,7 +260,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           expect { TerminalImage.encode(gif) }
             .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick/)
         end
-        expect(Open3).to have_received(:capture2e).with(convert, '-version').twice
+        expect(Open3).to have_received(:capture2e).with(convert, '-version').exactly(3).times
         expect(TerminalImage::PngConverter).to have_received(:pipe).once
       end
 

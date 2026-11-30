@@ -31,12 +31,11 @@ module TerminalImage
       def validated_image_magick?(name, path)
         @validation_lock.synchronize do
           identity = executable_identity(path)
-          previous_identity, valid = @validations[name]
-          return valid if identity == previous_identity
+          return true if identity == @validations[name]
+          return false unless image_magick?(path)
 
-          valid = image_magick?(path)
-          @validations[name] = [identity, valid]
-          valid
+          @validations[name] = identity
+          true
         end
       rescue SystemCallError
         false
