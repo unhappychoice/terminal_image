@@ -5,8 +5,8 @@
 Fork and clone the repository, then use the Ruby version in [.ruby-version](.ruby-version)
 and the Bundler version under `BUNDLED WITH` in [Gemfile.lock](Gemfile.lock).
 Install libsixel and make sure `img2sixel` is on your `PATH` for the sixel specs.
-On Ubuntu, install the `libsixel-bin` package. Install ImageMagick if you want
-to run the GIF conversion spec against a real `magick` or `convert` executable.
+ImageMagick is also required to run the GIF conversion spec against a real
+`magick` or `convert` executable. On Ubuntu, install `libsixel-bin` and `imagemagick`.
 
 From the root of your clone, install the gem dependencies:
 
@@ -22,6 +22,9 @@ Run the same test and lint commands used by CI:
 bundle exec rspec
 bundle exec rubocop lib
 ```
+
+Run `COVERAGE=true bundle exec rspec` with both image tools installed to apply
+the same 98% minimum line coverage as CI and generate the report in `coverage/`.
 
 ## Open a pull request
 
