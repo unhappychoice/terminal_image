@@ -41,6 +41,11 @@ string = TerminalImage.encode(File.open('your-image-path.png'))
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 ```
 
+Both URL methods allow 30 seconds for the entire download, including redirects.
+Pass `download_timeout: 10` to set a different deadline in seconds. The value must
+be finite and positive. If the deadline expires, the methods raise
+`Timeout::Error` before rendering.
+
 ## Fallback
 
 When the terminal is not iTerm2 and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.

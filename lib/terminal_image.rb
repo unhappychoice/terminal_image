@@ -7,23 +7,26 @@ require 'base64'
 require 'fastimage'
 require 'open-uri'
 require 'tempfile'
+require 'timeout'
 
 module TerminalImage
+  DEFAULT_DOWNLOAD_TIMEOUT = 30
+
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
   class ImageTooLarge < UnsupportedTerminal; end
 
   class << self
-    def show_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.show(file) }
+    def show_url(url, download_timeout: DEFAULT_DOWNLOAD_TIMEOUT)
+      with_downloaded_image(url, download_timeout) { |file| TerminalImage.show(file) }
     end
 
     def show(file)
       puts encode(file)
     end
 
-    def encode_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.encode(file) }
+    def encode_url(url, download_timeout: DEFAULT_DOWNLOAD_TIMEOUT)
+      with_downloaded_image(url, download_timeout) { |file| TerminalImage.encode(file) }
     end
 
     def encode(file)
@@ -38,14 +41,23 @@ module TerminalImage
 
     private
 
-    def with_downloaded_image(url)
+    def with_downloaded_image(url, download_timeout)
+      validate_download_timeout(download_timeout)
       Tempfile.create do |file|
         file.binmode
-        URI.parse(url).open { |source| IO.copy_stream(source, file) }
+        Timeout.timeout(download_timeout) do
+          URI.parse(url).open { |source| IO.copy_stream(source, file) }
+        end
         file.flush
         file.rewind
         yield file
       end
+    end
+
+    def validate_download_timeout(seconds)
+      return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive?
+
+      raise ArgumentError, 'download_timeout must be a finite positive number of seconds'
     end
 
     def encode_for_iterm2(file)
