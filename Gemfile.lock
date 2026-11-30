@@ -117,7 +117,7 @@ PLATFORMS
   x86_64-linux
 
 DEPENDENCIES
-  bundler (~> 2.0)
+  bundler (~> 4.1)
   guard
   guard-rspec
   guard-rubocop
@@ -129,4 +129,4 @@ DEPENDENCIES
   terminal_image!
 
 BUNDLED WITH
-   2.4.14
+  4.1.1
