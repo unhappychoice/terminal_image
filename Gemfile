@@ -7,7 +7,6 @@ gemspec
 
 group :development do
   gem 'bundler', '~> 2.0'
-  gem 'codecov'
   gem 'guard'
   gem 'guard-rspec'
   gem 'guard-rubocop'
@@ -15,4 +14,5 @@ group :development do
   gem 'rspec', '~> 3.13'
   gem 'rubocop'
   gem 'simplecov'
+  gem 'simplecov-cobertura'
 end
