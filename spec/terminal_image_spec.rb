@@ -263,11 +263,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage::PngConverter).not_to have_received(:pipe)
       end
 
-      it 'raises when the conversion fails' do
-        stub_command(convert)
-        allow(status).to receive(:success?) { false }
-        expect { TerminalImage.encode(gif) }
-          .to raise_error(TerminalImage::UnsupportedFormat, /convert could not convert the image/)
+      %w[magick convert].each do |command|
+        it "reports only the #{command} command name when conversion fails" do
+          stub_command(File.join(@command_directory, command))
+          allow(status).to receive(:success?) { false }
+          expect { TerminalImage.encode(gif) }
+            .to raise_error(TerminalImage::UnsupportedFormat, "#{command} could not convert the image to PNG")
+        end
       end
     end
   end
