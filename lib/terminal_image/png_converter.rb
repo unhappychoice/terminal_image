@@ -9,10 +9,13 @@ module TerminalImage
     COMMANDS = %w[magick convert].freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
 
+    @validations = {}
+    @validation_lock = Mutex.new
+
     class << self
-      def convert(file, command:, width:)
+      def convert(file, command:, width:, executable: command)
         file.rewind
-        png, status = pipe([command, *RESOURCE_LIMITS, '-[0]', '-sample', "#{width}x>", 'png:-'], file)
+        png, status = pipe([executable, *RESOURCE_LIMITS, '-[0]', '-sample', "#{width}x>", 'png:-'], file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
@@ -25,7 +28,25 @@ module TerminalImage
         false
       end
 
+      def validated_image_magick?(name, path)
+        @validation_lock.synchronize do
+          identity = executable_identity(path)
+          return true if identity == @validations[name]
+          return false unless image_magick?(path)
+
+          @validations[name] = identity
+          true
+        end
+      rescue SystemCallError
+        false
+      end
+
       private
+
+      def executable_identity(path)
+        stat = File.stat(path)
+        [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
+      end
 
       def pipe(args, input)
         Open3.popen2(*args, err: File::NULL) do |stdin, stdout, wait|

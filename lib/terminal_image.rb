@@ -2,6 +2,7 @@
 
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
+require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'base64'
 require 'fastimage'
@@ -29,6 +30,8 @@ module TerminalImage
     def encode(file)
       if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
         encode_for_iterm2(file)
+      elsif direct_kitty? && FastImage.type(file) == :png
+        KittyEncoder.encode(file)
       elsif which 'img2sixel'
         encode_for_libsixel(file)
       else
@@ -37,6 +40,10 @@ module TerminalImage
     end
 
     private
+
+    def direct_kitty?
+      ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
+    end
 
     def with_downloaded_image(url)
       Tempfile.create do |file|
@@ -66,15 +73,21 @@ module TerminalImage
       type = FastImage.type(file)
       return file if type == :png
 
-      command = image_magick_command
+      command, executable = image_magick_command
       raise UnsupportedFormat, unsupported_format_message(type) unless command
 
       AnsiEncoder.ensure_within_pixel_limit(*FastImage.size(file))
-      PngConverter.convert(file, command: command, width: width)
+      PngConverter.convert(file, command: command, width: width, executable: executable)
     end
 
     def image_magick_command
-      PngConverter::COMMANDS.find { |cmd| which(cmd) && PngConverter.image_magick?(cmd) }
+      PngConverter::COMMANDS.each do |name|
+        executable = which(name)
+        next unless executable
+
+        return [name, executable] if PngConverter.validated_image_magick?(name, executable)
+      end
+      nil
     end
 
     def unsupported_format_message(type)
