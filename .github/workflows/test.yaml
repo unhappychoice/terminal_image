@@ -18,8 +18,7 @@ jobs:
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: .ruby-version
-      - name: Install bundler
-        run: gem install bundler
+          bundler: Gemfile.lock
       - name: Install dependencies
         run: bundle install --jobs 4
       - name: Run test
@@ -41,14 +40,13 @@ jobs:
         ruby: ['3.4.4', '3.3.8']
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Set up Rub
+      - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
+          bundler: Gemfile.lock
       - name: Install libsixel
         run: sudo apt-get install libsixel-bin
-      - name: Install bundler
-        run: gem install bundler
       - name: Install dependencies
         run: bundle install --jobs 4
       - name: Run test

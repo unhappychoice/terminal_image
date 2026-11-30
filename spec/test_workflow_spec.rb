@@ -10,6 +10,16 @@ RSpec.describe 'GitHub Actions test workflow' do
   let(:coverage_job) { jobs.fetch('coverage') }
   let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
 
+  it 'installs the locked Bundler version for lint and test jobs' do
+    jobs.values_at('lint', 'test').each do |job|
+      expect(job.fetch('steps')).to include(a_hash_including(
+        'uses' => 'ruby/setup-ruby@v1',
+        'with' => a_hash_including('bundler' => 'Gemfile.lock')
+      ))
+      expect(job.fetch('steps')).not_to include(a_hash_including('run' => 'gem install bundler'))
+    end
+  end
+
   it 'runs the Ruby test matrix on pull requests with read-only permissions' do
     expect(workflow.fetch(true).fetch('pull_request').fetch('branches')).to eq(['master'])
     expect(test_job['if']).to be_nil
