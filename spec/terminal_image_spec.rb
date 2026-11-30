@@ -7,6 +7,23 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     expect(TerminalImage::VERSION).not_to be nil
   end
 
+  before do
+    allow(ENV).to receive(:[]).and_call_original
+    %w[TERM TMUX STY].each { |key| allow(ENV).to receive(:[]).with(key).and_return(nil) }
+  end
+
+  shared_context 'with direct Kitty' do
+    let(:png_path) { 'spec/files/sample.png' }
+    let(:kitty_encoding) { File.open(png_path, 'rb') { |image| TerminalImage::KittyEncoder.encode(image) } }
+
+    before do
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(ENV).to receive(:[]).with('TERM').and_return('xterm-kitty')
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return('/usr/bin/img2sixel')
+    end
+  end
+
   shared_context 'with an image URL' do
     let(:url) { 'http://example.com/sample.png' }
     let(:source) { URI.parse(url) }
@@ -58,6 +75,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     include_context 'with an image URL'
     include_examples 'a URL renderer that cleans up on failure', :show_url
 
+    context 'with Kitty' do
+      include_context 'with direct Kitty'
+      it { expect { TerminalImage.show_url(url) }.to output("#{kitty_encoding}\n").to_stdout }
+    end
+
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
@@ -80,6 +102,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   describe '#show' do
     let(:file) { File.open('spec/files/sample.png') }
 
+    context 'with Kitty' do
+      include_context 'with direct Kitty'
+      it { expect { TerminalImage.show(file) }.to output("#{kitty_encoding}\n").to_stdout }
+    end
+
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
@@ -100,6 +127,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     include_context 'with an image URL'
     include_examples 'a URL renderer that cleans up on failure', :encode_url
 
+    context 'with Kitty' do
+      include_context 'with direct Kitty'
+      it { expect(TerminalImage.encode_url(url)).to eq(kitty_encoding) }
+    end
+
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
@@ -119,6 +151,35 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#encode' do # rubocop:disable Metrics/BlockLength
     let(:file) { File.open('spec/files/sample.png') }
+
+    context 'with Kitty' do
+      include_context 'with direct Kitty'
+
+      it 'selects Kitty for PNG before Sixel' do
+        expect(TerminalImage).not_to receive(:which)
+        expect(TerminalImage.encode(file)).to eq(kitty_encoding)
+      end
+
+      it 'keeps Sixel available for non-PNG files' do
+        File.open('spec/files/sample.gif', 'rb') do |gif|
+          expect(TerminalImage).to receive(:encode_for_libsixel).with(gif).and_return('sixel output')
+          expect(TerminalImage.encode(gif)).to eq('sixel output')
+        end
+      end
+
+      %w[TMUX STY].each do |key|
+        it "keeps Sixel available when #{key} identifies a multiplexer" do
+          allow(ENV).to receive(:[]).with(key).and_return('session')
+          expect(TerminalImage.encode(file)).to start_with("\eP")
+        end
+      end
+
+      it 'falls back to ANSI for ambiguous terminals without Sixel' do
+        allow(ENV).to receive(:[]).with('TERM').and_return('screen-256color')
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+        expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(file))
+      end
+    end
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }

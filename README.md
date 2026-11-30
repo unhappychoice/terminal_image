@@ -8,8 +8,8 @@
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
 TerminalImage is a library to show images on terminals. 
-Currently, this library supports [iTerm2](https://iterm2.com/index.html) and terminals with [libsixel](https://github.com/saitoha/libsixel) installed.
-On other terminals, images fall back to 24-bit ANSI colors (see [Fallback](#fallback)).
+TerminalImage supports [iTerm2](https://iterm2.com/index.html), [Kitty](https://sw.kovidgoyal.net/kitty/graphics-protocol/) for PNG images, and terminals with [libsixel](https://github.com/saitoha/libsixel) installed.
+When none of these backends apply, images fall back to 24-bit ANSI colors (see [Fallback](#fallback)).
 
 ![](./images/example.png)
 
@@ -21,9 +21,7 @@ Add this line to your application's Gemfile:
 gem 'terminal_image'
 ```
 
-Terminals other than iTerm2:
-
-Please install `libsixel`'s `img2sixel` command following https://github.com/saitoha/libsixel#install
+For Sixel output, install `libsixel`'s `img2sixel` command following https://github.com/saitoha/libsixel#install
 
 ## Usage
 
@@ -41,9 +39,14 @@ string = TerminalImage.encode(File.open('your-image-path.png'))
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 ```
 
+## Kitty
+
+PNG images use Kitty graphics automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The original PNG is sent inline without external tools.
+Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
+
 ## Fallback
 
-When the terminal is not iTerm2 and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.
+When iTerm2 and Kitty do not apply and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.
 Each character cell is an upper half block (`▀`): the foreground color is one pixel and the background color is the pixel below it.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
 Transparent pixels keep the terminal's default background.
