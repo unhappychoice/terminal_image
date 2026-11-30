@@ -14,6 +14,17 @@ RSpec.describe TerminalImage::PngConverter do
     expect(FastImage.size(png)).to eq([150, 150])
   end
 
+  describe '.validated_image_magick?' do
+    it 'rejects an executable that disappears before its identity is checked' do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, 'magick')
+
+        expect(Open3).not_to receive(:capture2e)
+        expect(described_class.validated_image_magick?('magick', path)).to be(false)
+      end
+    end
+  end
+
   describe '.image_magick?' do
     it 'accepts a command that reports ImageMagick' do
       allow(Open3).to receive(:capture2e) { ["Version: ImageMagick 7.1.1\n", instance_double(Process::Status, success?: true)] }

@@ -77,8 +77,7 @@ module TerminalImage
         executable = which(name)
         next unless executable
 
-        path = File.absolute_path(executable)
-        return path if PngConverter.validated_image_magick?(name, path)
+        return executable if PngConverter.validated_image_magick?(name, executable)
       end
       nil
     end

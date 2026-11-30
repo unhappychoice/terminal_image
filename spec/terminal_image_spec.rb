@@ -217,6 +217,25 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         end
       end
 
+      it 'validates and invokes the executable found through a symlink followed by dot-dot' do
+        target = File.join(@command_directory, 'target')
+        Dir.mkdir(target)
+        Dir.mkdir(File.join(target, 'bin'))
+        link = File.join(@command_directory, 'link')
+        File.symlink(File.join(target, 'bin'), link)
+        path = File.join(link, '..')
+        executable = File.join(path, 'magick')
+        stub_command(executable)
+        stub_command(magick, version: 'Another conversion tool')
+        allow(ENV).to receive(:[]).with('PATH').and_return(path)
+
+        TerminalImage.encode(gif)
+
+        expect(Open3).to have_received(:capture2e).with(executable, '-version').once
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+      end
+
       it 'revalidates convert when its contents change at the same path' do
         stub_command(convert)
         TerminalImage.encode(gif)
