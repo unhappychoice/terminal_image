@@ -54,6 +54,18 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  shared_context 'with ANSI selected and a sixel converter available' do
+    let(:ansi_output) do
+      File.open('spec/files/sample.png', 'rb') { |image| TerminalImage::AnsiEncoder.encode(image, width: 30) }
+    end
+
+    before do
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('Not a iTerm')
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return('/usr/bin/img2sixel')
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(30)
+    end
+  end
+
   describe '#show_url' do
     include_context 'with an image URL'
     include_examples 'a URL renderer that cleans up on failure', :show_url
@@ -65,15 +77,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     context 'with sixel' do
-      before do
-        allow(ENV).to receive(:fetch) { 'Not a iTerm' }
-        allow(TerminalImage).to receive(:which) { true }
-      end
+      before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       it 'matches sixel output from the local image' do
         local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
         expect(local_encoding).not_to be_empty
-        expect { TerminalImage.show_url(url) }.to output("#{local_encoding}\n").to_stdout
+        expect { TerminalImage.show_url(url, sixel: true) }.to output("#{local_encoding}\n").to_stdout
       end
+    end
+
+    context 'with ANSI selected' do
+      include_context 'with ANSI selected and a sixel converter available'
+      it { expect { TerminalImage.show_url(url, sixel: false) }.to output("#{ansi_output}\n").to_stdout }
     end
   end
 
@@ -88,11 +102,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'with sixel' do
       let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\\n" }
-      before do
-        allow(ENV).to receive(:fetch) { 'Not a iTerm' }
-        allow(TerminalImage).to receive(:which) { true }
-      end
+      before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
+    end
+
+    context 'with ANSI selected' do
+      include_context 'with ANSI selected and a sixel converter available'
+      it { expect { TerminalImage.show(file, sixel: false) }.to output("#{ansi_output}\n").to_stdout }
     end
   end
 
@@ -108,12 +124,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'with sixel' do
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      before { allow(TerminalImage).to receive(:which) { true } }
       it 'matches sixel output from the local image' do
         local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
         expect(local_encoding).not_to be_empty
-        expect(TerminalImage.encode_url(url)).to eq(local_encoding)
+        expect(TerminalImage.encode_url(url, sixel: true)).to eq(local_encoding)
       end
+    end
+
+    context 'with ANSI selected' do
+      include_context 'with ANSI selected and a sixel converter available'
+      it { expect(TerminalImage.encode_url(url, sixel: false)).to eq(ansi_output) }
     end
   end
 
@@ -124,13 +144,22 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      it 'uses sixel for an explicitly selected destination' do
+        expect(TerminalImage.encode(file, sixel: true)).to start_with("\eP")
+      end
     end
 
     context 'with sixel' do
       let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\" }
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      before { allow(TerminalImage).to receive(:which) { true } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+      it { expect(TerminalImage.encode(file, sixel: true)).to eq(expected) }
+    end
+
+    context 'with ANSI selected' do
+      include_context 'with ANSI selected and a sixel converter available'
+      it { expect(TerminalImage.encode(file, sixel: false)).to eq(ansi_output) }
     end
 
     context 'without iTerm2 and libsixel' do
@@ -140,6 +169,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'falls back to ANSI colors' do
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
+      end
+
+      it 'falls back to ANSI when the destination supports sixel but the converter is missing' do
+        expect(TerminalImage.encode(file, sixel: true))
+          .to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
       it 'raises for other formats when ImageMagick is not installed' do

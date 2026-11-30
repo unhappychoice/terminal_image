@@ -14,26 +14,26 @@ module TerminalImage
   class ImageTooLarge < UnsupportedTerminal; end
 
   class << self
-    def show_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.show(file) }
+    def show_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| show(file, sixel: sixel) }
     end
 
-    def show(file)
-      puts encode(file)
+    def show(file, sixel: nil)
+      puts encode(file, sixel: sixel)
     end
 
-    def encode_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.encode(file) }
+    def encode_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| encode(file, sixel: sixel) }
     end
 
-    def encode(file)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
-        encode_for_iterm2(file)
-      elsif which 'img2sixel'
-        encode_for_libsixel(file)
-      else
-        encode_for_ansi(file)
-      end
+    def encode(file, sixel: nil)
+      return encode_for_ansi(file) if sixel == false
+      return encode_for_iterm2(file) if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+
+      converter = which('img2sixel')
+      return encode_for_libsixel(file, converter) if converter
+
+      encode_for_ansi(file)
     end
 
     private
@@ -53,8 +53,8 @@ module TerminalImage
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
-    def encode_for_libsixel(file)
-      `img2sixel < #{file.path} 2>/dev/null`
+    def encode_for_libsixel(file, converter)
+      IO.popen([[converter, converter]], 'rb', in: file.path, err: File::NULL, &:read)
     end
 
     def encode_for_ansi(file)

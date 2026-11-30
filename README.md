@@ -8,8 +8,7 @@
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
 TerminalImage is a library to show images on terminals. 
-Currently, this library supports [iTerm2](https://iterm2.com/index.html) and terminals with [libsixel](https://github.com/saitoha/libsixel) installed.
-On other terminals, images fall back to 24-bit ANSI colors (see [Fallback](#fallback)).
+It supports [iTerm2](https://iterm2.com/index.html), sixel via [libsixel](https://github.com/saitoha/libsixel), and 24-bit ANSI colors (see [Fallback](#fallback)).
 
 ![](./images/example.png)
 
@@ -21,9 +20,7 @@ Add this line to your application's Gemfile:
 gem 'terminal_image'
 ```
 
-Terminals other than iTerm2:
-
-Please install `libsixel`'s `img2sixel` command following https://github.com/saitoha/libsixel#install
+For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
 
 ## Usage
 
@@ -43,7 +40,12 @@ string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoi
 
 ## Fallback
 
-When the terminal is not iTerm2 and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.
+All four methods accept a `sixel:` keyword. For a known destination, pass `sixel: false` to select ANSI
+or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
+When omitted or set to `nil`, the library uses its default selection: iTerm2 when `TERM_PROGRAM` is
+`iTerm.app`, then sixel if `img2sixel` is available, then ANSI.
+
+ANSI output uses 24-bit ("truecolor") colors.
 Each character cell is an upper half block (`▀`): the foreground color is one pixel and the background color is the pixel below it.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
 Transparent pixels keep the terminal's default background.
