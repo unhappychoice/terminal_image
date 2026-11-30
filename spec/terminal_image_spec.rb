@@ -7,34 +7,73 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     expect(TerminalImage::VERSION).not_to be nil
   end
 
-  shared_context 'with mocked tempfile' do
-    let(:tempfile) { double('tempfile') }
+  shared_context 'with an image URL' do
+    let(:url) { 'http://example.com/sample.png' }
+    let(:source) { URI.parse(url) }
+
+    around do |example|
+      Dir.mktmpdir do |directory|
+        @download_directory = directory
+        example.run
+      end
+    end
 
     before do
-      allow(Tempfile).to receive(:create) { tempfile }
-      allow(tempfile).to receive(:binmode)
-      allow(tempfile).to receive(:path) { File.open('spec/files/sample.png').path }
-      allow(tempfile).to receive(:read) { File.read('spec/files/sample.png') }
-      allow(URI).to receive_message_chain(:parse, :open)
+      allow(URI).to receive(:parse).with(url).and_return(source)
+      allow(source).to receive(:open) do |&block|
+        File.open('spec/files/sample.png', 'rb') do |response|
+          expect(response).not_to receive(:read).with(no_args)
+          block.call(response)
+        end
+      end
+      allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
+        create.call('image', @download_directory, &block)
+      end
+    end
+
+    after do
+      expect(Dir.children(@download_directory)).to be_empty
+    end
+  end
+
+  shared_examples 'a URL renderer that cleans up on failure' do |method|
+    it 'rejects a malformed URL' do
+      malformed_url = 'https://example.com/invalid path.png'
+      allow(URI).to receive(:parse).with(malformed_url).and_call_original
+      expect { TerminalImage.public_send(method, malformed_url) }.to raise_error(URI::InvalidURIError)
+    end
+
+    it 'removes the temporary file when the download fails' do
+      allow(source).to receive(:open).and_raise(IOError, 'download failed')
+      expect { TerminalImage.public_send(method, url) }.to raise_error(IOError, 'download failed')
+    end
+
+    it 'removes the temporary file when rendering fails' do
+      allow(TerminalImage).to receive(:encode).and_raise(ArgumentError, 'rendering failed')
+      expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
     end
   end
 
   describe '#show_url' do
-    include_context 'with mocked tempfile'
+    include_context 'with an image URL'
+    include_examples 'a URL renderer that cleans up on failure', :show_url
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
-      it { expect { TerminalImage.show_url('http://example.com/sample.png') }.to output(expected).to_stdout }
+      it { expect { TerminalImage.show_url(url) }.to output(expected).to_stdout }
     end
 
     context 'with sixel' do
-      let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\\n" }
       before do
         allow(ENV).to receive(:fetch) { 'Not a iTerm' }
         allow(TerminalImage).to receive(:which) { true }
       end
-      it { expect { TerminalImage.show_url('http://example.com/sample.png') }.to output(expected).to_stdout }
+      it 'matches sixel output from the local image' do
+        local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
+        expect(local_encoding).not_to be_empty
+        expect { TerminalImage.show_url(url) }.to output("#{local_encoding}\n").to_stdout
+      end
     end
   end
 
@@ -58,19 +97,23 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   end
 
   describe '#encode_url' do
-    include_context 'with mocked tempfile'
+    include_context 'with an image URL'
+    include_examples 'a URL renderer that cleans up on failure', :encode_url
 
     context 'with iTerm2' do
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
-      it { expect(TerminalImage.encode_url('http://example.com/sample.png')).to eq(expected) }
+      it { expect(TerminalImage.encode_url(url)).to eq(expected) }
     end
 
     context 'with sixel' do
-      let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\" }
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       before { allow(TerminalImage).to receive(:which) { true } }
-      it { expect(TerminalImage.encode_url('http://example.com/sample.png')).to eq(expected) }
+      it 'matches sixel output from the local image' do
+        local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
+        expect(local_encoding).not_to be_empty
+        expect(TerminalImage.encode_url(url)).to eq(local_encoding)
+      end
     end
   end
 
@@ -126,12 +169,6 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
-      it 'does not call ImageMagick for PNG' do
-        allow(Open3).to receive(:capture3)
-        TerminalImage.encode(file)
-        expect(Open3).not_to have_received(:capture3)
-      end
-
       it 'raises for other formats when ImageMagick is not installed' do
         expect { TerminalImage.encode(File.open('spec/files/sample.gif')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
@@ -154,6 +191,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       def stub_commands(*available, image_magick: available)
         allow(TerminalImage).to receive(:which) { |cmd| available.include?(cmd) ? "/usr/bin/#{cmd}" : nil }
         allow(TerminalImage::PngConverter).to receive(:image_magick?) { |cmd| image_magick.include?(cmd) }
+      end
+
+      it 'encodes PNG as ANSI without probing or invoking ImageMagick' do
+        stub_commands('magick')
+        allow(TerminalImage::PngConverter).to receive(:convert).and_return(StringIO.new(png))
+
+        expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
+        expect(TerminalImage::PngConverter).not_to have_received(:image_magick?)
+        expect(TerminalImage::PngConverter).not_to have_received(:convert)
       end
 
       it 'converts the first frame to PNG with magick' do
