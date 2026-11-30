@@ -40,7 +40,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     before do
-      allow(Net::HTTP).to receive(:start).with('example.com', 80, use_ssl: false, max_retries: 0).and_yield(http)
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with('http_proxy').and_return('')
+      allow(ENV).to receive(:[]).with('https_proxy').and_return('')
+      allow(Net::HTTP).to receive(:start).with('example.com', 80, nil, use_ssl: false, max_retries: 0).and_yield(http)
       allow(http).to receive(:finish)
       allow(http).to receive(:request).and_yield(response).and_return(response)
       allow(response).to receive(:read_body)
@@ -62,6 +65,40 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       expect { TerminalImage.public_send(method, 'https://example.com/invalid path.png') }
         .to raise_error(URI::InvalidURIError)
+    end
+
+    it 'uses https_proxy and honors no_proxy for a redirect target' do
+      allow(ENV).to receive(:[]).with('https_proxy').and_return('http://user:pass@proxy.example:8080')
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('direct.example')
+      allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+      allow(IPSocket).to receive(:getaddress).with('direct.example').and_return('192.0.2.2')
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = 'https://direct.example/final.png'
+      allow(redirect).to receive(:read_body)
+      allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
+
+      expect(Net::HTTP).to receive(:start)
+        .with('proxied.example', 443, 'proxy.example', 8080, 'user', 'pass', use_ssl: true, max_retries: 0)
+        .ordered.and_yield(http)
+      expect(Net::HTTP).to receive(:start)
+        .with('direct.example', 443, nil, use_ssl: true, max_retries: 0).ordered.and_yield(http)
+      expect(TerminalImage).to receive(:encode) do |file, **|
+        expect(file.read).to eq(image)
+        'encoded'
+      end
+      allow($stdout).to receive(:puts).with('encoded')
+
+      TerminalImage.public_send(method, 'https://proxied.example/sample.png')
+    end
+
+    it 'rejects unsupported proxy schemes before connecting' do
+      allow(ENV).to receive(:[]).with('https_proxy').and_return('https://proxy.example:8080')
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+      allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+      expect(Net::HTTP).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
+        .to raise_error(ArgumentError, 'Expected an HTTP proxy URL')
     end
 
     it 'removes the temporary file when the download fails' do
@@ -99,8 +136,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     %i[show_url encode_url].each do |method|
       it "closes the connection and preserves ImageTooLarge from #{method}" do
         stub_const('TerminalImage::URLDownload::MAX_BYTES', 3)
-        allow(Net::HTTP).to receive(:start).and_wrap_original do |start, host, port, **options, &block|
-          start.call(host, port, nil, **options, read_timeout: 0.5, &block)
+        allow(Net::HTTP).to receive(:start).and_wrap_original do |start, *arguments, **options, &block|
+          start.call(*arguments, **options, read_timeout: 0.5, &block)
         end
         expect(TerminalImage).not_to receive(:encode)
 
@@ -192,7 +229,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = url
       allow(redirect).to receive(:read_body)
-      expect(Net::HTTP).to receive(:start).with('example.com', 443, use_ssl: true, max_retries: 0).and_yield(http)
+      expect(Net::HTTP).to receive(:start).with('example.com', 443, nil, use_ssl: true, max_retries: 0).and_yield(http)
       expect(http).to receive(:request).once.and_yield(redirect).and_return(redirect)
 
       expect { TerminalImage.encode_url('https://example.com/sample.png') }

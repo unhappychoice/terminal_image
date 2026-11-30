@@ -39,10 +39,19 @@ module TerminalImage
       end
 
       def receive(uri, file)
-        Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == 'https', max_retries: 0) do |http|
+        use_ssl = uri.is_a?(URI::HTTPS)
+        Net::HTTP.start(uri.hostname, uri.port, *proxy_arguments(uri), use_ssl: use_ssl, max_retries: 0) do |http|
           request = Net::HTTP::Get.new(uri.request_uri, 'Accept-Encoding' => 'identity')
           http.request(request) { |response| write_body(response, file, http) }
         end
+      end
+
+      def proxy_arguments(uri)
+        proxy = uri.find_proxy
+        return [nil] unless proxy
+        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
+
+        [proxy.hostname, proxy.port, proxy.user, proxy.password]
       end
 
       def write_body(response, file, http)
