@@ -20,7 +20,12 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     before do
       allow(URI).to receive(:parse).with(url).and_return(source)
-      allow(source).to receive(:open).and_yield(StringIO.new(File.binread('spec/files/sample.png')))
+      allow(source).to receive(:open) do |&block|
+        File.open('spec/files/sample.png', 'rb') do |response|
+          expect(response).not_to receive(:read).with(no_args)
+          block.call(response)
+        end
+      end
       allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
         create.call('image', @download_directory, &block)
       end
@@ -32,6 +37,12 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   end
 
   shared_examples 'a URL renderer that cleans up on failure' do |method|
+    it 'rejects a malformed URL' do
+      malformed_url = 'https://example.com/invalid path.png'
+      allow(URI).to receive(:parse).with(malformed_url).and_call_original
+      expect { TerminalImage.public_send(method, malformed_url) }.to raise_error(URI::InvalidURIError)
+    end
+
     it 'removes the temporary file when the download fails' do
       allow(source).to receive(:open).and_raise(IOError, 'download failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(IOError, 'download failed')
