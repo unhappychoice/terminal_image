@@ -160,6 +160,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file)).to eq(kitty_encoding)
       end
 
+      it 'selects Kitty for PNG when the iTerm2 marker is also set' do
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app')
+        expect(TerminalImage.encode(file)).to eq(kitty_encoding)
+      end
+
       it 'keeps Sixel available for non-PNG files' do
         File.open('spec/files/sample.gif', 'rb') do |gif|
           expect(TerminalImage).to receive(:encode_for_libsixel).with(gif).and_return('sixel output')

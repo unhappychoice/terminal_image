@@ -28,10 +28,10 @@ module TerminalImage
     end
 
     def encode(file)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
-        encode_for_iterm2(file)
-      elsif direct_kitty? && FastImage.type(file) == :png
+      if direct_kitty? && FastImage.type(file) == :png
         KittyEncoder.encode(file)
+      elsif ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+        encode_for_iterm2(file)
       elsif which 'img2sixel'
         encode_for_libsixel(file)
       else
