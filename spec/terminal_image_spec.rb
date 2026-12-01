@@ -217,6 +217,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
       let(:png) { File.binread('spec/files/sample.png') }
+      let(:probe_timeout) { TerminalImage::PngConverter::PROBE_TIMEOUT }
+      let(:conversion_timeout) { TerminalImage::PngConverter::CONVERSION_TIMEOUT }
       let(:magick) { File.join(@command_directory, 'magick') }
       let(:convert) { File.join(@command_directory, 'convert') }
 
@@ -238,7 +240,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         File.write(path, version)
         File.chmod(0o755, path)
         probe_status = instance_double(Process::Status, success?: true)
-        allow(Open3).to receive(:capture2e).with(path, '-version').and_return([version, probe_status])
+        allow(TerminalImage::PngConverter).to receive(:pipe)
+          .with([path, '-version'], probe_timeout, err: %i[child out])
+          .and_return([version, probe_status])
       end
 
       it 'encodes PNG as ANSI without probing or invoking ImageMagick' do
@@ -246,7 +250,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         allow(TerminalImage::PngConverter).to receive(:convert).and_return(StringIO.new(png))
 
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
-        expect(Open3).not_to have_received(:capture2e)
+        expect(TerminalImage::PngConverter).not_to have_received(:pipe)
         expect(TerminalImage::PngConverter).not_to have_received(:convert)
       end
 
@@ -256,16 +260,19 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expected = TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30)
         2.times { expect(TerminalImage.encode(gif)).to eq(expected) }
 
-        expect(Open3).to have_received(:capture2e).with(magick, '-version').once
-        expect(Open3).not_to have_received(:capture2e).with(convert, '-version')
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif).twice
+          .with([magick, '-version'], probe_timeout, err: %i[child out]).once
+        expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+          .with([convert, '-version'], probe_timeout, err: %i[child out])
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], conversion_timeout, input: gif).twice
       end
 
       it 'retries a failed magick probe and caches the successful retry' do
         stub_command(magick)
         failed_status = instance_double(Process::Status, success?: false)
-        allow(Open3).to receive(:capture2e).with(magick, '-version')
+        allow(TerminalImage::PngConverter).to receive(:pipe)
+          .with([magick, '-version'], probe_timeout, err: %i[child out])
           .and_return(['Temporary failure', failed_status], ['Version: ImageMagick', status])
 
         expect { TerminalImage.encode(gif) }
@@ -273,8 +280,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expected = TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30)
         2.times { expect(TerminalImage.encode(gif)).to eq(expected) }
 
-        expect(Open3).to have_received(:capture2e).with(magick, '-version').twice
-        expect(TerminalImage::PngConverter).to have_received(:pipe).twice
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([magick, '-version'], probe_timeout, err: %i[child out]).twice
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with(anything, conversion_timeout, input: gif).twice
       end
 
       it 'validates the executable discovered after PATH changes' do
@@ -287,9 +296,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           allow(ENV).to receive(:[]).with('PATH').and_return(directory)
           TerminalImage.encode(gif)
 
-          expect(Open3).to have_received(:capture2e).with(new_magick, '-version').once
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+            .with([new_magick, '-version'], probe_timeout, err: %i[child out]).once
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], conversion_timeout, input: gif)
         end
       end
 
@@ -307,9 +317,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         TerminalImage.encode(gif)
 
-        expect(Open3).to have_received(:capture2e).with(executable, '-version').once
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+          .with([executable, '-version'], probe_timeout, err: %i[child out]).once
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], conversion_timeout, input: gif)
       end
 
       it 'revalidates convert when its contents change at the same path' do
@@ -321,15 +332,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           expect { TerminalImage.encode(gif) }
             .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick/)
         end
-        expect(Open3).to have_received(:capture2e).with(convert, '-version').exactly(3).times
-        expect(TerminalImage::PngConverter).to have_received(:pipe).once
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([convert, '-version'], probe_timeout, err: %i[child out]).exactly(3).times
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with(anything, conversion_timeout, input: gif).once
       end
 
       it 'falls back to convert without magick' do
         stub_command(convert)
         TerminalImage.encode(gif)
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], conversion_timeout, input: gif)
       end
 
       it 'rejects oversized images before converting them' do
@@ -337,6 +350,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         allow(FastImage).to receive(:size) { [10_000, 10_000] }
         expect { TerminalImage.encode(gif) }.to raise_error(TerminalImage::ImageTooLarge)
         expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+          .with(anything, conversion_timeout, input: gif)
       end
 
       %w[magick convert].each do |command|

@@ -58,6 +58,9 @@ Supported formats:
 - **Other formats** (JPEG, GIF, WebP, ...) are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
+  Each ImageMagick version probe has a 2-second deadline. A probe that times out is treated as unavailable.
+  Conversion has a 10-second deadline and raises `TerminalImage::ConversionTimeout`, a subclass of
+  `TerminalImage::UnsupportedFormat`, if the deadline expires.
 
 ## Contributing
 
