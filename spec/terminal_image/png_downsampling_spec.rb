@@ -1,0 +1,99 @@
+# frozen_string_literal: true
+
+require 'stringio'
+require 'terminal_image'
+
+RSpec.describe 'ANSI PNG downsampling' do
+  let(:encoder) { TerminalImage::AnsiEncoder }
+  let(:colors) do
+    [
+      ChunkyPNG::Color.rgb(255, 0, 0),
+      ChunkyPNG::Color.rgba(0, 255, 0, 127),
+      ChunkyPNG::Color.rgba(0, 0, 255, 128),
+      ChunkyPNG::Color::TRANSPARENT
+    ]
+  end
+  let(:image) do
+    ChunkyPNG::Image.new(15, 11, Array.new(165) do |index|
+      y, x = index.divmod(15)
+      colors[(x ^ y ^ (y / 2)) % colors.length]
+    end)
+  end
+
+  def expect_reference_output(blob, width: 7, height: 5)
+    resized = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(width, height)
+    expected = encoder.encode(StringIO.new(resized.to_blob), width: width)
+    expect(encoder.encode(StringIO.new(blob), width: width)).to eq(expected)
+  end
+
+  {
+    rgb: { color_mode: ChunkyPNG::COLOR_TRUECOLOR, filtering: ChunkyPNG::FILTER_SUB },
+    rgba: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_PAETH },
+    indexed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2, filtering: ChunkyPNG::FILTER_UP },
+    adam7: { color_mode: ChunkyPNG::COLOR_INDEXED, interlace: true },
+    average: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_AVERAGE }
+  }.each do |format, options|
+    it "matches full decode and resize for odd-sized #{format} PNGs" do
+      expect_reference_output(image.to_blob(options))
+    end
+  end
+
+  it 'matches full decode and resize for 16-bit RGBA PNGs' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    stream.header_chunk.depth = 16
+    data = image.pixels.each_slice(image.width).map do |row|
+      samples = row.pack('N*').bytes.map { |byte| byte * 257 }
+      "\x00".b + samples.pack('n*')
+    end.join
+    stream.data_chunks = [ChunkyPNG::Chunk::ImageData.new('IDAT', Zlib.deflate(data))]
+
+    expect_reference_output(stream.to_blob)
+  end
+
+  it 'preserves RGB and grayscale color-key transparency' do
+    gray = ChunkyPNG::Color.grayscale(85)
+    pixels = Array.new(165) { |index| index.even? ? gray : ChunkyPNG::Color::WHITE }
+    source = ChunkyPNG::Image.new(15, 11, pixels)
+    [ChunkyPNG::COLOR_TRUECOLOR, ChunkyPNG::COLOR_GRAYSCALE].each do |mode|
+      stream = source.to_datastream(color_mode: mode, bit_depth: mode == ChunkyPNG::COLOR_GRAYSCALE ? 2 : 8)
+      key = mode == ChunkyPNG::COLOR_GRAYSCALE ? [1] : [85, 85, 85]
+      stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
+      expect_reference_output(stream.to_blob)
+    end
+  end
+
+  it 'handles a zlib stream split across multiple IDAT chunks' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    stream.data_chunks = stream.data_chunks.first.content.bytes.each_slice(7).map do |bytes|
+      ChunkyPNG::Chunk::ImageData.new('IDAT', bytes.pack('C*'))
+    end
+
+    expect_reference_output(stream.to_blob)
+  end
+
+  it 'rejects a zlib stream with too few scanlines' do
+    stream = image.to_datastream
+    stream.data_chunks = [ChunkyPNG::Chunk::ImageData.new('IDAT', Zlib.deflate(''))]
+
+    expect { encoder.encode(StringIO.new(stream.to_blob), width: 7) }
+      .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+  end
+
+  it 'decodes a 4000 × 4000 PNG at 80 columns with only an 80 × 80 decoded raster' do
+    stream = ChunkyPNG::Image.new(1, 1, colors.first).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+    stream.header_chunk.width = stream.header_chunk.height = 4_000
+    row = "\x00".b + "\xff\x00\x00".b * 4_000
+    deflater = Zlib::Deflate.new
+    4_000.times { deflater << row }
+    stream.data_chunks = [ChunkyPNG::Chunk::ImageData.new('IDAT', deflater.finish)]
+    deflater.close
+
+    expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
+    expect(ChunkyPNG::Canvas).not_to receive(:from_datastream)
+    expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
+
+    lines = encoder.encode(StringIO.new(stream.to_blob), width: 80).lines
+    expect(lines.size).to eq(40)
+    expect(lines.map { |line| line.count('▀') }).to all(eq(80))
+  end
+end
