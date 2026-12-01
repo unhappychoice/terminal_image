@@ -26,6 +26,8 @@ For Sixel output, install `libsixel`'s `img2sixel` command following https://git
 
 ## Usage
 
+See the [getting started guide](docs/getting-started.md) for a first walkthrough.
+
 ```ruby
 # Print image by File object
 TerminalImage.show(File.open('your-image-path.png'))
