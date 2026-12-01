@@ -52,6 +52,7 @@ string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoi
 Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
 
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The original PNG is sent inline without external tools.
+When `TERM_PROGRAM=iTerm.app`, iTerm2 rendering takes precedence even if all Kitty conditions are met.
 Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
 
 ## Fallback
