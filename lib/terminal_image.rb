@@ -2,9 +2,9 @@
 
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
+require 'terminal_image/inline_payload'
 require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
-require 'base64'
 require 'fastimage'
 require 'open-uri'
 require 'tempfile'
@@ -57,7 +57,7 @@ module TerminalImage
 
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
-      "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
+      "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{InlinePayload.encode(file)}\a"
     end
 
     def encode_for_libsixel(file)
