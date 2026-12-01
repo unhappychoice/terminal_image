@@ -23,7 +23,7 @@ RSpec.describe 'GitHub Actions test workflow' do
   it 'runs the Ruby test matrix on pull requests with read-only permissions' do
     expect(workflow.fetch(true).fetch('pull_request').fetch('branches')).to eq(['master'])
     expect(test_job['if']).to be_nil
-    expect(test_job.dig('strategy', 'matrix', 'ruby')).to eq(%w[3.4.4 3.3.8])
+    expect(test_job.dig('strategy', 'matrix', 'ruby')).to eq(%w[3.4.13 3.3.14])
     expect(test_job.fetch('steps')).to include(a_hash_including(
       'run' => 'bundle exec rspec', 'env' => a_hash_including('COVERAGE' => true)
     ))
