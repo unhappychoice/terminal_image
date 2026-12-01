@@ -196,7 +196,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'without iTerm2 and libsixel' do
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      before { allow(TerminalImage).to receive(:which) { false } }
+      before { allow(ENV).to receive(:[]).with('PATH').and_return('') }
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
 
       it 'falls back to ANSI colors' do
@@ -330,6 +330,37 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         TerminalImage.encode(gif)
         expect(TerminalImage::PngConverter).to have_received(:pipe)
           .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif)
+      end
+
+      context 'with an unrelated convert first on PATH' do
+        let(:later_directory) { File.join(@command_directory, 'later') }
+        let(:later_convert) { File.join(later_directory, 'convert') }
+
+        before do
+          Dir.mkdir(later_directory)
+          allow(ENV).to receive(:[]).with('PATH').and_return([@command_directory, later_directory].join(File::PATH_SEPARATOR))
+          stub_command(convert, version: 'Another conversion tool')
+        end
+
+        it 'renders a GIF using the later ImageMagick convert' do
+          stub_command(later_convert)
+          expected = TerminalImage::AnsiEncoder.encode(StringIO.new(png), width: 30)
+
+          expect(TerminalImage.encode(gif)).to eq(expected)
+          expect(Open3).to have_received(:capture2e).with(convert, '-version').ordered
+          expect(Open3).to have_received(:capture2e).with(later_convert, '-version').ordered
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif).once
+        end
+
+        it 'raises UnsupportedFormat when both candidates fail validation' do
+          stub_command(later_convert, version: 'Another conversion tool')
+
+          expect { TerminalImage.encode(gif) }
+            .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
+          expect(Open3).to have_received(:capture2e).with(later_convert, '-version')
+          expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+        end
       end
 
       it 'rejects oversized images before converting them' do
