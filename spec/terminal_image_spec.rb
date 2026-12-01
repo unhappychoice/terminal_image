@@ -203,6 +203,14 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
+      it 'reports an incomplete PNG chunk in the ANSI fallback' do
+        png = ChunkyPNG::Image.new(1, 1).to_blob
+        truncated = StringIO.new(png.byteslice(0, png.bytesize - 1))
+
+        expect { TerminalImage.encode(truncated) }
+          .to raise_error(ChunkyPNG::ExpectationFailed, "Couldn't read 4 bytes from PNG chunk IEND.")
+      end
+
       it 'raises for other formats when ImageMagick is not installed' do
         expect { TerminalImage.encode(File.open('spec/files/sample.gif')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
