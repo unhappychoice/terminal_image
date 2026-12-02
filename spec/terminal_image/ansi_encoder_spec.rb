@@ -24,6 +24,29 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         .to eq("#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀\e[0m")
     end
 
+    it 'sets each color once in an 80-column solid white row' do
+      white = ChunkyPNG::Color.rgb(255, 255, 255)
+      rows = [Array.new(80, white), Array.new(80, white)]
+
+      expect(described_class.encode(png(rows), width: 80))
+        .to eq("#{fg(255, 255, 255)}#{bg(255, 255, 255)}#{'▀' * 80}\e[0m")
+    end
+
+    it 'updates each color independently and reuses RGB across visible alpha values' do
+      translucent_red = ChunkyPNG::Color.rgba(255, 0, 0, 128)
+      rows = [[red, translucent_red, blue], [blue, red, red]]
+
+      expect(described_class.encode(png(rows), width: 80))
+        .to eq("#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀#{bg(255, 0, 0)}▀#{fg(0, 0, 255)}▀\e[0m")
+    end
+
+    it 'restores the default background for transparency and reuses the foreground after a blank' do
+      rows = [[red, transparent, transparent, red], [blue, transparent, red, blue]]
+
+      expect(described_class.encode(png(rows), width: 80))
+        .to eq("#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀\e[49m ▄#{bg(0, 0, 255)}▀\e[0m")
+    end
+
     it 'keeps the default background below the last row of an odd-height image' do
       expect(described_class.encode(png([[red]]), width: 80)).to eq("#{fg(255, 0, 0)}\e[49m▀\e[0m")
     end
@@ -43,8 +66,8 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
     it 'encodes and resets every line of a tall odd-height image with transparency' do
       rows = ([[transparent, red], [blue, transparent]] * 500) + [[red, transparent]]
-      paired_line = "#{fg(0, 0, 255)}\e[49m▄#{fg(255, 0, 0)}\e[49m▀\e[0m\n"
-      last_line = "#{fg(255, 0, 0)}\e[49m▀\e[49m \e[0m"
+      paired_line = "#{fg(0, 0, 255)}\e[49m▄#{fg(255, 0, 0)}▀\e[0m\n"
+      last_line = "#{fg(255, 0, 0)}\e[49m▀ \e[0m"
 
       expected = (paired_line * 500) + last_line
       expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
