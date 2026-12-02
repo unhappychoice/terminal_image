@@ -65,6 +65,9 @@ On iTerm2, `encode`, `show`, and their URL variants raise `TerminalImage::Invali
 (a subclass of `TerminalImage::UnsupportedFormat`) when the image width or height
 cannot be determined. In that case, `show` and `show_url` write nothing to stdout.
 
+`show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
+Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
+
 ## Kitty
 
 Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
