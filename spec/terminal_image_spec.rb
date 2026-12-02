@@ -404,7 +404,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
           expect(TerminalImage.encode(gif)).to eq(expected)
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', 'png:-'], gif).once
+            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif).once
         end
 
         it 'raises UnsupportedFormat when both candidates fail validation' do
