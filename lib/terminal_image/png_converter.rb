@@ -16,9 +16,9 @@ module TerminalImage
     @validation_lock = Mutex.new
 
     class << self
-      def convert(file, command:, executable: command)
+      def convert(file, command:, width:, executable: command)
         options = canvas_options(file)
-        png, status = pipe([executable, *RESOURCE_LIMITS, '-[0]', *options, 'png:-'], file)
+        png, status = pipe([executable, *RESOURCE_LIMITS, '-[0]', *options, '-sample', "#{width}x>", 'png:-'], file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)

@@ -302,7 +302,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
       let(:png) { File.binread('spec/files/sample.png') }
-      let(:gif_options) { %w[-[0] -background #ffffff -coalesce png:-] }
+      let(:gif_options) { %w[-[0] -background #ffffff -coalesce -sample 30x> png:-] }
       let(:magick) { File.join(@command_directory, 'magick') }
       let(:convert) { File.join(@command_directory, 'convert') }
 
