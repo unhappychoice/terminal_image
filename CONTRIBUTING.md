@@ -16,11 +16,12 @@ bundle install
 
 ## Run checks
 
-Run the same test and lint commands used by CI:
+Run the same test, lint, and build commands used by CI:
 
 ```sh
 bundle exec rspec
 bundle exec rubocop lib
+bundle exec rake build
 ```
 
 Run `COVERAGE=true bundle exec rspec` with both image tools installed to apply
