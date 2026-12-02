@@ -7,6 +7,7 @@ gemspec
 
 group :development do
   gem 'bundler', '~> 4.1'
+  gem 'gem-release'
   gem 'guard'
   gem 'guard-rspec'
   gem 'guard-rubocop'
