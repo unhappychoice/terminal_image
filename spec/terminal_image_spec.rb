@@ -170,6 +170,32 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  context 'when sixel conversion fails' do
+    around do |example|
+      Tempfile.create('invalid-image') do |file|
+        file.write('not an image')
+        file.flush
+        @invalid_image = file
+        example.run
+      end
+    end
+
+    before do
+      allow(ENV).to receive(:fetch) { 'Not a iTerm' }
+    end
+
+    it 'raises a conversion error from encode' do
+      expect { TerminalImage.encode(@invalid_image, sixel: true) }
+        .to raise_error(TerminalImage::ConversionError, /img2sixel could not convert the image.*exit \d+/)
+    end
+
+    it 'raises a conversion error from show without printing' do
+      expect do
+        expect { TerminalImage.show(@invalid_image) }.to raise_error(TerminalImage::ConversionError)
+      end.not_to output.to_stdout
+    end
+  end
+
   describe '#encode' do # rubocop:disable Metrics/BlockLength
     let(:file) { File.open('spec/files/sample.png') }
 
@@ -249,6 +275,14 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           .to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
+      it 'reports an incomplete PNG chunk in the ANSI fallback' do
+        png = ChunkyPNG::Image.new(1, 1).to_blob
+        truncated = StringIO.new(png.byteslice(0, png.bytesize - 1))
+
+        expect { TerminalImage.encode(truncated) }
+          .to raise_error(ChunkyPNG::ExpectationFailed, "Couldn't read 4 bytes from PNG chunk IEND.")
+      end
+
       it 'raises for other formats when ImageMagick is not installed' do
         expect { TerminalImage.encode(File.open('spec/files/sample.gif')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
@@ -256,6 +290,24 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'keeps UnsupportedFormat rescuable as UnsupportedTerminal' do
         expect(TerminalImage::UnsupportedFormat.ancestors).to include(TerminalImage::UnsupportedTerminal)
+      end
+    end
+
+    context 'when the ANSI fallback cannot read the console size' do
+      before do
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+        allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return('1')
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+        console = instance_double(IO)
+        allow(IO).to receive(:console).and_return(console)
+        allow(console).to receive(:winsize).and_raise(Errno::ENOTTY)
+      end
+
+      it 'renders the image at the width from COLUMNS' do
+        red = ChunkyPNG::Color.rgb(255, 0, 0)
+        image = StringIO.new(ChunkyPNG::Image.new(2, 1, red).to_blob)
+
+        expect(TerminalImage.encode(image)).to eq("\e[38;2;255;0;0m\e[49m▀\e[0m")
       end
     end
 
