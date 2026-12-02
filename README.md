@@ -9,17 +9,24 @@
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
 TerminalImage is a library to show images on terminals. 
-TerminalImage supports [iTerm2](https://iterm2.com/index.html), [Kitty](https://sw.kovidgoyal.net/kitty/graphics-protocol/) for PNG images, and terminals with [libsixel](https://github.com/saitoha/libsixel) installed.
+TerminalImage supports [iTerm2](https://iterm2.com/index.html) and terminals with [libsixel](https://github.com/saitoha/libsixel) installed. Support for [Kitty](#kitty) is unreleased.
 When none of these backends apply, images fall back to 24-bit ANSI colors (see [Fallback](#fallback)).
 
 ![](./images/example.png)
 
 ## Installation
 
-Add this line to your application's Gemfile:
+To install from [RubyGems](https://rubygems.org/gems/terminal_image), add this line to your application's Gemfile. RubyGems version `1.1.0` does not support Kitty.
 
 ```ruby
 gem 'terminal_image'
+```
+
+To use Kitty graphics, use this Git dependency in your Gemfile and run `bundle install`.
+The pinned commit is from `master` and includes Kitty support.
+
+```ruby
+gem 'terminal_image', github: 'unhappychoice/terminal_image', ref: '0db6e50747a68a6e6afc01d62ca25e1848290e86'
 ```
 
 For Sixel output, install `libsixel`'s `img2sixel` command following https://github.com/saitoha/libsixel#install
@@ -45,7 +52,10 @@ Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
 
 ## Kitty
 
-PNG images use Kitty graphics automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The original PNG is sent inline without external tools.
+Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
+
+PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The original PNG is sent inline without external tools.
+When `TERM_PROGRAM=iTerm.app`, iTerm2 rendering takes precedence even if all Kitty conditions are met.
 Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
 
 ## Fallback
