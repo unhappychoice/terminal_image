@@ -72,10 +72,11 @@ module TerminalImage
     end
 
     def encode_for_ansi(file)
-      AnsiEncoder.encode(png_source(file))
+      width = AnsiEncoder.terminal_width
+      AnsiEncoder.encode(png_source(file, width), width: width)
     end
 
-    def png_source(file)
+    def png_source(file, width)
       type = FastImage.type(file)
       return file if type == :png
 
@@ -84,7 +85,7 @@ module TerminalImage
 
       dimensions = FastImage.size(file)
       AnsiEncoder.ensure_within_pixel_limit(*dimensions) if dimensions
-      PngConverter.convert(file, command: command, executable: executable)
+      PngConverter.convert(file, command: command, width: width, executable: executable)
     end
 
     def image_magick_command
