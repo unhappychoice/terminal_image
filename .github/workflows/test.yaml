@@ -52,6 +52,8 @@ jobs:
           COVERAGE: true
           AWS_REGION: ap-northeast-1
         run: bundle exec rspec
+      - name: Build gem
+        run: bundle exec rake build
       - name: Save coverage report
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v7.0.2
