@@ -51,8 +51,9 @@ module TerminalImage
     end
 
     def show_ansi(file)
+      width = AnsiEncoder.terminal_width
       printed = false
-      AnsiEncoder.each_row(png_source(file)) do |row|
+      AnsiEncoder.each_row(png_source(file, width), width: width) do |row|
         puts row
         printed = true
       end

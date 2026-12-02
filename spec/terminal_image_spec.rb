@@ -358,6 +358,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif).twice
       end
 
+      it 'uses the same terminal width for GIF conversion and ANSI row output' do
+        stub_command(magick)
+        expect(TerminalImage::AnsiEncoder).to receive(:terminal_width).once.and_return(30)
+        expected = TerminalImage::AnsiEncoder.encode(StringIO.new(png), width: 30)
+
+        expect { TerminalImage.show(gif) }.to output("#{expected}\n").to_stdout
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif).once
+      end
+
       it 'retries a failed magick probe and caches the successful retry' do
         stub_command(magick)
         failed_status = instance_double(Process::Status, success?: false)
