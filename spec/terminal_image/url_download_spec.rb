@@ -36,13 +36,13 @@ RSpec.describe 'URL download deadlines' do
     true
   end
 
-  %i[show_url encode_url].each do |method|
+  { show_url: :show, encode_url: :encode }.each do |method, renderer|
     it "raises a timeout and cleans up a slow download from #{method}" do
       Dir.mktmpdir do |directory|
         allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
           create.call('image', directory, &block)
         end
-        expect(TerminalImage).not_to receive(:encode)
+        expect(TerminalImage).not_to receive(renderer)
 
         with_slow_response do |url, worker|
           expect { TerminalImage.public_send(method, url, download_timeout: 0.5) }

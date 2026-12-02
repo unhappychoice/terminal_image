@@ -66,6 +66,9 @@ Pass `download_timeout: 10` to set a different deadline in seconds. The value mu
 be finite and positive. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
+`show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
+Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
+
 ## Kitty
 
 Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
