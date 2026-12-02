@@ -20,7 +20,7 @@ module TerminalImage
     end
 
     def show(file)
-      puts encode(file)
+      render(file, $stdout)
     end
 
     def encode_url(url)
@@ -28,18 +28,42 @@ module TerminalImage
     end
 
     def encode(file)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
-        encode_for_iterm2(file)
-      elsif direct_kitty? && FastImage.type(file) == :png
-        KittyEncoder.encode(file)
-      elsif which 'img2sixel'
-        encode_for_libsixel(file)
-      else
-        encode_for_ansi(file)
-      end
+      render(file)
     end
 
     private
+
+    def render(file, destination = nil)
+      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+        encoded = encode_for_iterm2(file)
+      elsif direct_kitty? && FastImage.type(file) == :png
+        encoded = KittyEncoder.encode(file)
+      elsif (executable = which('img2sixel'))
+        return render_sixel(file, executable, destination)
+      else
+        encoded = encode_for_ansi(file)
+      end
+      destination ? destination.puts(encoded) : encoded
+    end
+
+    def render_sixel(file, executable, destination)
+      IO.popen([[executable, 'img2sixel']], 'r', in: file.path, err: File::NULL) do |output|
+        destination ? write_sixel(output, destination) : output.read
+      end
+    end
+
+    def write_sixel(output, destination)
+      chunk = String.new
+      ends_with_newline = false
+      until output.eof?
+        output.readpartial(16 * 1024, chunk)
+        destination.write(chunk)
+        destination.flush
+        ends_with_newline = chunk.end_with?("\n")
+      end
+      destination.puts unless ends_with_newline
+      nil
+    end
 
     def direct_kitty?
       ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
@@ -58,10 +82,6 @@ module TerminalImage
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
-    end
-
-    def encode_for_libsixel(file)
-      `img2sixel < #{file.path} 2>/dev/null`
     end
 
     def encode_for_ansi(file)

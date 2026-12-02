@@ -20,7 +20,6 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
       allow(ENV).to receive(:[]).with('TERM').and_return('xterm-kitty')
-      allow(TerminalImage).to receive(:which).with('img2sixel').and_return('/usr/bin/img2sixel')
     end
   end
 
@@ -66,7 +65,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     it 'removes the temporary file when rendering fails' do
-      allow(TerminalImage).to receive(:encode).and_raise(ArgumentError, 'rendering failed')
+      allow(TerminalImage).to receive(:render).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
     end
   end
@@ -87,14 +86,12 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     context 'with sixel' do
-      before do
-        allow(ENV).to receive(:fetch) { 'Not a iTerm' }
-        allow(TerminalImage).to receive(:which) { true }
-      end
-      it 'matches sixel output from the local image' do
-        local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
-        expect(local_encoding).not_to be_empty
-        expect { TerminalImage.show_url(url) }.to output("#{local_encoding}\n").to_stdout
+      before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
+      it 'matches the encoded URL printed with puts' do
+        encoding = TerminalImage.encode_url(url)
+        expect(encoding).not_to be_empty
+        expected = StringIO.new.tap { |stream| stream.puts(encoding) }.string
+        expect { TerminalImage.show_url(url) }.to output(expected).to_stdout
       end
     end
   end
@@ -115,11 +112,56 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'with sixel' do
       let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\\n" }
-      before do
-        allow(ENV).to receive(:fetch) { 'Not a iTerm' }
-        allow(TerminalImage).to receive(:which) { true }
-      end
+      before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
+
+      it 'writes the first chunk before the converter exits and bounds each write' do
+        Dir.mktmpdir do |directory|
+          signal = File.join(directory, 'continue')
+          converter = File.join(directory, 'test converter')
+          File.write(converter, <<~RUBY)
+            #!#{RbConfig.ruby}
+            require 'timeout'
+            STDOUT.sync = true
+            STDOUT.write('first')
+            Timeout.timeout(5) { sleep(0.01) until File.exist?(#{signal.inspect}) }
+            STDOUT.write('x' * 100_000)
+          RUBY
+          File.chmod(0o755, converter)
+          allow(TerminalImage).to receive(:which).with('img2sixel').and_return(converter)
+
+          expect do
+            allow($stdout).to receive(:write).and_wrap_original do |write, chunk|
+              expect(chunk.bytesize).to be <= 16 * 1024
+              result = write.call(chunk)
+              File.write(signal, '') if chunk == 'first'
+              result
+            end
+            TerminalImage.show(file)
+          end.to output("first#{'x' * 100_000}\n").to_stdout
+        end
+      end
+
+      ['', "already terminated\n", "binary \xFF".b].each do |encoded|
+        it "matches puts for converter output #{encoded.inspect}" do
+          with_converter_output(encoded) do
+            encoding = TerminalImage.encode(file)
+            expect(encoding.b).to eq(encoded.b)
+            expected = StringIO.new.tap { |stream| stream.puts(encoding) }.string
+            expect { TerminalImage.show(file) }.to output(expected).to_stdout
+          end
+        end
+      end
+
+      def with_converter_output(encoded)
+        Dir.mktmpdir do |directory|
+          converter = File.join(directory, 'test converter')
+          File.write(converter, "#!#{RbConfig.ruby}\nSTDOUT.write(#{encoded.dump})\n")
+          File.chmod(0o755, converter)
+          allow(TerminalImage).to receive(:which).with('img2sixel').and_return(converter)
+          yield
+        end
+      end
     end
   end
 
@@ -140,7 +182,6 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'with sixel' do
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      before { allow(TerminalImage).to receive(:which) { true } }
       it 'matches sixel output from the local image' do
         local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
         expect(local_encoding).not_to be_empty
@@ -162,7 +203,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'keeps Sixel available for non-PNG files' do
         File.open('spec/files/sample.gif', 'rb') do |gif|
-          expect(TerminalImage).to receive(:encode_for_libsixel).with(gif).and_return('sixel output')
+          expect(TerminalImage).to receive(:render_sixel).with(gif, anything, nil).and_return('sixel output')
           expect(TerminalImage.encode(gif)).to eq('sixel output')
         end
       end
@@ -190,7 +231,6 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with sixel' do
       let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\" }
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      before { allow(TerminalImage).to receive(:which) { true } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
     end
 
