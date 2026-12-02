@@ -10,14 +10,56 @@ RSpec.describe TerminalImage::PngConverter do
     path
   end
 
-  it 'converts a GIF to PNG with the installed ImageMagick' do
-    command, executable = TerminalImage.send(:image_magick_command)
-    skip 'ImageMagick is not installed' unless command
+  let(:image_magick) { TerminalImage.send(:image_magick_command) }
+  let(:command) { image_magick.first }
+  let(:executable) { image_magick.last }
 
-    png = described_class.convert(File.open('spec/files/sample.gif'), command: command, executable: executable)
+  describe 'conversion with ImageMagick' do
+    before { skip 'ImageMagick is not installed' unless image_magick }
 
-    expect(FastImage.type(png)).to eq(:png)
-    expect(FastImage.size(png)).to eq([150, 150])
+    def image_input(*args)
+      bytes, error, status = Open3.capture3(executable, *args, binmode: true)
+      raise error unless status.success?
+
+      StringIO.new(bytes)
+    end
+
+    it 'keeps the dimensions of a GIF narrower than the terminal' do
+      File.open('spec/files/sample.gif', 'rb') do |file|
+        png = described_class.convert(file, command: command, executable: executable, width: 200)
+
+        expect(FastImage.type(png)).to eq(:png)
+        expect(FastImage.size(png)).to eq([150, 150])
+      end
+    end
+
+    it 'samples the first frame without blending its colors or transparency' do
+      gif = image_input('-size', '8x6', 'xc:none', '-fill', 'red', '-draw', 'rectangle 0,0 3,5', 'xc:blue', 'gif:-')
+      png = described_class.convert(gif, command: command, executable: executable, width: 4)
+      image = ChunkyPNG::Image.from_io(png)
+
+      expect([image.width, image.height]).to eq([4, 3])
+      red = ChunkyPNG::Color.rgb(255, 0, 0)
+      expect(image.pixels.each_slice(4).map { |row| row.first(2) }).to eq([[red, red]] * 3)
+      transparent = image.pixels.each_slice(4).flat_map { |row| row.last(2) }
+      expect(transparent.map { |color| ChunkyPNG::Color.a(color) }).to eq([0] * 6)
+    end
+
+    it 'passes an 80 by 80 PNG to the ANSI decoder for a 4000 by 4000 JPEG' do
+      jpeg = image_input('-size', '4000x4000', 'xc:red', 'jpeg:-')
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+      allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
+      expect(ChunkyPNG::Image).to receive(:from_io).and_wrap_original do |decode, png|
+        expect(FastImage.size(png)).to eq([80, 80])
+        png.rewind
+        decode.call(png)
+      end
+
+      TerminalImage.encode(jpeg)
+    end
   end
 
   describe 'subprocess deadlines' do
@@ -61,7 +103,7 @@ RSpec.describe TerminalImage::PngConverter do
         expect(described_class.image_magick?(executable)).to be(true)
         expect do
           Timeout.timeout(3) do
-            described_class.convert(StringIO.new('image contents'), command: 'magick', executable: executable)
+            described_class.convert(StringIO.new('image contents'), command: 'magick', executable: executable, width: 80)
           end
         end.to raise_error(TerminalImage::ConversionTimeout, /magick conversion timed out/)
         expect { Process.kill(0, File.read(pid_path).to_i) }.to raise_error(Errno::ESRCH)

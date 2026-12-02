@@ -16,9 +16,10 @@ module TerminalImage
     @validation_lock = Mutex.new
 
     class << self
-      def convert(file, command:, executable: command)
+      def convert(file, command:, width:, executable: command)
         file.rewind
-        png, status = pipe([executable, *RESOURCE_LIMITS, '-[0]', 'png:-'], CONVERSION_TIMEOUT, input: file)
+        args = [executable, *RESOURCE_LIMITS, '-[0]', '-sample', "#{width}x>", 'png:-']
+        png, status = pipe(args, CONVERSION_TIMEOUT, input: file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
