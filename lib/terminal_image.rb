@@ -5,6 +5,7 @@ require 'terminal_image/ansi_encoder'
 require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'base64'
+require 'English'
 require 'fastimage'
 require 'open-uri'
 require 'tempfile'
@@ -13,6 +14,7 @@ module TerminalImage
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
   class ImageTooLarge < UnsupportedTerminal; end
+  class ConversionError < StandardError; end
 
   class << self
     def show_url(url)
@@ -47,8 +49,16 @@ module TerminalImage
     end
 
     def render_sixel(file, executable, destination)
-      IO.popen([[executable, 'img2sixel']], 'r', in: file.path, err: File::NULL) do |output|
-        destination ? write_sixel(output, destination) : output.read
+      Tempfile.create do |error|
+        result = IO.popen([[executable, 'img2sixel']], 'rb', in: file.path, err: error) do |output|
+          destination ? write_sixel(output, destination) : output.read
+        end
+        unless (status = $CHILD_STATUS).success?
+          raise ConversionError, "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
+        end
+        return result unless destination
+
+        destination.puts unless result
       end
     end
 
@@ -61,8 +71,7 @@ module TerminalImage
         destination.flush
         ends_with_newline = chunk.end_with?("\n")
       end
-      destination.puts unless ends_with_newline
-      nil
+      ends_with_newline
     end
 
     def direct_kitty?
