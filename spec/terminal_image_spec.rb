@@ -203,12 +203,31 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
-      it 'reports an incomplete PNG chunk in the ANSI fallback' do
-        png = ChunkyPNG::Image.new(1, 1).to_blob
-        truncated = StringIO.new(png.byteslice(0, png.bytesize - 1))
+      it 'renders a transcoding PNG file like a binary file and preserves its encodings' do
+        path = 'spec/files/sample.png'
+        expected = File.open(path, 'rb') { |image| TerminalImage.encode(image) }
 
-        expect { TerminalImage.encode(truncated) }
-          .to raise_error(ChunkyPNG::ExpectationFailed, "Couldn't read 4 bytes from PNG chunk IEND.")
+        File.open(path, 'r:ISO-8859-1:UTF-8') do |image|
+          expect(TerminalImage.encode(image)).to eq(expected)
+          expect(image.external_encoding).to eq(Encoding::ISO_8859_1)
+          expect(image.internal_encoding).to eq(Encoding::UTF_8)
+        end
+      end
+
+      it 'reports an incomplete PNG chunk and preserves the file encodings' do
+        png = ChunkyPNG::Image.new(1, 1).to_blob
+        Tempfile.create('truncated-png') do |file|
+          file.binmode
+          file.write(png.byteslice(0, png.bytesize - 1))
+          file.flush
+
+          File.open(file.path, 'r:ISO-8859-1:UTF-8') do |image|
+            expect { TerminalImage.encode(image) }
+              .to raise_error(ChunkyPNG::ExpectationFailed, "Couldn't read 4 bytes from PNG chunk IEND.")
+            expect(image.external_encoding).to eq(Encoding::ISO_8859_1)
+            expect(image.internal_encoding).to eq(Encoding::UTF_8)
+          end
+        end
       end
 
       it 'raises for other formats when ImageMagick is not installed' do

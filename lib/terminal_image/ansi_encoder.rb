@@ -37,7 +37,6 @@ module TerminalImage
 
       def png_without_text(file)
         file.rewind
-        file.set_encoding(Encoding::BINARY)
         ChunkyPNG::Datastream.verify_signature!(file)
         png = StringIO.new(''.b)
         png.write(ChunkyPNG::Datastream::SIGNATURE)
