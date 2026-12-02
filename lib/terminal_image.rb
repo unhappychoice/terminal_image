@@ -59,6 +59,8 @@ module TerminalImage
 
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
+      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
+
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
@@ -66,7 +68,7 @@ module TerminalImage
       position = file.pos
       file.rewind
       output, error, status = Open3.capture3('img2sixel', stdin_data: file, binmode: true)
-      return output if status.success?
+      return output if status.success? && !output.empty?
 
       raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
     ensure

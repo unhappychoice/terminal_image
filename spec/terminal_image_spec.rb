@@ -214,6 +214,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      it 'raises when the image dimensions cannot be determined' do
+        File.open(__FILE__, 'rb') do |invalid_image|
+          expect { TerminalImage.encode(invalid_image) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end
+      end
     end
 
     context 'with sixel' do
@@ -236,6 +243,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           expect(TerminalImage.encode(image)).to eq(local_encoding)
           expect(image.pos).to eq(position)
         end
+      end
+
+      it 'raises a conversion error when img2sixel exits successfully without output' do
+        status = instance_double(Process::Status, success?: true, to_s: 'exit 0')
+        allow(Open3).to receive(:capture3).with('img2sixel', stdin_data: kind_of(File), binmode: true)
+          .and_return(['', 'no Sixel data produced', status])
+
+        expect { TerminalImage.encode(file) }
+          .to raise_error(TerminalImage::ConversionError,
+                          'img2sixel could not convert the image (exit 0): no Sixel data produced')
       end
     end
 
