@@ -49,11 +49,10 @@ string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoi
 
 ## Kitty
 
-Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
+Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it. That revision still gives iTerm2 priority when both terminal markers are present.
 
-PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The original PNG is sent inline without external tools.
-When `TERM_PROGRAM=iTerm.app`, iTerm2 rendering takes precedence even if all Kitty conditions are met.
-Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
+On `master`, PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The original PNG is sent inline without external tools.
+When the Kitty conditions are unmet, the library tries iTerm2 when `TERM_PROGRAM=iTerm.app`, then Sixel when `img2sixel` is installed, then the ANSI fallback.
 
 ## Fallback
 
