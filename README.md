@@ -65,6 +65,9 @@ Pass only trusted URLs to `TerminalImage.show_url` and `TerminalImage.encode_url
 
 If your application accepts untrusted URLs, use a downloader that enforces your destination policy before sending the initial request and before following each redirect. Pass the downloaded file to `TerminalImage.show` or `TerminalImage.encode`. Validating the image response alone cannot enforce the destination policy because the request has already been sent.
 
+`show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
+Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
+
 ## Kitty
 
 Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
