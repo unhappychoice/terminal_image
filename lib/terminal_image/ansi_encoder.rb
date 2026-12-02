@@ -42,13 +42,9 @@ module TerminalImage
         return ChunkyPNG::Canvas.from_datastream(stream) if header.width <= width
 
         height = [(header.height * width / header.width.to_f).round, 1].max
-        return PngDownsampler.new(stream, width, height).decode if downsample_scanlines?(header, width)
+        return PngDownsampler.new(stream, width, height).decode if PngDownsampler.supports?(header, width)
 
         ChunkyPNG::Canvas.from_datastream(stream).resample_nearest_neighbor!(width, height)
-      end
-
-      def downsample_scanlines?(header, width)
-        header.height.positive? && width.positive? && header.interlace == ChunkyPNG::INTERLACING_NONE
       end
 
       def png_without_text(file)

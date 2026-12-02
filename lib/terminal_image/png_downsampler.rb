@@ -8,6 +8,10 @@ module TerminalImage
     include ChunkyPNG::Canvas::PNGDecoding
     include ChunkyPNG::Canvas::Resampling
 
+    def self.supports?(header, width)
+      header.height.positive? && width.positive? && header.interlace == ChunkyPNG::INTERLACING_NONE
+    end
+
     def initialize(stream, width, height)
       @stream = stream
       @header = stream.header_chunk
