@@ -30,15 +30,19 @@ For Sixel output, install `libsixel`'s `img2sixel` command following https://git
 # Print image by File object
 TerminalImage.show(File.open('your-image-path.png'))
 
-# Print image from URL
+# Print image from a trusted URL
 TerminalImage.show_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 
 # Get encoded string ready to be displayed 
 string = TerminalImage.encode(File.open('your-image-path.png'))
 
-# Get encoded string ready to be displayed from URL
+# Get encoded string ready to be displayed from a trusted URL
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 ```
+
+Pass only trusted URLs to `TerminalImage.show_url` and `TerminalImage.encode_url`. Both methods make network requests from the calling process before inspecting the image, so they can reach destinations accessible only from that host.
+
+If your application accepts untrusted URLs, use a downloader that enforces your destination policy before sending the initial request and before following each redirect. Pass the downloaded file to `TerminalImage.show` or `TerminalImage.encode`. Validating the image response alone cannot enforce the destination policy because the request has already been sent.
 
 ## Kitty
 

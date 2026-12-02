@@ -53,7 +53,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
-  shared_examples 'a URL renderer that cleans up on failure' do |method|
+  shared_examples 'a URL renderer' do |method, renderer|
+    it 'opens the URL before rendering the image' do
+      File.open('spec/files/sample.png', 'rb') do |response|
+        expect(source).to receive(:open).ordered.and_yield(response)
+        expect(TerminalImage).to receive(renderer).ordered
+        TerminalImage.public_send(method, url)
+      end
+    end
+
     it 'rejects a malformed URL' do
       malformed_url = 'https://example.com/invalid path.png'
       allow(URI).to receive(:parse).with(malformed_url).and_call_original
@@ -73,7 +81,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#show_url' do
     include_context 'with an image URL'
-    include_examples 'a URL renderer that cleans up on failure', :show_url
+    include_examples 'a URL renderer', :show_url, :show
 
     context 'with Kitty' do
       include_context 'with direct Kitty'
@@ -125,7 +133,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#encode_url' do
     include_context 'with an image URL'
-    include_examples 'a URL renderer that cleans up on failure', :encode_url
+    include_examples 'a URL renderer', :encode_url, :encode
 
     context 'with Kitty' do
       include_context 'with direct Kitty'
