@@ -142,7 +142,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         end
       end
 
-      ['', "already terminated\n", "binary \xFF".b].each do |encoded|
+      ["already terminated\n", "binary \xFF".b].each do |encoded|
         it "matches puts for converter output #{encoded.inspect}" do
           with_converter_output(encoded) do
             encoding = TerminalImage.encode(file)
@@ -215,6 +215,23 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end.not_to output.to_stdout
     end
 
+    %i[encode show].each do |method|
+      it "raises from #{method} without printing when the converter succeeds with no output" do
+        Dir.mktmpdir do |directory|
+          converter = File.join(directory, 'test converter')
+          File.write(converter, "#!#{RbConfig.ruby}\nwarn 'no Sixel data produced'\n")
+          File.chmod(0o755, converter)
+          allow(TerminalImage).to receive(:which).with('img2sixel').and_return(converter)
+
+          expect do
+            expect { TerminalImage.public_send(method, @invalid_image) }.to raise_error(
+              TerminalImage::ConversionError, /img2sixel could not convert the image.*exit 0.*: no Sixel data produced/
+            )
+          end.not_to output.to_stdout
+        end
+      end
+    end
+
     it 'reports diagnostics after streaming partial output' do
       Dir.mktmpdir do |directory|
         converter = File.join(directory, 'test converter')
@@ -273,6 +290,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      it 'raises when the image dimensions cannot be determined' do
+        File.open(__FILE__, 'rb') do |invalid_image|
+          expect { TerminalImage.encode(invalid_image) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end
+      end
     end
 
     context 'with sixel' do

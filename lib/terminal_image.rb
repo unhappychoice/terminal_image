@@ -51,20 +51,19 @@ module TerminalImage
     def render_sixel(file, executable, destination)
       Tempfile.create do |error|
         result = IO.popen([[executable, 'img2sixel']], 'rb', in: file.path, err: error) do |output|
-          destination ? write_sixel(output, destination) : output.read
+          destination ? write_sixel(output, destination) : (output.read unless output.eof?)
         end
-        unless (status = $CHILD_STATUS).success?
+        unless (status = $CHILD_STATUS).success? && !result.nil?
           raise ConversionError, "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
         end
-        return result unless destination
 
-        destination.puts unless result
+        destination ? (destination.puts unless result) : result
       end
     end
 
     def write_sixel(output, destination)
       chunk = String.new
-      ends_with_newline = false
+      ends_with_newline = nil
       until output.eof?
         output.readpartial(16 * 1024, chunk)
         destination.write(chunk)
@@ -90,6 +89,8 @@ module TerminalImage
 
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
+      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
+
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
