@@ -61,7 +61,11 @@ module TerminalImage
     end
 
     def encode_for_libsixel(file)
-      `img2sixel < #{file.path} 2>/dev/null`
+      position = file.pos
+      file.rewind
+      IO.popen(['img2sixel'], 'rb', in: file, err: File::NULL, &:read)
+    ensure
+      file.pos = position if position
     end
 
     def encode_for_ansi(file)

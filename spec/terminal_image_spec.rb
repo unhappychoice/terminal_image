@@ -192,6 +192,21 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       before { allow(TerminalImage).to receive(:which) { true } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      it 'encodes an unlinked file from the beginning and preserves its position' do
+        local_encoding = File.open('spec/files/sample.png', 'rb') { |image| TerminalImage.encode(image) }
+
+        Tempfile.create('image') do |image|
+          image.binmode
+          image.write(File.binread('spec/files/sample.png'))
+          image.pos = 8
+          File.unlink(image.path)
+
+          expect(local_encoding).not_to be_empty
+          expect(TerminalImage.encode(image)).to eq(local_encoding)
+          expect(image.pos).to eq(8)
+        end
+      end
     end
 
     context 'without iTerm2 and libsixel' do
