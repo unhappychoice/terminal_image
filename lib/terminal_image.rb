@@ -83,6 +83,8 @@ module TerminalImage
 
     def iterm2_header(file)
       width, height = FastImage.size(file)
+      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
+
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:"
     end
 
@@ -90,7 +92,7 @@ module TerminalImage
       output, error, status = File.open(file.path, 'rb') do |input|
         Open3.capture3('img2sixel', stdin_data: input, binmode: true)
       end
-      return output if status.success?
+      return output if status.success? && !output.empty?
 
       raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
     end
