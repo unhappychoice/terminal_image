@@ -148,6 +148,22 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with Kitty' do
       include_context 'with direct Kitty'
       it { expect { TerminalImage.show(file) }.to output("#{kitty_encoding}\n").to_stdout }
+
+      [6144, 6145].each do |size|
+        it "streams #{size} bytes with the same output as encode" do
+          png = File.binread(png_path).ljust(size, "\xFF".b)
+          image = StringIO.new(png)
+          encoded = TerminalImage.encode(StringIO.new(png))
+          first_frame = encoded[/\A.*?\e\\/]
+          allow(image).to receive(:read).and_wrap_original do |read, length|
+            expect(length).to be_between(1, 3072)
+            expect($stdout.string).to eq(first_frame) if image.pos == 3072
+            read.call(length)
+          end
+
+          expect { TerminalImage.show(image) }.to output("#{encoded}\n").to_stdout
+        end
+      end
     end
 
     context 'with iTerm2' do
@@ -255,6 +271,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      it 'raises when the image dimensions cannot be determined' do
+        File.open(__FILE__, 'rb') do |invalid_image|
+          expect { TerminalImage.encode(invalid_image) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end
+      end
     end
 
     context 'with sixel' do
@@ -262,6 +285,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       before { allow(TerminalImage).to receive(:which) { true } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      it 'raises a conversion error when img2sixel exits successfully without output' do
+        status = instance_double(Process::Status, success?: true, to_s: 'exit 0')
+        allow(Open3).to receive(:capture3).with('img2sixel', stdin_data: kind_of(File), binmode: true)
+          .and_return(['', 'no Sixel data produced', status])
+
+        expect { TerminalImage.encode(file) }
+          .to raise_error(TerminalImage::ConversionError,
+                          'img2sixel could not convert the image (exit 0): no Sixel data produced')
+      end
     end
 
     context 'without iTerm2 and libsixel' do

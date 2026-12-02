@@ -23,9 +23,13 @@ module TerminalImage
 
     def show(file)
       encoder = image_encoder(file)
-      return puts send(encoder, file) unless encoder == :encode_for_ansi
-
-      show_ansi(file)
+      case encoder
+      when :encode_for_kitty
+        KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) }
+        puts
+      when :encode_for_ansi then show_ansi(file)
+      else puts send(encoder, file)
+      end
     end
 
     def encode_url(url)
@@ -58,12 +62,9 @@ module TerminalImage
         printed = true
       end
       puts unless printed
-      nil
     end
 
-    def direct_kitty?
-      ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
-    end
+    def direct_kitty? = ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
 
     def with_downloaded_image(url)
       Tempfile.create do |file|
@@ -77,18 +78,18 @@ module TerminalImage
 
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
+      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
+
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
-    def encode_for_kitty(file)
-      KittyEncoder.encode(file)
-    end
+    def encode_for_kitty(file) = KittyEncoder.encode(file)
 
     def encode_for_libsixel(file)
       output, error, status = File.open(file.path, 'rb') do |input|
         Open3.capture3('img2sixel', stdin_data: input, binmode: true)
       end
-      return output if status.success?
+      return output if status.success? && !output.empty?
 
       raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
     end
