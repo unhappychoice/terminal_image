@@ -71,6 +71,8 @@ module TerminalImage
 
     def encode_for_iterm2(file)
       width, height = FastImage.size(file)
+      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
+
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
@@ -78,16 +80,17 @@ module TerminalImage
       output, error, status = File.open(file.path, 'rb') do |input|
         Open3.capture3('img2sixel', stdin_data: input, binmode: true)
       end
-      return output if status.success?
+      return output if status.success? && !output.empty?
 
       raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
     end
 
     def encode_for_ansi(file)
-      AnsiEncoder.encode(png_source(file))
+      width = AnsiEncoder.terminal_width
+      AnsiEncoder.encode(png_source(file, width), width: width)
     end
 
-    def png_source(file)
+    def png_source(file, width)
       type = FastImage.type(file)
       return file if type == :png
 
@@ -95,7 +98,7 @@ module TerminalImage
       raise UnsupportedFormat, unsupported_format_message(type) unless command
 
       AnsiEncoder.ensure_within_pixel_limit(*FastImage.size(file))
-      PngConverter.convert(file, command: command, executable: executable)
+      PngConverter.convert(file, command: command, width: width, executable: executable)
     end
 
     def image_magick_command
