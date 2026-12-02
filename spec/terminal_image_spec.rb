@@ -82,7 +82,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .ordered.and_yield(http)
       expect(Net::HTTP).to receive(:start)
         .with('direct.example', 443, nil, use_ssl: true, max_retries: 0).ordered.and_yield(http)
-      expect(TerminalImage).to receive(:encode) do |file, **|
+      expect(TerminalImage).to receive(:render) do |file|
         expect(file.read).to eq(image)
         'encoded'
       end
@@ -109,7 +109,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     it 'rejects an oversized Content-Length before reading the body' do
       response['Content-Length'] = (image.bytesize + 1).to_s
       expect(response).not_to receive(:read_body)
-      expect(TerminalImage).not_to receive(:encode)
+      expect(TerminalImage).not_to receive(:render)
 
       expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
@@ -121,7 +121,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         consume.call('a')
         raise 'Read beyond the byte limit'
       end
-      expect(TerminalImage).not_to receive(:encode)
+      expect(TerminalImage).not_to receive(:render)
 
       expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
@@ -139,7 +139,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         allow(Net::HTTP).to receive(:start).and_wrap_original do |start, *arguments, **options, &block|
           start.call(*arguments, **options, read_timeout: 0.5, &block)
         end
-        expect(TerminalImage).not_to receive(:encode)
+        expect(TerminalImage).not_to receive(:render)
 
         TCPServer.open('127.0.0.1', 0) do |server|
           socket = nil
@@ -268,7 +268,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       redirect['Location'] = '/redirected.png'
       allow(redirect).to receive(:read_body).and_yield(image + 'a')
       expect(http).to receive(:request).once.and_yield(redirect)
-      expect(TerminalImage).not_to receive(:encode)
+      expect(TerminalImage).not_to receive(:render)
 
       expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
@@ -303,7 +303,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         it 'stops before fetching the next target or rendering' do
           expect(http).not_to receive(:request).with(have_attributes(path: '/image-65.png'))
-          expect(TerminalImage).not_to receive(:encode)
+          expect(TerminalImage).not_to receive(:render)
 
           expect { TerminalImage.encode_url(url) }.to raise_error(ArgumentError, 'Too many HTTP redirects')
         end
