@@ -89,10 +89,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with ANSI fallback' do
       include_context 'with ANSI fallback'
 
-      it 'prints the complete URL encoding with a final newline' do
+      it 'prints the complete URL encoding with a final newline and returns nil' do
         encoding = File.open('spec/files/sample.png', 'rb') { |image| ansi_encoder.encode(image) }
         expect(TerminalImage.encode_url(url)).to eq(encoding)
-        expect { TerminalImage.show_url(url) }.to output("#{encoding}\n").to_stdout
+        expect { expect(TerminalImage.show_url(url)).to be_nil }.to output("#{encoding}\n").to_stdout
       end
     end
 
@@ -126,7 +126,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with ANSI fallback' do
       include_context 'with ANSI fallback'
 
-      it 'writes each row before encoding the next row' do
+      it 'writes each row before encoding the next row and returns nil' do
         image = ChunkyPNG::Image.new(1, 3, ChunkyPNG::Color::TRANSPARENT)
         row = "\e[49m \e[0m"
         encoding = TerminalImage.encode(StringIO.new(image.to_blob))
@@ -139,7 +139,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           encode_line.call(*pixels)
         end
 
-        expect { TerminalImage.show(StringIO.new(image.to_blob)) }.to output("#{encoding}\n").to_stdout
+        expect do
+          expect(TerminalImage.show(StringIO.new(image.to_blob))).to be_nil
+        end.to output("#{encoding}\n").to_stdout
       end
     end
 

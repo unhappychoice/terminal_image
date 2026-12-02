@@ -57,6 +57,7 @@ module TerminalImage
         printed = true
       end
       puts unless printed
+      nil
     end
 
     def direct_kitty?
