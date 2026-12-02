@@ -15,7 +15,7 @@ module TerminalImage
     class << self
       def convert(file, command:, executable: command)
         file.rewind
-        png, status = pipe([executable, *RESOURCE_LIMITS, '-[0]', 'png:-'], file)
+        png, status = pipe([executable, *RESOURCE_LIMITS, '-[0]', '-auto-orient', 'png:-'], file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)

@@ -13,6 +13,24 @@ RSpec.describe TerminalImage::PngConverter do
     expect(FastImage.size(png)).to eq([150, 150])
   end
 
+  [
+    ['orientation-6.jpg', [1, 3], 'rotates a JPEG with EXIF Orientation 6 clockwise'],
+    ['orientation-none.jpg', [3, 1], 'preserves the layout of a JPEG without EXIF orientation']
+  ].each do |filename, dimensions, description|
+    it description do
+      command, executable = TerminalImage.send(:image_magick_command)
+      skip 'ImageMagick is not installed' unless command
+
+      image = File.open("spec/files/#{filename}", 'rb') do |jpeg|
+        png = described_class.convert(jpeg, command: command, executable: executable)
+        ChunkyPNG::Image.from_io(png)
+      end
+
+      expect([image.width, image.height]).to eq(dimensions)
+      expect(image.pixels).to eq([0, 128, 255].map { |gray| ChunkyPNG::Color.rgb(gray, gray, gray) })
+    end
+  end
+
   describe '.validated_image_magick?' do
     it 'rejects an executable that disappears before its identity is checked' do
       Dir.mktmpdir do |directory|
