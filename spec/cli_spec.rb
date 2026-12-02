@@ -99,6 +99,6 @@ RSpec.describe 'terminal_image command' do
 
     expect(status).not_to be_success
     expect(stdout).to be_empty
-    expect(stderr).to include('img2sixel could not render the image')
+    expect(stderr).to match(/img2sixel could not convert the image.*exit \d+/)
   end
 end

@@ -5,8 +5,8 @@ require 'terminal_image/ansi_encoder'
 require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'base64'
-require 'English'
 require 'fastimage'
+require 'open3'
 require 'open-uri'
 require 'tempfile'
 
@@ -14,6 +14,7 @@ module TerminalImage
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
   class ImageTooLarge < UnsupportedTerminal; end
+  class ConversionError < StandardError; end
 
   class << self
     def show_url(url)
@@ -64,10 +65,12 @@ module TerminalImage
     end
 
     def encode_for_libsixel(file)
-      output = IO.popen(['img2sixel'], 'rb', in: file.path, err: File::NULL, &:read)
-      return output if $CHILD_STATUS.success? && !output.empty?
+      output, error, status = File.open(file.path, 'rb') do |input|
+        Open3.capture3('img2sixel', stdin_data: input, binmode: true)
+      end
+      return output if status.success? && !output.empty?
 
-      raise UnsupportedFormat, 'img2sixel could not render the image'
+      raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
     end
 
     def encode_for_ansi(file)
