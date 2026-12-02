@@ -127,7 +127,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     it 'removes the temporary file when rendering fails' do
-      allow(TerminalImage).to receive(:encode).and_raise(ArgumentError, 'rendering failed')
+      allow(TerminalImage).to receive(:render).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
     end
   end
@@ -196,6 +196,22 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with Kitty' do
       include_context 'with direct Kitty'
       it { expect { TerminalImage.show(file) }.to output("#{kitty_encoding}\n").to_stdout }
+
+      [6144, 6145].each do |size|
+        it "streams #{size} bytes with the same output as encode" do
+          png = File.binread(png_path).ljust(size, "\xFF".b)
+          image = StringIO.new(png)
+          encoded = TerminalImage.encode(StringIO.new(png))
+          first_frame = encoded[/\A.*?\e\\/]
+          allow(image).to receive(:read).and_wrap_original do |read, length|
+            expect(length).to be_between(1, 3072)
+            expect($stdout.string).to eq(first_frame) if image.pos == 3072
+            read.call(length)
+          end
+
+          expect { TerminalImage.show(image) }.to output("#{encoded}\n").to_stdout
+        end
+      end
     end
 
     context 'with iTerm2' do

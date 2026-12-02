@@ -22,7 +22,7 @@ module TerminalImage
     end
 
     def show(file)
-      puts encode(file)
+      puts render(file) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
     end
 
     def encode_url(url)
@@ -30,18 +30,22 @@ module TerminalImage
     end
 
     def encode(file)
+      render(file) { KittyEncoder.encode(file) }
+    end
+
+    private
+
+    def render(file)
       if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
         encode_for_iterm2(file)
       elsif direct_kitty? && FastImage.type(file) == :png
-        KittyEncoder.encode(file)
+        yield
       elsif which 'img2sixel'
         encode_for_libsixel(file)
       else
         encode_for_ansi(file)
       end
     end
-
-    private
 
     def direct_kitty?
       ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
