@@ -52,14 +52,14 @@ RSpec.describe 'GitHub Actions test workflow' do
     end
   end
 
-  it 'grants OIDC only to the master push job that uploads coverage' do
+  it 'uses the Codecov secret only for coverage uploads on master pushes' do
     expect(workflow.fetch(true).fetch('push').fetch('branches')).to eq(['master'])
-    expect(jobs.select { |_, job| job.dig('permissions', 'id-token') == 'write' }.keys).to eq(['coverage'])
     expect(coverage_job).to include('if' => push_only, 'needs' => 'test')
-    expect(coverage_job.fetch('steps')).to include(a_hash_including(
-      'uses' => a_string_starting_with('codecov/codecov-action@'),
-      'with' => a_hash_including('use_oidc' => true, 'files' => 'coverage/coverage.xml')
-    ))
+    expect(coverage_job).not_to have_key('permissions')
+    upload = coverage_job.fetch('steps').find { |step| step.fetch('uses', '').start_with?('codecov/codecov-action@') }
+    expect(upload.fetch('with')).to include('token' => '${{ secrets.CODECOV_TOKEN }}', 'files' => 'coverage/coverage.xml')
+    expect(upload.fetch('with')).not_to have_key('use_oidc')
+    expect(File.read(File.expand_path('../.github/workflows/test.yaml', __dir__)).scan(/\bCODECOV_TOKEN\b/).size).to eq(1)
   end
 
   it 'passes each Ruby coverage report to the corresponding upload job' do
