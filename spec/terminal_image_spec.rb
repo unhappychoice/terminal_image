@@ -424,7 +424,6 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'without iTerm2 and with PATH unset' do
       before do
         allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
-        allow(ENV).to receive(:[]).and_call_original
         allow(ENV).to receive(:[]).with('PATH').and_return(nil)
       end
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
