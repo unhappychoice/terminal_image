@@ -21,25 +21,24 @@ jobs:
       id-token: write
       contents: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           bundler-cache: true
+          bundler: Gemfile.lock
           ruby-version: .ruby-version
       - name: Setup Git
         run: |
           git config --global user.email "unhappychoice@gmail.com"
           git config --global user.name "Yuji Ueki"
-      - name: Install gem-release
-        run: gem install gem-release
       - name: Bump version
         run: |
           git status
-          gem bump --version ${{inputs.version}} --message ':tada: Bump %{name} to %{version}'
+          BUNDLE_FROZEN=true bundle exec gem bump --version ${{inputs.version}} --message ':tada: Bump %{name} to %{version}'
           git status
-          bundle config set frozen false 
+          bundle config set frozen false
           bundle install
           git add .
           git commit --amend --no-edit
-      - uses: rubygems/release-gem@v1
+      - uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
