@@ -1,0 +1,33 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require 'optparse'
+require 'terminal_image'
+
+parser = OptionParser.new do |options|
+  options.banner = 'Usage: terminal_image [options] PATH_OR_URL'
+  options.separator 'Preview a local image or an HTTP(S) image URL.'
+  options.on('-h', '--help', 'Show this help') do
+    puts options
+    exit
+  end
+end
+
+begin
+  parser.parse!
+  raise OptionParser::MissingArgument, 'PATH_OR_URL' if ARGV.empty?
+  raise OptionParser::InvalidArgument, 'expected exactly one path or URL' unless ARGV.one?
+
+  source = ARGV.first
+  if source.match?(%r{\Ahttps?://}i)
+    TerminalImage.show_url(source)
+  else
+    raise ArgumentError, "Not a regular file: #{source.inspect}" unless File.file?(source)
+
+    File.open(source, 'rb') { |file| TerminalImage.show(file) }
+  end
+rescue StandardError => e
+  warn "terminal_image: #{e.message}"
+  warn parser.banner if e.is_a?(OptionParser::ParseError)
+  exit 1
+end

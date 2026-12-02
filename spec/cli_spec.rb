@@ -1,0 +1,104 @@
+# frozen_string_literal: true
+
+require 'open3'
+require 'rbconfig'
+require 'socket'
+require 'tmpdir'
+
+RSpec.describe 'terminal_image command' do
+  let(:executable) { File.expand_path('../exe/terminal_image', __dir__) }
+  let(:image) { File.expand_path('files/sample.png', __dir__) }
+
+  def run_command(*args, **env)
+    Open3.capture3({ 'TERM_PROGRAM' => 'iTerm.app' }.merge(env), RbConfig.ruby, executable, *args)
+  end
+
+  it 'prints help to stdout and exits successfully' do
+    stdout, stderr, status = run_command('--help')
+
+    expect(status).to be_success
+    expect(stdout).to include('Usage: terminal_image')
+    expect(stderr).to be_empty
+    expect(File.executable?(executable)).to be(true)
+  end
+
+  it 'renders a local PNG to stdout through the ANSI fallback' do
+    Dir.mktmpdir do |directory|
+      # Bundler needs Git to load the gemspec in the subprocess.
+      File.symlink(Bundler.which('git'), File.join(directory, 'git'))
+      stdout, stderr, status = run_command(image, 'TERM_PROGRAM' => nil, 'PATH' => directory, 'COLUMNS' => '12')
+
+      expect(stderr).to be_empty
+      expect(status).to be_success
+      expect(stdout).to include("\e[38;2;", '▀')
+    end
+  end
+
+  it 'renders a local path containing spaces through Sixel' do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, 'sample image.png')
+      File.binwrite(path, File.binread(image))
+      stdout, stderr, status = run_command(path, 'TERM_PROGRAM' => nil)
+
+      expect(status).to be_success
+      expect(stdout).to start_with("\eP")
+      expect(stderr).to be_empty
+    end
+  end
+
+  it 'downloads and renders an HTTP image to stdout' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      png = File.binread(image)
+      responder = Thread.new do
+        client = server.accept
+        begin
+          client.each_line { |line| break if line == "\r\n" }
+          client.write("HTTP/1.1 200 OK\r\nContent-Length: #{png.bytesize}\r\nConnection: close\r\n\r\n", png)
+        ensure
+          client.close
+        end
+      end
+
+      begin
+        stdout, stderr, status = run_command("http://127.0.0.1:#{server.addr[1]}/sample.png")
+        expect(status).to be_success
+        expect(stdout).to start_with("\e]1337;File=inline=1;")
+        expect(stderr).to be_empty
+      ensure
+        responder.kill.join
+      end
+    end
+  end
+
+  {
+    [] => /missing argument/,
+    %w[first.png second.png] => /expected exactly one path or URL/,
+    ['--unknown'] => /invalid option/,
+    ['missing-image.png'] => /Not a regular file/,
+    ['https://example.com/invalid path.png'] => /bad URI/
+  }.each do |args, message|
+    it "reports an error for #{args.inspect}" do
+      stdout, stderr, status = run_command(*args)
+
+      expect(status).not_to be_success
+      expect(stdout).to be_empty
+      expect(stderr).to match(message)
+    end
+  end
+
+  it 'reports an error for an invalid local image' do
+    stdout, stderr, status = run_command(__FILE__)
+
+    expect(status).not_to be_success
+    expect(stdout).to be_empty
+    expect(stderr).to include('Could not determine image dimensions')
+  end
+
+  it 'reports an error when Sixel cannot render an image' do
+    stdout, stderr, status = run_command(__FILE__, 'TERM_PROGRAM' => nil)
+
+    expect(status).not_to be_success
+    expect(stdout).to be_empty
+    expect(stderr).to match(/img2sixel could not convert the image.*exit \d+/)
+  end
+end
