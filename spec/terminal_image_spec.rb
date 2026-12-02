@@ -149,6 +149,33 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  context 'when sixel conversion fails' do
+    around do |example|
+      Tempfile.create('invalid-image') do |file|
+        file.write('not an image')
+        file.flush
+        @invalid_image = file
+        example.run
+      end
+    end
+
+    before do
+      allow(ENV).to receive(:fetch) { 'Not a iTerm' }
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(true)
+    end
+
+    it 'raises a conversion error from encode' do
+      expect { TerminalImage.encode(@invalid_image) }
+        .to raise_error(TerminalImage::ConversionError, /img2sixel could not convert the image.*exit \d+/)
+    end
+
+    it 'raises a conversion error from show without printing' do
+      expect do
+        expect { TerminalImage.show(@invalid_image) }.to raise_error(TerminalImage::ConversionError)
+      end.not_to output.to_stdout
+    end
+  end
+
   describe '#encode' do # rubocop:disable Metrics/BlockLength
     let(:file) { File.open('spec/files/sample.png') }
 
@@ -221,6 +248,24 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
     end
 
+    context 'when the ANSI fallback cannot read the console size' do
+      before do
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+        allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return('1')
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+        console = instance_double(IO)
+        allow(IO).to receive(:console).and_return(console)
+        allow(console).to receive(:winsize).and_raise(Errno::ENOTTY)
+      end
+
+      it 'renders the image at the width from COLUMNS' do
+        red = ChunkyPNG::Color.rgb(255, 0, 0)
+        image = StringIO.new(ChunkyPNG::Image.new(2, 1, red).to_blob)
+
+        expect(TerminalImage.encode(image)).to eq("\e[38;2;255;0;0m\e[49m▀\e[0m")
+      end
+    end
+
     context 'without iTerm2 and libsixel but with ImageMagick' do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
@@ -267,7 +312,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(Open3).to have_received(:capture2e).with(magick, '-version').once
         expect(Open3).not_to have_received(:capture2e).with(convert, '-version')
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-auto-orient', 'png:-'], gif).twice
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-auto-orient', '-sample', '30x>', 'png:-'], gif).twice
       end
 
       it 'retries a failed magick probe and caches the successful retry' do
@@ -297,7 +342,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
           expect(Open3).to have_received(:capture2e).with(new_magick, '-version').once
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-auto-orient', 'png:-'], gif)
+            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-auto-orient', '-sample', '30x>', 'png:-'], gif)
         end
       end
 
@@ -317,7 +362,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         expect(Open3).to have_received(:capture2e).with(executable, '-version').once
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-auto-orient', 'png:-'], gif)
+          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-auto-orient', '-sample', '30x>', 'png:-'], gif)
       end
 
       it 'revalidates convert when its contents change at the same path' do
@@ -337,7 +382,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         stub_command(convert)
         TerminalImage.encode(gif)
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-auto-orient', 'png:-'], gif)
+          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-auto-orient', '-sample', '30x>', 'png:-'], gif)
       end
 
       it 'rejects oversized images before converting them' do

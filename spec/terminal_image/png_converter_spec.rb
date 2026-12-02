@@ -3,31 +3,70 @@
 require 'terminal_image'
 
 RSpec.describe TerminalImage::PngConverter do
-  it 'converts a GIF to PNG with the installed ImageMagick' do
-    command, executable = TerminalImage.send(:image_magick_command)
-    skip 'ImageMagick is not installed' unless command
+  let(:image_magick) { TerminalImage.send(:image_magick_command) }
+  let(:command) { image_magick.first }
+  let(:executable) { image_magick.last }
 
-    png = described_class.convert(File.open('spec/files/sample.gif'), command: command, executable: executable)
+  describe 'conversion with ImageMagick' do
+    before { skip 'ImageMagick is not installed' unless image_magick }
 
-    expect(FastImage.type(png)).to eq(:png)
-    expect(FastImage.size(png)).to eq([150, 150])
-  end
+    def image_input(*args)
+      bytes, error, status = Open3.capture3(executable, *args, binmode: true)
+      raise error unless status.success?
 
-  [
-    ['orientation-6.jpg', [1, 3], 'rotates a JPEG with EXIF Orientation 6 clockwise'],
-    ['orientation-none.jpg', [3, 1], 'preserves the layout of a JPEG without EXIF orientation']
-  ].each do |filename, dimensions, description|
-    it description do
-      command, executable = TerminalImage.send(:image_magick_command)
-      skip 'ImageMagick is not installed' unless command
+      StringIO.new(bytes)
+    end
 
-      image = File.open("spec/files/#{filename}", 'rb') do |jpeg|
-        png = described_class.convert(jpeg, command: command, executable: executable)
-        ChunkyPNG::Image.from_io(png)
+    it 'keeps the dimensions of a GIF narrower than the terminal' do
+      File.open('spec/files/sample.gif', 'rb') do |file|
+        png = described_class.convert(file, command: command, executable: executable, width: 200)
+
+        expect(FastImage.type(png)).to eq(:png)
+        expect(FastImage.size(png)).to eq([150, 150])
+      end
+    end
+
+    it 'samples the first frame without blending its colors or transparency' do
+      gif = image_input('-size', '8x6', 'xc:none', '-fill', 'red', '-draw', 'rectangle 0,0 3,5', 'xc:blue', 'gif:-')
+      png = described_class.convert(gif, command: command, executable: executable, width: 4)
+      image = ChunkyPNG::Image.from_io(png)
+
+      expect([image.width, image.height]).to eq([4, 3])
+      red = ChunkyPNG::Color.rgb(255, 0, 0)
+      expect(image.pixels.each_slice(4).map { |row| row.first(2) }).to eq([[red, red]] * 3)
+      transparent = image.pixels.each_slice(4).flat_map { |row| row.last(2) }
+      expect(transparent.map { |color| ChunkyPNG::Color.a(color) }).to eq([0] * 6)
+    end
+
+    it 'passes an 80 by 80 PNG to the ANSI decoder for a 4000 by 4000 JPEG' do
+      jpeg = image_input('-size', '4000x4000', 'xc:red', 'jpeg:-')
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+      allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
+      expect(ChunkyPNG::Image).to receive(:from_io).and_wrap_original do |decode, png|
+        expect(FastImage.size(png)).to eq([80, 80])
+        png.rewind
+        decode.call(png)
       end
 
-      expect([image.width, image.height]).to eq(dimensions)
-      expect(image.pixels).to eq([0, 128, 255].map { |gray| ChunkyPNG::Color.rgb(gray, gray, gray) })
+      TerminalImage.encode(jpeg)
+    end
+
+    [
+      ['orientation-6.jpg', [1, 3], 'rotates a JPEG with EXIF Orientation 6 clockwise'],
+      ['orientation-none.jpg', [3, 1], 'preserves the layout of a JPEG without EXIF orientation']
+    ].each do |filename, dimensions, description|
+      it description do
+        image = File.open("spec/files/#{filename}", 'rb') do |jpeg|
+          png = described_class.convert(jpeg, command: command, executable: executable, width: dimensions.first)
+          ChunkyPNG::Image.from_io(png)
+        end
+
+        expect([image.width, image.height]).to eq(dimensions)
+        expect(image.pixels).to eq([0, 128, 255].map { |gray| ChunkyPNG::Color.rgb(gray, gray, gray) })
+      end
     end
   end
 

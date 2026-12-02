@@ -7,6 +7,7 @@ RSpec.describe 'GitHub Actions test workflow' do
 
   let(:jobs) { workflow.fetch('jobs') }
   let(:test_job) { jobs.fetch('test') }
+  let(:ruby_matrix) { test_job.fetch('strategy').fetch('matrix').fetch('ruby') }
   let(:coverage_job) { jobs.fetch('coverage') }
   let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
 
@@ -24,7 +25,6 @@ RSpec.describe 'GitHub Actions test workflow' do
   it 'runs the Ruby test matrix on pull requests with read-only permissions' do
     expect(workflow.fetch(true).fetch('pull_request').fetch('branches')).to eq(['master'])
     expect(test_job['if']).to be_nil
-    expect(test_job.dig('strategy', 'matrix', 'ruby')).to eq(%w[3.4.13 3.3.14])
     expect(test_job.fetch('steps')).to include(a_hash_including(
       'run' => 'bundle exec rspec', 'env' => a_hash_including('COVERAGE' => true)
     ))
@@ -33,14 +33,34 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(test_job).not_to have_key('permissions')
   end
 
-  it 'grants OIDC only to the master push job that uploads coverage' do
+  it 'includes the development Ruby in the test matrix' do
+    development_ruby = File.read(File.expand_path('../.ruby-version', __dir__)).strip
+
+    expect(ruby_matrix).to include(development_ruby)
+  end
+
+  it 'builds the gem in the Ruby test matrix' do
+    build_step = test_job.fetch('steps').find { |step| step['run'] == 'bundle exec rake build' }
+
+    expect(build_step).to be_a(Hash)
+    expect(build_step).not_to have_key('if')
+  end
+
+  it 'covers each supported Ruby release line with a pinned patch version' do
+    %w[3.3 3.4].each do |release_line|
+      expect(ruby_matrix).to include(a_string_matching(/\A#{Regexp.escape(release_line)}\.\d+\z/))
+    end
+  end
+
+  it 'uses the Codecov secret only in the master push upload step' do
     expect(workflow.fetch(true).fetch('push').fetch('branches')).to eq(['master'])
-    expect(jobs.select { |_, job| job.dig('permissions', 'id-token') == 'write' }.keys).to eq(['coverage'])
     expect(coverage_job).to include('if' => push_only, 'needs' => 'test')
-    expect(coverage_job.fetch('steps')).to include(a_hash_including(
-      'uses' => a_string_starting_with('codecov/codecov-action@'),
-      'with' => a_hash_including('use_oidc' => true, 'files' => 'coverage/coverage.xml')
-    ))
+    expect(coverage_job).not_to have_key('permissions')
+
+    upload = coverage_job.fetch('steps').find { |step| step.fetch('uses', '').start_with?('codecov/codecov-action@') }
+    expect(upload.fetch('with')).to include('token' => '${{ secrets.CODECOV_TOKEN }}', 'files' => 'coverage/coverage.xml')
+    expect(upload.fetch('with')).not_to have_key('use_oidc')
+    expect(workflow.to_s.scan('CODECOV_TOKEN').size).to eq(1)
   end
 
   it 'passes each Ruby coverage report to the corresponding upload job' do

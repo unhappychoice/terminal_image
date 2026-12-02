@@ -6,6 +6,7 @@ require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'base64'
 require 'fastimage'
+require 'open3'
 require 'open-uri'
 require 'tempfile'
 
@@ -13,6 +14,7 @@ module TerminalImage
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
   class ImageTooLarge < UnsupportedTerminal; end
+  class ConversionError < StandardError; end
 
   class << self
     def show_url(url)
@@ -61,14 +63,20 @@ module TerminalImage
     end
 
     def encode_for_libsixel(file)
-      `img2sixel < #{file.path} 2>/dev/null`
+      output, error, status = File.open(file.path, 'rb') do |input|
+        Open3.capture3('img2sixel', stdin_data: input, binmode: true)
+      end
+      return output if status.success?
+
+      raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
     end
 
     def encode_for_ansi(file)
-      AnsiEncoder.encode(png_source(file))
+      width = AnsiEncoder.terminal_width
+      AnsiEncoder.encode(png_source(file, width), width: width)
     end
 
-    def png_source(file)
+    def png_source(file, width)
       type = FastImage.type(file)
       return file if type == :png
 
@@ -76,7 +84,7 @@ module TerminalImage
       raise UnsupportedFormat, unsupported_format_message(type) unless command
 
       AnsiEncoder.ensure_within_pixel_limit(*FastImage.size(file))
-      PngConverter.convert(file, command: command, executable: executable)
+      PngConverter.convert(file, command: command, width: width, executable: executable)
     end
 
     def image_magick_command

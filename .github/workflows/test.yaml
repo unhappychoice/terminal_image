@@ -52,6 +52,8 @@ jobs:
           COVERAGE: true
           AWS_REGION: ap-northeast-1
         run: bundle exec rspec
+      - name: Build gem
+        run: bundle exec rake build
       - name: Save coverage report
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v7.0.2
@@ -65,9 +67,6 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: test
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
     strategy:
       matrix: *ruby_matrix
     steps:
@@ -82,6 +81,6 @@ jobs:
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7.1.1
         with:
-          use_oidc: true
+          token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage/coverage.xml
           disable_search: true
