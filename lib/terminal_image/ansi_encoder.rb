@@ -94,32 +94,33 @@ module TerminalImage
       end
 
       def encode_line(top, bottom)
-        top.each_with_index.map { |color, x| encode_cell(color, bottom[x]) }.join + RESET
+        active_fg = nil
+        active_bg = :unknown
+        top.each_index.with_object(+'') do |x, output|
+          fg, bg, glyph = cell_attributes(top[x], bottom[x])
+          output << color_sequence(38, fg) if fg && fg != active_fg
+          output << (bg ? color_sequence(48, bg) : DEFAULT_BACKGROUND) if bg != active_bg
+          active_fg = fg || active_fg
+          active_bg = bg
+          output << glyph
+        end << RESET
       end
 
-      def encode_cell(top, bottom)
-        case [visible?(top), visible?(bottom)]
-        when [true, true] then "#{foreground(top)}#{background(bottom)}#{UPPER_HALF_BLOCK}"
-        when [true, false] then "#{foreground(top)}#{DEFAULT_BACKGROUND}#{UPPER_HALF_BLOCK}"
-        when [false, true] then "#{foreground(bottom)}#{DEFAULT_BACKGROUND}#{LOWER_HALF_BLOCK}"
-        else "#{DEFAULT_BACKGROUND} "
-        end
+      def cell_attributes(top, bottom)
+        top = visible_rgb(top)
+        bottom = visible_rgb(bottom)
+        return [top, bottom, UPPER_HALF_BLOCK] if top
+        return [bottom, nil, LOWER_HALF_BLOCK] if bottom
+
+        [nil, nil, ' ']
       end
 
-      def visible?(color)
-        !color.nil? && ChunkyPNG::Color.a(color) >= MIN_VISIBLE_ALPHA
+      def visible_rgb(color)
+        color & 0xffffff00 if color && ChunkyPNG::Color.a(color) >= MIN_VISIBLE_ALPHA
       end
 
-      def foreground(color)
-        "\e[38;2;#{rgb(color)}m"
-      end
-
-      def background(color)
-        "\e[48;2;#{rgb(color)}m"
-      end
-
-      def rgb(color)
-        ChunkyPNG::Color.to_truecolor_bytes(color).join(';')
+      def color_sequence(code, color)
+        "\e[#{code};2;#{ChunkyPNG::Color.to_truecolor_bytes(color).join(';')}m"
       end
     end
   end
