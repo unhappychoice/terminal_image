@@ -239,6 +239,24 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
     end
 
+    context 'when the ANSI fallback cannot read the console size' do
+      before do
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+        allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return('1')
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+        console = instance_double(IO)
+        allow(IO).to receive(:console).and_return(console)
+        allow(console).to receive(:winsize).and_raise(Errno::ENOTTY)
+      end
+
+      it 'renders the image at the width from COLUMNS' do
+        red = ChunkyPNG::Color.rgb(255, 0, 0)
+        image = StringIO.new(ChunkyPNG::Image.new(2, 1, red).to_blob)
+
+        expect(TerminalImage.encode(image)).to eq("\e[38;2;255;0;0m\e[49m▀\e[0m")
+      end
+    end
+
     context 'without iTerm2 and libsixel but with ImageMagick' do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
