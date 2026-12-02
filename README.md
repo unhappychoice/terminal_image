@@ -35,6 +35,20 @@ For Sixel output, install `libsixel`'s `img2sixel` command following https://git
 
 See the [getting started guide](docs/getting-started.md) for a first walkthrough.
 
+### Command line
+
+The command is available from a checkout of `master`. Run `bundle install` in
+the checkout, then pass a local image path or an HTTP(S) URL:
+
+```sh
+bundle exec exe/terminal_image images/sample.png
+bundle exec exe/terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
+```
+
+Run `bundle exec exe/terminal_image --help` for usage. The command writes previews to stdout and reports errors on stderr with a nonzero exit status.
+
+### Ruby
+
 ```ruby
 # Print image by File object
 TerminalImage.show(File.open('your-image-path.png'))
