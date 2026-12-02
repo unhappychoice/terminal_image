@@ -32,6 +32,20 @@ For sixel output, install [libsixel's `img2sixel` command](https://github.com/sa
 
 ## Usage
 
+### Command line
+
+Install the gem and pass a local image path or an HTTP(S) URL:
+
+```sh
+gem install terminal_image
+terminal_image screenshot.png
+terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
+```
+
+Run `terminal_image --help` for usage. The command writes previews to stdout and reports errors on stderr with a nonzero exit status.
+
+### Ruby
+
 ```ruby
 # Print image by File object
 TerminalImage.show(File.open('your-image-path.png'))
