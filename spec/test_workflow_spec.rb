@@ -7,29 +7,49 @@ RSpec.describe 'GitHub Actions test workflow' do
 
   let(:jobs) { workflow.fetch('jobs') }
   let(:test_job) { jobs.fetch('test') }
+  let(:ruby_matrix) { test_job.fetch('strategy').fetch('matrix').fetch('ruby') }
   let(:coverage_job) { jobs.fetch('coverage') }
   let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
 
-  it 'installs the locked Bundler version for lint and test jobs' do
+  it 'uses the locked Bundler version and caches gems for lint and test jobs' do
     jobs.values_at('lint', 'test').each do |job|
       expect(job.fetch('steps')).to include(a_hash_including(
         'uses' => 'ruby/setup-ruby@v1',
-        'with' => a_hash_including('bundler' => 'Gemfile.lock')
+        'with' => a_hash_including('bundler' => 'Gemfile.lock', 'bundler-cache' => true)
       ))
       expect(job.fetch('steps')).not_to include(a_hash_including('run' => 'gem install bundler'))
+      expect(job.fetch('steps')).not_to include(a_hash_including('run' => a_string_starting_with('bundle install')))
     end
   end
 
   it 'runs the Ruby test matrix on pull requests with read-only permissions' do
     expect(workflow.fetch(true).fetch('pull_request').fetch('branches')).to eq(['master'])
     expect(test_job['if']).to be_nil
-    expect(test_job.dig('strategy', 'matrix', 'ruby')).to eq(%w[3.4.13 3.3.14])
     expect(test_job.fetch('steps')).to include(a_hash_including(
       'run' => 'bundle exec rspec', 'env' => a_hash_including('COVERAGE' => true)
     ))
     expect(workflow.fetch('permissions')).to eq('contents' => 'read')
     expect(jobs.fetch('lint')).not_to have_key('permissions')
     expect(test_job).not_to have_key('permissions')
+  end
+
+  it 'includes the development Ruby in the test matrix' do
+    development_ruby = File.read(File.expand_path('../.ruby-version', __dir__)).strip
+
+    expect(ruby_matrix).to include(development_ruby)
+  end
+
+  it 'builds the gem in the Ruby test matrix' do
+    build_step = test_job.fetch('steps').find { |step| step['run'] == 'bundle exec rake build' }
+
+    expect(build_step).to be_a(Hash)
+    expect(build_step).not_to have_key('if')
+  end
+
+  it 'covers each supported Ruby release line with a pinned patch version' do
+    %w[3.3 3.4].each do |release_line|
+      expect(ruby_matrix).to include(a_string_matching(/\A#{Regexp.escape(release_line)}\.\d+\z/))
+    end
   end
 
   it 'grants OIDC only to the master push job that uploads coverage' do

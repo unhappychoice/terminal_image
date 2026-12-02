@@ -19,8 +19,7 @@ jobs:
         with:
           ruby-version: .ruby-version
           bundler: Gemfile.lock
-      - name: Install dependencies
-        run: bundle install --jobs 4
+          bundler-cache: true
       - name: Run test
         run: bundle exec rubocop lib
   test:
@@ -45,15 +44,16 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler: Gemfile.lock
+          bundler-cache: true
       - name: Install image tools
         run: sudo apt-get install libsixel-bin imagemagick
-      - name: Install dependencies
-        run: bundle install --jobs 4
       - name: Run test
         env:
           COVERAGE: true
           AWS_REGION: ap-northeast-1
         run: bundle exec rspec
+      - name: Build gem
+        run: bundle exec rake build
       - name: Save coverage report
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v7.0.2
