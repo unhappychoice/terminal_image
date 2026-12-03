@@ -39,6 +39,10 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(ruby_matrix).to include(development_ruby)
   end
 
+  it 'runs the Ruby test matrix without Redis' do
+    expect(test_job.fetch('services', {})).not_to have_key('redis')
+  end
+
   it 'builds the gem in the Ruby test matrix' do
     build_step = test_job.fetch('steps').find { |step| step['run'] == 'bundle exec rake build' }
 
@@ -47,7 +51,7 @@ RSpec.describe 'GitHub Actions test workflow' do
   end
 
   it 'covers each supported Ruby release line with a pinned patch version' do
-    %w[3.3 3.4].each do |release_line|
+    %w[3.3 3.4 4.0].each do |release_line|
       expect(ruby_matrix).to include(a_string_matching(/\A#{Regexp.escape(release_line)}\.\d+\z/))
     end
   end
