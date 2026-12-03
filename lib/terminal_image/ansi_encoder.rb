@@ -3,6 +3,7 @@
 require 'chunky_png'
 require 'io/console'
 require 'stringio'
+require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_downsampler'
 
 module TerminalImage
@@ -20,8 +21,7 @@ module TerminalImage
     class << self
       def encode(file, width: terminal_width)
         ensure_within_pixel_limit(*png_dimensions(file))
-        stream = ChunkyPNG::Datastream.from_io(png_without_text(file))
-        ensure_within_pixel_limit(stream.header_chunk.width, stream.header_chunk.height)
+        stream = BoundedPngDatastream.from_io(png_without_text(file))
         encode_rows(decode(stream, width))
       end
 
@@ -39,12 +39,12 @@ module TerminalImage
 
       def decode(stream, width)
         header = stream.header_chunk
-        return ChunkyPNG::Canvas.from_datastream(stream) if header.width <= width
+        return ChunkyPNG::Image.from_datastream(stream) if header.width <= width
 
         height = [(header.height * width / header.width.to_f).round, 1].max
         return PngDownsampler.new(stream, width, height).decode if PngDownsampler.supports?(header, width)
 
-        ChunkyPNG::Canvas.from_datastream(stream).resample_nearest_neighbor!(width, height)
+        ChunkyPNG::Image.from_datastream(stream).resample_nearest_neighbor!(width, height)
       end
 
       def png_without_text(file)

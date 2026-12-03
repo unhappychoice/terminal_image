@@ -79,6 +79,14 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
   end
 
+  it 'rejects excess inflated data when downsampling' do
+    stream = ChunkyPNG::Image.new(2, 1, colors.first).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\0".b * 32_768)
+
+    expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
+      .to raise_error(TerminalImage::ImageTooLarge, 'PNG scanlines exceed 7 bytes')
+  end
+
   it 'decodes a 4000 × 4000 PNG at 80 columns with only an 80 × 80 decoded raster' do
     stream = ChunkyPNG::Image.new(1, 1, colors.first).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
     stream.header_chunk.width = stream.header_chunk.height = 4_000
@@ -89,7 +97,7 @@ RSpec.describe 'ANSI PNG downsampling' do
     deflater.close
 
     expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
-    expect(ChunkyPNG::Canvas).not_to receive(:from_datastream)
+    expect(ChunkyPNG::Image).not_to receive(:from_datastream)
     expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
 
     lines = encoder.encode(StringIO.new(stream.to_blob), width: 80).lines

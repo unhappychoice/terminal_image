@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'chunky_png'
-require 'zlib'
 
 module TerminalImage
   class PngDownsampler
@@ -42,9 +41,7 @@ module TerminalImage
     def each_scanline(&block)
       buffer = ''.b
       remaining = @header.height
-      each_inflated_block do |output|
-        next if remaining.zero?
-
+      @stream.each_inflated_block do |output|
         remaining -= consume_scanlines(buffer << output, remaining, &block)
       end
       raise ChunkyPNG::ExpectationFailed, 'Invalid stream length!' unless remaining.zero?
@@ -55,14 +52,6 @@ module TerminalImage
       count.times { |index| yield buffer.byteslice(index * @line_size, @line_size) }
       buffer.slice!(0, count * @line_size)
       count
-    end
-
-    def each_inflated_block(&block)
-      inflater = Zlib::Inflate.new
-      @stream.data_chunks.each { |chunk| inflater.inflate(chunk.content, &block) }
-      inflater.finish
-    ensure
-      inflater&.close
     end
 
     def unfilter(line, previous)
