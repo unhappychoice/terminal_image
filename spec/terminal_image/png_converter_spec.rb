@@ -45,10 +45,10 @@ RSpec.describe TerminalImage::PngConverter do
       allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
       allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
       allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
-      expect(ChunkyPNG::Image).to receive(:from_io).and_wrap_original do |decode, png|
-        expect(FastImage.size(png)).to eq([80, 80])
-        png.rewind
-        decode.call(png)
+      expect(ChunkyPNG::Image).to receive(:from_datastream).and_wrap_original do |decode, stream|
+        header = stream.header_chunk
+        expect([header.width, header.height]).to eq([80, 80])
+        decode.call(stream)
       end
 
       TerminalImage.encode(jpeg)
