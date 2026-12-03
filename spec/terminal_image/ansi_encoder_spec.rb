@@ -111,10 +111,9 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
     it 'rejects images above the pixel limit before decoding them' do
       header = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".b + [10_000, 10_000].pack('N2')
-      allow(ChunkyPNG::Image).to receive(:from_datastream)
+      expect(TerminalImage.const_get(:BoundedPngDatastream)).not_to receive(:from_io)
 
       expect { described_class.encode(StringIO.new(header), width: 80) }.to raise_error(TerminalImage::ImageTooLarge)
-      expect(ChunkyPNG::Image).not_to have_received(:from_datastream)
     end
 
     it 'stops inflating excess image data before the complete stream is produced' do
