@@ -35,15 +35,26 @@ For Sixel output, install `libsixel`'s `img2sixel` command following https://git
 
 ### Command line
 
-Install the gem and pass a local image path or an HTTP(S) URL:
+The CLI is unreleased. With Git and Ruby 3.3 or later, build and install the gem from this pinned commit on `master`, which includes the executable.
 
 ```sh
-gem install terminal_image
-terminal_image screenshot.png
+git clone https://github.com/unhappychoice/terminal_image.git
+cd terminal_image
+git checkout --detach d987372393a6885ffcd85f7c7ad094c1e558b4ab
+gem build terminal_image.gemspec
+gem install ./terminal_image-1.1.0.gem
+```
+
+Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`. Then pass a local image path or an HTTP(S) URL.
+
+```sh
+terminal_image --help
+terminal_image images/sample.png
 terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
-Run `terminal_image --help` for usage. The command writes previews to stdout and reports errors on stderr with a nonzero exit status.
+Once a RubyGems release includes the executable, install it with `gem install terminal_image`.
+The command writes previews to stdout and reports errors on stderr with a nonzero exit status.
 
 ### Ruby
 
