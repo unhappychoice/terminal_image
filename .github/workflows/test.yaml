@@ -36,7 +36,7 @@ jobs:
           - 6379:6379
     strategy:
       matrix: &ruby_matrix
-        ruby: ['3.4.13', '3.3.14']
+        ruby: ['4.0.10', '3.4.13', '3.3.14']
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Set up Ruby

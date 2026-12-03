@@ -47,7 +47,7 @@ RSpec.describe 'GitHub Actions test workflow' do
   end
 
   it 'covers each supported Ruby release line with a pinned patch version' do
-    %w[3.3 3.4].each do |release_line|
+    %w[3.3 3.4 4.0].each do |release_line|
       expect(ruby_matrix).to include(a_string_matching(/\A#{Regexp.escape(release_line)}\.\d+\z/))
     end
   end
