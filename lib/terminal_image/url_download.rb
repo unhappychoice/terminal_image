@@ -55,13 +55,22 @@ module TerminalImage
       end
 
       def write_body(response, file, http)
-        check_size(response.content_length.to_i)
+        expected_bytes = response.content_length
+        check_size(expected_bytes.to_i)
         bytes = 0
         read_chunks(response, http) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
           file.write(chunk)
         end
+        check_complete_body(response, bytes, expected_bytes)
+      end
+
+      def check_complete_body(response, bytes, expected_bytes)
+        return unless expected_bytes && bytes < expected_bytes
+        return if response.chunked? || !response.class.body_permitted?
+
+        raise EOFError, "Incomplete image download: received #{bytes} of #{expected_bytes} bytes"
       end
 
       def read_chunks(response, http)
