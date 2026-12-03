@@ -21,16 +21,10 @@ module TerminalImage
           return if response.is_a?(Net::HTTPSuccess)
 
           uri = redirect_uri(uri, response, visited.size)
-          reset_file(file)
         end
       end
 
       private
-
-      def reset_file(file)
-        file.rewind
-        file.truncate(0)
-      end
 
       def validate_uri(uri)
         return if uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
@@ -57,17 +51,18 @@ module TerminalImage
       def write_body(response, file, http)
         content_length = response.content_length
         check_size(content_length.to_i)
+        successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
-          file.write(chunk)
+          file.write(chunk) if successful
         end
-        check_complete_body(response, content_length, bytes)
+        check_complete_body(response, content_length, bytes) if successful
       end
 
       def check_complete_body(response, content_length, bytes)
-        return unless response.is_a?(Net::HTTPSuccess) && response.class.body_permitted?
+        return unless response.class.body_permitted?
         return if content_length.nil? || response.chunked? || bytes >= content_length
 
         raise EOFError, "Image download ended before Content-Length (#{bytes} of #{content_length} bytes)"
