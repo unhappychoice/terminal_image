@@ -6,16 +6,20 @@ require 'zlib'
 module TerminalImage
   class BoundedPngDatastream < ChunkyPNG::Datastream
     def imagedata
-      limit = image_data_limit
       data = ''.b
-      append = lambda do |chunk|
-        raise ImageTooLarge, "PNG scanlines exceed #{limit} bytes" if data.bytesize + chunk.bytesize > limit
-
-        data << chunk
-      end
-
-      inflate_chunks(&append)
+      each_inflated_block { |chunk| data << chunk }
       data
+    end
+
+    def each_inflated_block
+      limit = image_data_limit
+      bytes = 0
+      inflate_chunks do |chunk|
+        bytes += chunk.bytesize
+        raise ImageTooLarge, "PNG scanlines exceed #{limit} bytes" if bytes > limit
+
+        yield chunk
+      end
     end
 
     private
