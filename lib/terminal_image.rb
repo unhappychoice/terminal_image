@@ -2,10 +2,10 @@
 
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
+require 'terminal_image/inline_payload'
 require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'terminal_image/url_download'
-require 'base64'
 require 'fastimage'
 require 'open3'
 require 'tempfile'
@@ -69,6 +69,7 @@ module TerminalImage
     def show_for_iterm2(file)
       $stdout.write(iterm2_header(file))
       begin
+        # A length-limited read returns raw bytes even when IO transcoding is enabled.
         while (chunk = file.read(ITERM2_READ_SIZE))
           $stdout.write(Base64.strict_encode64(chunk))
         end
@@ -78,7 +79,7 @@ module TerminalImage
     end
 
     def encode_for_iterm2(file)
-      "#{iterm2_header(file)}#{Base64.strict_encode64(file.read)}\a"
+      "#{iterm2_header(file)}#{InlinePayload.encode(file)}\a"
     end
 
     def iterm2_header(file)

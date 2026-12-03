@@ -241,6 +241,21 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect { TerminalImage.show(file) }.to output(expected).to_stdout
       end
 
+      it 'preserves the original image bytes and file encodings when transcoding is enabled' do
+        path = 'spec/files/sample.png'
+        encodings = [Encoding::ISO_8859_1, Encoding::UTF_8]
+        File.open(path, 'r:ISO-8859-1:UTF-8') do |image|
+          encoded = TerminalImage.encode(image)
+          payload = encoded[/\A\e\]1337;[^:]+:([^\a]*)\a\z/, 1]
+          expect(Base64.strict_decode64(payload)).to eq(File.binread(path))
+          expect([image.external_encoding, image.internal_encoding]).to eq(encodings)
+
+          image.rewind
+          expect { TerminalImage.show(image) }.to output("#{encoded}\n").to_stdout
+          expect([image.external_encoding, image.internal_encoding]).to eq(encodings)
+        end
+      end
+
       it 'raises without writing a frame when the image dimensions cannot be determined' do
         expect do
           expect { TerminalImage.show(StringIO.new('invalid image')) }
