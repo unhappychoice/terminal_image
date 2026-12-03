@@ -37,15 +37,35 @@ See the [getting started guide](docs/getting-started.md) for a first walkthrough
 
 ### Command line
 
-The command is available from a checkout of `master`. Run `bundle install` in
-the checkout, then pass a local image path or an HTTP(S) URL:
+The CLI is unreleased. With Git and Ruby 3.3 or later, build and install the gem from this pinned commit on `master`, which includes the executable.
 
 ```sh
+git clone https://github.com/unhappychoice/terminal_image.git
+cd terminal_image
+git checkout --detach d987372393a6885ffcd85f7c7ad094c1e558b4ab
+gem build terminal_image.gemspec
+gem install ./terminal_image-1.1.0.gem
+```
+
+Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`. Then pass a local image path or an HTTP(S) URL.
+
+```sh
+terminal_image --help
+terminal_image images/sample.png
+terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
+```
+
+Once a RubyGems release includes the executable, install it with `gem install terminal_image`.
+
+To run the CLI directly from a checkout of `master`, run `bundle install` in the checkout and use:
+
+```sh
+bundle exec exe/terminal_image --help
 bundle exec exe/terminal_image images/sample.png
 bundle exec exe/terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
-Run `bundle exec exe/terminal_image --help` for usage. The command writes previews to stdout and reports errors on stderr with a nonzero exit status.
+The command writes previews to stdout and reports errors on stderr with a nonzero exit status.
 
 ### Ruby
 

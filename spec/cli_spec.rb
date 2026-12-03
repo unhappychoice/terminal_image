@@ -14,6 +14,13 @@ RSpec.describe 'terminal_image command' do
     Open3.capture3(terminal_env.merge(env), RbConfig.ruby, executable, *args)
   end
 
+  it 'packages and registers the command as a gem executable' do
+    gemspec = Gem::Specification.load(File.expand_path('../terminal_image.gemspec', __dir__))
+
+    expect(gemspec.executables).to include('terminal_image')
+    expect(gemspec.files).to include(File.join(gemspec.bindir, 'terminal_image'))
+  end
+
   it 'prints help to stdout and exits successfully' do
     stdout, stderr, status = run_command('--help')
 
