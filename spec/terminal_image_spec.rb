@@ -67,6 +67,22 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(URI::InvalidURIError)
     end
 
+    it 'rejects a redirect loop before requesting the first URL again' do
+      first_redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      first_redirect['Location'] = '/redirected.png'
+      second_redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      second_redirect['Location'] = url
+      allow(first_redirect).to receive(:read_body)
+      allow(second_redirect).to receive(:read_body)
+      expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+        .once.ordered.and_yield(first_redirect).and_return(first_redirect)
+      expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
+        .once.ordered.and_yield(second_redirect).and_return(second_redirect)
+
+      expect { TerminalImage.public_send(method, url) }
+        .to raise_error(ArgumentError, 'HTTP redirect loop').and output('').to_stdout
+    end
+
     it 'uses https_proxy and honors no_proxy for a redirect target' do
       allow(ENV).to receive(:[]).with('https_proxy').and_return('http://user:pass@proxy.example:8080')
       allow(ENV).to receive(:[]).with('no_proxy').and_return('direct.example')
