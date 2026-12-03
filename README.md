@@ -82,9 +82,10 @@ Transparent pixels keep the terminal's default background.
 Supported formats:
 
 - **PNG** is decoded with the pure-Ruby [chunky_png](https://github.com/wvanbergen/chunky_png) gem and needs nothing else.
-- **Other formats** (JPEG, GIF, WebP, ...) are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
+- **JPEG, GIF, and WebP** are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
+  Other formats also raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
 
 ## Contributing
 

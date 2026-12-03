@@ -7,15 +7,18 @@ module TerminalImage
   # Converts images to PNG with the ImageMagick CLI, reading the first frame only.
   module PngConverter
     COMMANDS = %w[magick convert].freeze
+    DECODERS = { jpeg: 'jpeg', gif: 'gif', webp: 'webp' }.freeze
+    POLICY_DIRECTORY = File.expand_path('imagemagick', __dir__).freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
 
     @validations = {}
     @validation_lock = Mutex.new
 
     class << self
-      def convert(file, command:, width:, executable: command)
+      def convert(file, type:, command:, width:, executable: command)
         file.rewind
-        png, status = pipe([executable, *RESOURCE_LIMITS, '-[0]', '-sample', "#{width}x>", 'png:-'], file)
+        decoder = DECODERS.fetch(type)
+        png, status = pipe([executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", '-sample', "#{width}x>", 'png:-'], file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
@@ -49,7 +52,7 @@ module TerminalImage
       end
 
       def pipe(args, input)
-        Open3.popen2(*args, err: File::NULL) do |stdin, stdout, wait|
+        Open3.popen2({ 'MAGICK_CONFIGURE_PATH' => POLICY_DIRECTORY }, *args, err: File::NULL) do |stdin, stdout, wait|
           [stdin, stdout].each(&:binmode)
           writer = Thread.new { stream(input, stdin) }
           png = stdout.read

@@ -19,7 +19,7 @@ RSpec.describe TerminalImage::PngConverter do
 
     it 'keeps the dimensions of a GIF narrower than the terminal' do
       File.open('spec/files/sample.gif', 'rb') do |file|
-        png = described_class.convert(file, command: command, executable: executable, width: 200)
+        png = described_class.convert(file, type: :gif, command: command, executable: executable, width: 200)
 
         expect(FastImage.type(png)).to eq(:png)
         expect(FastImage.size(png)).to eq([150, 150])
@@ -28,7 +28,7 @@ RSpec.describe TerminalImage::PngConverter do
 
     it 'samples the first frame without blending its colors or transparency' do
       gif = image_input('-size', '8x6', 'xc:none', '-fill', 'red', '-draw', 'rectangle 0,0 3,5', 'xc:blue', 'gif:-')
-      png = described_class.convert(gif, command: command, executable: executable, width: 4)
+      png = described_class.convert(gif, type: :gif, command: command, executable: executable, width: 4)
       image = ChunkyPNG::Image.from_io(png)
 
       expect([image.width, image.height]).to eq([4, 3])
@@ -36,6 +36,35 @@ RSpec.describe TerminalImage::PngConverter do
       expect(image.pixels.each_slice(4).map { |row| row.first(2) }).to eq([[red, red]] * 3)
       transparent = image.pixels.each_slice(4).flat_map { |row| row.last(2) }
       expect(transparent.map { |color| ChunkyPNG::Color.a(color) }).to eq([0] * 6)
+    end
+
+    it 'loads the bundled restrictions on delegates and indirect reads' do
+      env = { 'MAGICK_CONFIGURE_PATH' => described_class::POLICY_DIRECTORY }
+      policies, status = Open3.capture2e(env, executable, '-list', 'policy')
+      bundled_policy = policies.split(/^Path: /).find do |section|
+        section.start_with?(File.join(described_class::POLICY_DIRECTORY, 'policy.xml'))
+      end
+
+      expect(status).to be_success
+      expect(bundled_policy).to match(/Policy: Delegate\s+rights: None\s+pattern: \*/)
+      expect(bundled_policy).to match(/Policy: Path\s+rights: None\s+pattern: @\*/)
+    end
+
+    { jpg: 'jpeg', gif: 'gif', webp: 'webp' }.each do |extension, decoder|
+      it "renders a #{decoder.upcase} fixture through the ANSI fallback with the conversion policy" do
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+        allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+        allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(4)
+        expect(Open3).to receive(:popen2)
+          .with({ 'MAGICK_CONFIGURE_PATH' => described_class::POLICY_DIRECTORY }, executable,
+                *described_class::RESOURCE_LIMITS, "#{decoder}:-[0]", '-sample', '4x>', 'png:-', err: File::NULL)
+          .and_call_original
+
+        File.open("spec/files/sample.#{extension}", 'rb') do |file|
+          expect(TerminalImage.encode(file)).to match(/\e\[38;2;.*▀/)
+        end
+      end
     end
 
     it 'passes an 80 by 80 PNG to the ANSI decoder for a 4000 by 4000 JPEG' do

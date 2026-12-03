@@ -162,6 +162,48 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  context 'when the ANSI fallback receives an unsupported image' do
+    let(:svg) { '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>' }
+
+    before do
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+      expect(TerminalImage).not_to receive(:image_magick_command)
+    end
+
+    %i[show encode].each do |method|
+      it "rejects a local SVG in #{method} before launching ImageMagick" do
+        Tempfile.create(['image', '.jpg']) do |file|
+          file.write(svg)
+          file.rewind
+
+          expect { TerminalImage.public_send(method, file) }.to raise_error(TerminalImage::UnsupportedFormat)
+        end
+      end
+    end
+
+    %i[show_url encode_url].each do |method|
+      context "with #{method}" do
+        include_context 'with an image URL'
+        let(:image) { svg }
+
+        it 'rejects a downloaded SVG before launching ImageMagick' do
+          expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::UnsupportedFormat)
+        end
+      end
+    end
+
+    it 'rejects unrecognized bytes before launching ImageMagick' do
+      expect { TerminalImage.encode(StringIO.new('not an image')) }.to raise_error(TerminalImage::UnsupportedFormat)
+    end
+
+    it 'rejects a GIF header without dimensions before launching ImageMagick' do
+      expect { TerminalImage.encode(StringIO.new('GIF89a')) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+    end
+  end
+
   describe '#show_url' do
     include_context 'with an image URL'
     include_examples 'a bounded URL renderer', :show_url
@@ -512,7 +554,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(Open3).to have_received(:capture2e).with(magick, '-version').once
         expect(Open3).not_to have_received(:capture2e).with(convert, '-version')
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif).twice
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, 'gif:-[0]', '-sample', '30x>', 'png:-'], gif).twice
       end
 
       it 'retries a failed magick probe and caches the successful retry' do
@@ -542,7 +584,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
           expect(Open3).to have_received(:capture2e).with(new_magick, '-version').once
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
+            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, 'gif:-[0]', '-sample', '30x>', 'png:-'], gif)
         end
       end
 
@@ -562,7 +604,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         expect(Open3).to have_received(:capture2e).with(executable, '-version').once
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
+          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, 'gif:-[0]', '-sample', '30x>', 'png:-'], gif)
       end
 
       it 'revalidates convert when its contents change at the same path' do
@@ -582,7 +624,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         stub_command(convert)
         TerminalImage.encode(gif)
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
+          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, 'gif:-[0]', '-sample', '30x>', 'png:-'], gif)
       end
 
       it 'rejects oversized images before converting them' do

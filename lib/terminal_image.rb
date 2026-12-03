@@ -86,11 +86,22 @@ module TerminalImage
       type = FastImage.type(file)
       return file if type == :png
 
+      validate_raster(file, type)
       command, executable = image_magick_command
       raise UnsupportedFormat, unsupported_format_message(type) unless command
 
-      AnsiEncoder.ensure_within_pixel_limit(*FastImage.size(file))
-      PngConverter.convert(file, command: command, width: width, executable: executable)
+      PngConverter.convert(file, type: type, command: command, width: width, executable: executable)
+    end
+
+    def validate_raster(file, type)
+      unless PngConverter::DECODERS.key?(type)
+        raise UnsupportedFormat, 'The ANSI fallback supports only PNG, JPEG, GIF, and WebP images'
+      end
+
+      width, height = FastImage.size(file)
+      raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+      AnsiEncoder.ensure_within_pixel_limit(width, height)
     end
 
     def image_magick_command
@@ -104,7 +115,7 @@ module TerminalImage
     end
 
     def unsupported_format_message(type)
-      "Install ImageMagick to show #{type || 'non-PNG'} images without iTerm2 or libsixel"
+      "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
     end
 
     def which(cmd)
