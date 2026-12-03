@@ -10,7 +10,8 @@ RSpec.describe 'terminal_image command' do
   let(:image) { File.expand_path('files/sample.png', __dir__) }
 
   def run_command(*args, **env)
-    Open3.capture3({ 'TERM_PROGRAM' => 'iTerm.app' }.merge(env), RbConfig.ruby, executable, *args)
+    terminal_env = { 'TERM_PROGRAM' => 'iTerm.app', 'TERM' => 'xterm', 'TMUX' => nil, 'STY' => nil }
+    Open3.capture3(terminal_env.merge(env), RbConfig.ruby, executable, *args)
   end
 
   it 'prints help to stdout and exits successfully' do
@@ -44,6 +45,14 @@ RSpec.describe 'terminal_image command' do
       expect(stdout).to start_with("\eP")
       expect(stderr).to be_empty
     end
+  end
+
+  it 'renders a local PNG through Kitty when the terminal is overridden' do
+    stdout, stderr, status = run_command(image, 'TERM_PROGRAM' => nil, 'TERM' => 'xterm-kitty')
+
+    expect(status).to be_success
+    expect(stdout).to start_with("\e_Ga=T,f=100,")
+    expect(stderr).to be_empty
   end
 
   it 'downloads and renders an HTTP image to stdout' do
