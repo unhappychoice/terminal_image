@@ -111,10 +111,41 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
     it 'rejects images above the pixel limit before decoding them' do
       header = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".b + [10_000, 10_000].pack('N2')
-      allow(ChunkyPNG::Image).to receive(:from_io)
+      expect(TerminalImage.const_get(:BoundedPngDatastream)).not_to receive(:from_io)
 
       expect { described_class.encode(StringIO.new(header), width: 80) }.to raise_error(TerminalImage::ImageTooLarge)
-      expect(ChunkyPNG::Image).not_to have_received(:from_io)
+    end
+
+    it 'stops inflating excess image data before the complete stream is produced' do
+      stream = ChunkyPNG::Image.new(1, 1, red).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+      excess_scanlines = "\0".b * 32_768
+      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(excess_scanlines)
+      inflater = Zlib::Inflate.new
+      inflated_bytes = nil
+      allow(Zlib::Inflate).to receive(:new).and_return(inflater)
+      allow(inflater).to receive(:inflate).and_wrap_original do |inflate, input, &append|
+        inflate.call(input, &append)
+      ensure
+        inflated_bytes = inflater.total_out
+      end
+
+      expect { described_class.encode(StringIO.new(stream.to_blob), width: 80) }
+        .to raise_error(TerminalImage::ImageTooLarge, 'PNG scanlines exceed 4 bytes')
+      expect(inflated_bytes).to be_between(5, excess_scanlines.bytesize - 1)
+      expect(inflater).to be_closed
+    end
+
+    it 'renders packed Adam7 scanlines split across IDAT chunks' do
+      image = ChunkyPNG::Image.new(5, 3, [red, blue, red, blue, red] * 3)
+      options = { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 1 }
+      plain_png = image.to_blob(**options)
+      stream = image.to_datastream(**options, interlace: true)
+      stream.data_chunks = stream.data_chunks.first.content.bytes.each_slice(3).map do |bytes|
+        ChunkyPNG::Chunk::ImageData.new('IDAT', bytes.pack('C*'))
+      end
+
+      expect(described_class.encode(StringIO.new(stream.to_blob), width: 80))
+        .to eq(described_class.encode(StringIO.new(plain_png), width: 80))
     end
   end
 

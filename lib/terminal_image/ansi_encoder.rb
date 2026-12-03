@@ -3,6 +3,8 @@
 require 'chunky_png'
 require 'io/console'
 require 'stringio'
+require 'terminal_image/bounded_png_datastream'
+require 'terminal_image/png_downsampler'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -19,8 +21,8 @@ module TerminalImage
     class << self
       def encode(file, width: terminal_width)
         ensure_within_pixel_limit(*png_dimensions(file))
-        image = fit_to_width(ChunkyPNG::Image.from_io(png_without_text(file)), width)
-        encode_rows(image)
+        stream = BoundedPngDatastream.from_io(png_without_text(file))
+        encode_rows(decode(stream, width))
       end
 
       def terminal_width
@@ -34,6 +36,16 @@ module TerminalImage
       end
 
       private
+
+      def decode(stream, width)
+        header = stream.header_chunk
+        return ChunkyPNG::Image.from_datastream(stream) if header.width <= width
+
+        height = [(header.height * width / header.width.to_f).round, 1].max
+        return PngDownsampler.new(stream, width, height).decode if PngDownsampler.supports?(header, width)
+
+        ChunkyPNG::Image.from_datastream(stream).resample_nearest_neighbor!(width, height)
+      end
 
       def png_without_text(file)
         file.rewind
@@ -73,13 +85,6 @@ module TerminalImage
         IO.console&.winsize&.last
       rescue SystemCallError
         nil
-      end
-
-      def fit_to_width(image, width)
-        return image if image.width <= width
-
-        height = [(image.height * width / image.width.to_f).round, 1].max
-        image.resample_nearest_neighbor(width, height)
       end
 
       def encode_rows(image)
