@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'io/wait'
+require 'socket'
 require 'terminal_image'
 
 RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
@@ -26,7 +28,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   shared_context 'with an image URL' do
     let(:url) { 'http://example.com/sample.png' }
-    let(:source) { URI.parse(url) }
+    let(:image) { File.binread('spec/files/sample.png') }
+    let(:http) { instance_double(Net::HTTP) }
+    let(:response) { Net::HTTPOK.new('1.1', '200', 'OK') }
 
     around do |example|
       Dir.mktmpdir do |directory|
@@ -36,13 +40,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     before do
-      allow(URI).to receive(:parse).with(url).and_return(source)
-      allow(source).to receive(:open) do |&block|
-        File.open('spec/files/sample.png', 'rb') do |response|
-          expect(response).not_to receive(:read).with(no_args)
-          block.call(response)
-        end
-      end
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with('http_proxy').and_return('')
+      allow(ENV).to receive(:[]).with('https_proxy').and_return('')
+      allow(Net::HTTP).to receive(:start).with('example.com', 80, nil, use_ssl: false, max_retries: 0).and_yield(http)
+      allow(http).to receive(:finish)
+      allow(http).to receive(:request).and_yield(response).and_return(response)
+      allow(response).to receive(:read_body)
+        .and_yield(image.byteslice(0, 16)).and_yield(image.byteslice(16..))
+      stub_const('TerminalImage::URLDownload::MAX_BYTES', image.bytesize)
       allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
         create.call('image', @download_directory, &block)
       end
@@ -53,16 +59,71 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
-  shared_examples 'a URL renderer that cleans up on failure' do |method|
-    it 'rejects a malformed URL' do
-      malformed_url = 'https://example.com/invalid path.png'
-      allow(URI).to receive(:parse).with(malformed_url).and_call_original
-      expect { TerminalImage.public_send(method, malformed_url) }.to raise_error(URI::InvalidURIError)
+  shared_examples 'a bounded URL renderer' do |method|
+    it 'rejects a malformed URL before connecting' do
+      expect(Net::HTTP).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'https://example.com/invalid path.png') }
+        .to raise_error(URI::InvalidURIError)
+    end
+
+    it 'uses https_proxy and honors no_proxy for a redirect target' do
+      allow(ENV).to receive(:[]).with('https_proxy').and_return('http://user:pass@proxy.example:8080')
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('direct.example')
+      allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+      allow(IPSocket).to receive(:getaddress).with('direct.example').and_return('192.0.2.2')
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = 'https://direct.example/final.png'
+      allow(redirect).to receive(:read_body)
+      allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
+
+      expect(Net::HTTP).to receive(:start)
+        .with('proxied.example', 443, 'proxy.example', 8080, 'user', 'pass', use_ssl: true, max_retries: 0)
+        .ordered.and_yield(http)
+      expect(Net::HTTP).to receive(:start)
+        .with('direct.example', 443, nil, use_ssl: true, max_retries: 0).ordered.and_yield(http)
+      expect(TerminalImage).to receive(:render) do |file|
+        expect(file.read).to eq(image)
+        'encoded'
+      end
+      allow($stdout).to receive(:puts).with('encoded')
+
+      TerminalImage.public_send(method, 'https://proxied.example/sample.png')
+    end
+
+    it 'rejects unsupported proxy schemes before connecting' do
+      allow(ENV).to receive(:[]).with('https_proxy').and_return('https://proxy.example:8080')
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+      allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+      expect(Net::HTTP).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
+        .to raise_error(ArgumentError, 'Expected an HTTP proxy URL')
     end
 
     it 'removes the temporary file when the download fails' do
-      allow(source).to receive(:open).and_raise(IOError, 'download failed')
+      allow(http).to receive(:request).and_raise(IOError, 'download failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(IOError, 'download failed')
+    end
+
+    it 'rejects an oversized Content-Length before reading the body' do
+      response['Content-Length'] = (image.bytesize + 1).to_s
+      expect(response).not_to receive(:read_body)
+      expect(TerminalImage).not_to receive(:render)
+
+      expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+    end
+
+    it 'stops reading when chunks exceed the limit without a Content-Length' do
+      response['Transfer-Encoding'] = 'chunked'
+      allow(response).to receive(:read_body) do |&consume|
+        consume.call(image)
+        consume.call('a')
+        raise 'Read beyond the byte limit'
+      end
+      expect(TerminalImage).not_to receive(:render)
+
+      expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
 
     it 'removes the temporary file when rendering fails' do
@@ -71,9 +132,39 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  describe 'stalled chunked URL downloads' do
+    %i[show_url encode_url].each do |method|
+      it "closes the connection and preserves ImageTooLarge from #{method}" do
+        stub_const('TerminalImage::URLDownload::MAX_BYTES', 3)
+        allow(Net::HTTP).to receive(:start).and_wrap_original do |start, *arguments, **options, &block|
+          start.call(*arguments, **options, read_timeout: 0.5, &block)
+        end
+        expect(TerminalImage).not_to receive(:render)
+
+        TCPServer.open('127.0.0.1', 0) do |server|
+          socket = nil
+          peer = Thread.new do
+            socket = server.accept
+            socket.each_line { |line| break if line == "\r\n" }
+            socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n1234")
+          end
+          url = "http://127.0.0.1:#{server.addr[1]}/sample.png"
+
+          expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+          peer.value
+          expect(socket.wait_readable(1)).to be_truthy
+          expect(socket.read(1)).to be_nil
+        ensure
+          peer&.kill&.join
+          socket&.close
+        end
+      end
+    end
+  end
+
   describe '#show_url' do
     include_context 'with an image URL'
-    include_examples 'a URL renderer that cleans up on failure', :show_url
+    include_examples 'a bounded URL renderer', :show_url
 
     context 'with Kitty' do
       include_context 'with direct Kitty'
@@ -142,7 +233,83 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#encode_url' do
     include_context 'with an image URL'
-    include_examples 'a URL renderer that cleans up on failure', :encode_url
+    include_examples 'a bounded URL renderer', :encode_url
+
+    it 'rejects URL userinfo before connecting' do
+      expect(Net::HTTP).not_to receive(:start)
+
+      expect { TerminalImage.encode_url('http://user@example.com/sample.png') }
+        .to raise_error(ArgumentError, /without userinfo/)
+    end
+
+    it 'rejects a redirect from HTTPS to HTTP before connecting to the target' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = url
+      allow(redirect).to receive(:read_body)
+      expect(Net::HTTP).to receive(:start).with('example.com', 443, nil, use_ssl: true, max_retries: 0).and_yield(http)
+      expect(http).to receive(:request).once.and_yield(redirect).and_return(redirect)
+
+      expect { TerminalImage.encode_url('https://example.com/sample.png') }
+        .to raise_error(ArgumentError, 'HTTPS to HTTP redirect is forbidden')
+    end
+
+    it 'follows a relative redirect and renders only the final response' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = '/redirected.png'
+      allow(redirect).to receive(:read_body).and_yield('Redirect body')
+      allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
+      allow(response).to receive(:read_body).and_yield('PNG')
+      expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq('PNG') }
+
+      TerminalImage.encode_url(url)
+    end
+
+    it 'rejects an oversized redirect body before following the redirect' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = '/redirected.png'
+      allow(redirect).to receive(:read_body).and_yield(image + 'a')
+      expect(http).to receive(:request).once.and_yield(redirect)
+      expect(TerminalImage).not_to receive(:render)
+
+      expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+    end
+
+    context 'with a chain of distinct redirect targets' do
+      let(:url) { 'http://example.com/image-0.png' }
+
+      before do
+        redirect_count.times do |index|
+          redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+          redirect['Location'] = "/image-#{index + 1}.png"
+          allow(redirect).to receive(:read_body)
+          expect(http).to receive(:request).with(have_attributes(path: "/image-#{index}.png")).ordered
+            .and_yield(redirect).and_return(redirect)
+        end
+      end
+
+      context 'at the redirect limit' do
+        let(:redirect_count) { 64 }
+
+        it 'fetches and renders the final image' do
+          expect(http).to receive(:request).with(have_attributes(path: '/image-64.png')).ordered
+            .and_yield(response).and_return(response)
+          expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq(image) }
+
+          TerminalImage.encode_url(url)
+        end
+      end
+
+      context 'beyond the redirect limit' do
+        let(:redirect_count) { 65 }
+
+        it 'stops before fetching the next target or rendering' do
+          expect(http).not_to receive(:request).with(have_attributes(path: '/image-65.png'))
+          expect(TerminalImage).not_to receive(:render)
+
+          expect { TerminalImage.encode_url(url) }.to raise_error(ArgumentError, 'Too many HTTP redirects')
+        end
+      end
+    end
 
     context 'with Kitty' do
       include_context 'with direct Kitty'
