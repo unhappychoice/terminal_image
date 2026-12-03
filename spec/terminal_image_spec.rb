@@ -77,6 +77,22 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(URI::InvalidURIError)
     end
 
+    it 'rejects a redirect loop before requesting the first URL again' do
+      first_redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      first_redirect['Location'] = '/redirected.png'
+      second_redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      second_redirect['Location'] = url
+      allow(first_redirect).to receive(:read_body)
+      allow(second_redirect).to receive(:read_body)
+      expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+        .once.ordered.and_yield(first_redirect).and_return(first_redirect)
+      expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
+        .once.ordered.and_yield(second_redirect).and_return(second_redirect)
+
+      expect { TerminalImage.public_send(method, url) }
+        .to raise_error(ArgumentError, 'HTTP redirect loop').and output('').to_stdout
+    end
+
     it 'uses https_proxy and honors no_proxy for a redirect target' do
       allow(ENV).to receive(:[]).with('https_proxy').and_return('http://user:pass@proxy.example:8080')
       allow(ENV).to receive(:[]).with('no_proxy').and_return('direct.example')
@@ -239,6 +255,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         expect { expect(TerminalImage.show(file)).to be_nil }.to output("\n").to_stdout
       end
+
+      it 'rejects excess PNG scanlines before writing any output' do
+        image = ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::BLACK)
+        stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\0".b * 5)
+
+        expect do
+          expect { TerminalImage.show(StringIO.new(stream.to_blob)) }
+            .to raise_error(TerminalImage::ImageTooLarge, /PNG scanlines exceed/)
+        end.not_to output.to_stdout
+      end
     end
 
     context 'with Kitty' do
@@ -300,13 +327,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(ArgumentError, 'HTTPS to HTTP redirect is forbidden')
     end
 
-    it 'follows a relative redirect and renders only the final response' do
+    it 'follows a relative redirect and writes only the final response to the tempfile' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/redirected.png'
       allow(redirect).to receive(:read_body).and_yield('Redirect body')
       allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
-      allow(response).to receive(:read_body).and_yield('PNG')
-      expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq('PNG') }
+      allow(response).to receive(:read_body).and_yield(image)
+      allow(TerminalImage::URLDownload).to receive(:write).and_wrap_original do |write, url, file|
+        expect(file).to receive(:write).with(image).once.and_call_original
+        write.call(url, file)
+      end
+      expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq(image) }
 
       TerminalImage.encode_url(url)
     end
@@ -319,6 +350,25 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       expect(TerminalImage).not_to receive(:encode)
 
       expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+    end
+
+    context 'with an HTTP error response' do
+      let(:response) { Net::HTTPNotFound.new('1.1', '404', 'Not Found') }
+
+      it 'checks the streamed body size before raising the HTTP error' do
+        allow(response).to receive(:read_body).and_yield(image).and_yield('a')
+
+        expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+      end
+
+      it 'consumes the body and propagates the HTTP error when it is within the limit' do
+        expect(response).to receive(:read_body).and_yield('Not Found')
+        expect(TerminalImage).not_to receive(:render)
+
+        expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPClientException) { |error|
+          expect(error.response).to equal(response)
+        }
+      end
     end
 
     context 'with a chain of distinct redirect targets' do

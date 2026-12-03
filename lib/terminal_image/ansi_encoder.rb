@@ -3,6 +3,7 @@
 require 'chunky_png'
 require 'io/console'
 require 'stringio'
+require 'terminal_image/bounded_png_datastream'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -28,7 +29,8 @@ module TerminalImage
 
       def each_row(file, width: terminal_width)
         ensure_within_pixel_limit(*png_dimensions(file))
-        image = fit_to_width(ChunkyPNG::Image.from_io(png_without_text(file)), width)
+        stream = BoundedPngDatastream.from_io(png_without_text(file))
+        image = fit_to_width(ChunkyPNG::Image.from_datastream(stream), width)
         (0...image.height).step(2) do |y|
           top = image.row(y)
           bottom = y + 1 < image.height ? image.row(y + 1) : []
