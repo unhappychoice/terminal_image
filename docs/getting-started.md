@@ -38,3 +38,5 @@ Once the local example works, keep the `require` and replace the `File.open`
 block with `TerminalImage.show_url('https://example.com/image.png')`, using
 the URL of a PNG you can access. Run the script again to download and display
 the image.
+
+For the code paths behind these examples, see the [architecture guide](architecture.md).
