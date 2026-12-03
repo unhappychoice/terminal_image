@@ -21,16 +21,10 @@ module TerminalImage
           return if response.is_a?(Net::HTTPSuccess)
 
           uri = redirect_uri(uri, response, visited.size)
-          reset_file(file)
         end
       end
 
       private
-
-      def reset_file(file)
-        file.rewind
-        file.truncate(0)
-      end
 
       def validate_uri(uri)
         return if uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
@@ -42,7 +36,7 @@ module TerminalImage
         use_ssl = uri.is_a?(URI::HTTPS)
         Net::HTTP.start(uri.hostname, uri.port, *proxy_arguments(uri), use_ssl: use_ssl, max_retries: 0) do |http|
           request = Net::HTTP::Get.new(uri.request_uri, 'Accept-Encoding' => 'identity')
-          http.request(request) { |response| write_body(response, file, http) }
+          http.request(request) { |response| consume_body(response, file, http) }
         end
       end
 
@@ -54,13 +48,14 @@ module TerminalImage
         [proxy.hostname, proxy.port, proxy.user, proxy.password]
       end
 
-      def write_body(response, file, http)
+      def consume_body(response, file, http)
         check_size(response.content_length.to_i)
+        successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
-          file.write(chunk)
+          file.write(chunk) if successful
         end
       end
 

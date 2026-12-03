@@ -252,12 +252,18 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(ArgumentError, 'HTTPS to HTTP redirect is forbidden')
     end
 
-    it 'follows a relative redirect and renders only the final response' do
+    it 'writes only the final response to the rendering tempfile after a relative redirect' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/redirected.png'
       allow(redirect).to receive(:read_body).and_yield('Redirect body')
       allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
       allow(response).to receive(:read_body).and_yield('PNG')
+      allow(Tempfile).to receive(:create).and_wrap_original do |create, &download|
+        create.call('image', @download_directory) do |file|
+          expect(file).to receive(:write).with('PNG').once.and_call_original
+          download.call(file)
+        end
+      end
       expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq('PNG') }
 
       TerminalImage.encode_url(url)
@@ -271,6 +277,24 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       expect(TerminalImage).not_to receive(:render)
 
       expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+    end
+
+    context 'with an HTTP error response' do
+      let(:response) { Net::HTTPNotFound.new('1.1', '404', 'Not Found') }
+
+      it 'consumes the body and propagates the HTTP error' do
+        expect(response).to receive(:read_body).and_yield('Not found')
+        expect(TerminalImage).not_to receive(:render)
+
+        expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPClientException, /404/)
+      end
+
+      it 'enforces the size limit while consuming the body' do
+        allow(response).to receive(:read_body).and_yield(image).and_yield('a')
+        expect(TerminalImage).not_to receive(:render)
+
+        expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+      end
     end
 
     context 'with a chain of distinct redirect targets' do
