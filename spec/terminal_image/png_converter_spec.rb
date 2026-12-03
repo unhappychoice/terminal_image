@@ -38,16 +38,59 @@ RSpec.describe TerminalImage::PngConverter do
       expect(transparent.map { |color| ChunkyPNG::Color.a(color) }).to eq([0] * 6)
     end
 
-    it 'loads the bundled restrictions on delegates and indirect reads' do
-      env = { 'MAGICK_CONFIGURE_PATH' => described_class::POLICY_DIRECTORY }
-      policies, status = Open3.capture2e(env, executable, '-list', 'policy')
-      bundled_policy = policies.split(/^Path: /).find do |section|
-        section.start_with?(File.join(described_class::POLICY_DIRECTORY, 'policy.xml'))
-      end
+    it 'loads the bundled restrictions after conflicting host grants' do
+      Dir.mktmpdir do |directory|
+        host_policy = File.join(directory, 'policy.xml')
+        File.write(host_policy, <<~XML)
+          <policymap>
+            <policy domain="delegate" rights="read|write|execute" pattern="*" />
+            <policy domain="path" rights="read" pattern="@*" />
+          </policymap>
+        XML
+        expect(Open3).to receive(:capture3).with(anything, executable, '-list', 'policy')
+          .and_wrap_original do |capture, env, *args|
+            output, error, status = capture.call(env.merge('MAGICK_CONFIGURE_PATH' => directory), *args)
+            bundled_policy = File.join(env.fetch('XDG_CONFIG_HOME'), 'ImageMagick', 'policy.xml')
+            expect(output.index("Path: #{host_policy}")).to be < output.index("Path: #{bundled_policy}")
+            [output, error, status]
+          end
+        expect(Open3).to receive(:popen2).and_wrap_original do |spawn, env, *args, **options, &block|
+          spawn.call(env.merge('MAGICK_CONFIGURE_PATH' => directory), *args, **options, &block)
+        end
 
-      expect(status).to be_success
-      expect(bundled_policy).to match(/Policy: Delegate\s+rights: None\s+pattern: \*/)
-      expect(bundled_policy).to match(/Policy: Path\s+rights: None\s+pattern: @\*/)
+        File.open('spec/files/sample.gif', 'rb') do |file|
+          png = described_class.convert(file, type: :gif, command: command, executable: executable, width: 10)
+          expect(FastImage.type(png)).to eq(:png)
+        end
+      end
+    end
+
+    it 'does not send image bytes when policy loading cannot be verified' do
+      expect(Open3).to receive(:capture3).with(anything, executable, '-list', 'policy')
+        .and_return(["Path: [built-in]\n", '', instance_double(Process::Status, success?: true)])
+      expect(Open3).not_to receive(:popen2)
+
+      expect do
+        described_class.convert(StringIO.new, type: :gif, command: command, executable: executable, width: 10)
+      end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
+    end
+
+    it 'rejects a conflicting per-user policy before launching the converter' do
+      Dir.mktmpdir do |directory|
+        policy_directory = File.join(directory, 'ImageMagick')
+        Dir.mkdir(policy_directory)
+        File.write(File.join(policy_directory, 'policy.xml'), <<~XML)
+          <policymap>
+            <policy domain="path" rights="read" pattern="@*" stealth="true" />
+          </policymap>
+        XML
+        allow(ENV).to receive(:values_at).with('XDG_CONFIG_HOME', 'HOME').and_return([directory, nil])
+        expect(Open3).not_to receive(:popen2)
+
+        expect do
+          described_class.convert(StringIO.new, type: :gif, command: command, executable: executable, width: 10)
+        end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
+      end
     end
 
     { jpg: 'jpeg', gif: 'gif', webp: 'webp' }.each do |extension, decoder|
@@ -57,7 +100,7 @@ RSpec.describe TerminalImage::PngConverter do
         allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
         allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(4)
         expect(Open3).to receive(:popen2)
-          .with({ 'MAGICK_CONFIGURE_PATH' => described_class::POLICY_DIRECTORY }, executable,
+          .with(hash_including('HOME' => nil, 'XDG_CONFIG_HOME' => kind_of(String)), executable,
                 *described_class::RESOURCE_LIMITS, "#{decoder}:-[0]", '-sample', '4x>', 'png:-', err: File::NULL)
           .and_call_original
 

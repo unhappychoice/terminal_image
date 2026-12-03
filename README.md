@@ -87,6 +87,8 @@ Supported formats:
 - **JPEG, GIF, and WebP** are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
+  Conversion also raises this error when the bundled security policy cannot be verified, including on Windows
+  and when a per-user ImageMagick policy is configured.
   Other formats also raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
 
 ## Contributing
