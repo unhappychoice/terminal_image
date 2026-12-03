@@ -7,8 +7,6 @@ updates:
     time: "12:00"
     timezone: Asia/Tokyo
   open-pull-requests-limit: 20
-  reviewers:
-  - unhappychoice
   allow:
   - dependency-type: direct
   - dependency-type: indirect

@@ -1,0 +1,34 @@
+# Architecture
+
+Start with [`lib/terminal_image.rb`](../lib/terminal_image.rb) for the Ruby
+API and rendering dispatch. For the command line, start with
+[`exe/terminal_image`](../exe/terminal_image), which parses a single path or
+HTTP(S) URL and calls `TerminalImage.show` or `TerminalImage.show_url`.
+
+## From input to terminal output
+
+The local methods take an open image file. The URL methods use
+[`URLDownload`](../lib/terminal_image/url_download.rb) to fetch the image into
+a temporary file, then rewind it and pass it to the same local methods.
+`show` and `show_url` write to stdout. `encode` and `encode_url` return the
+encoded string. The CLI reports errors on stderr and exits with status 1.
+
+The renderer selects the first applicable backend in this order:
+
+| Backend | Selected when | Where to read |
+| --- | --- | --- |
+| iTerm2 | `TERM_PROGRAM` is `iTerm.app` | [`TerminalImage`](../lib/terminal_image.rb) reads the image dimensions and builds the inline Base64 sequence. |
+| Kitty | The image is a PNG, `TERM` is `xterm-kitty`, and `TMUX` and `STY` are unset or empty | [`KittyEncoder`](../lib/terminal_image/kitty_encoder.rb) emits Base64 frames. `show` writes each frame as it is generated, while `encode` collects the frames into a string. |
+| Sixel | `img2sixel` is executable on `PATH` | [`TerminalImage`](../lib/terminal_image.rb) passes the file to `img2sixel` on stdin and captures its output. |
+| ANSI | None of the preceding checks match | [`AnsiEncoder`](../lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](../lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
+
+The ANSI path uses [`BoundedPngDatastream`](../lib/terminal_image/bounded_png_datastream.rb)
+to limit the inflated scanline data before ChunkyPNG builds the raster.
+
+## Where to look for tests
+
+- [`spec/terminal_image_spec.rb`](../spec/terminal_image_spec.rb) covers the Ruby API, backend selection, and URL downloads.
+- [`spec/cli_spec.rb`](../spec/cli_spec.rb) exercises the executable in a subprocess.
+- [`spec/terminal_image/`](../spec/terminal_image/) contains the encoder and converter specs.
+
+See [Contributing](../CONTRIBUTING.md) for setup and check commands.
