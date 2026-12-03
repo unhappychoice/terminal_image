@@ -132,6 +132,55 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  describe 'URL download body framing' do
+    include_context 'with direct Kitty'
+    let(:image) { File.binread(png_path) }
+
+    def with_image_response(headers)
+      TCPServer.open('127.0.0.1', 0) do |server|
+        peer = Thread.new do
+          socket = server.accept
+          socket.each_line { |line| break if line == "\r\n" }
+          socket.write("HTTP/1.1 200 OK\r\nConnection: close\r\n#{headers}\r\n", image)
+        ensure
+          socket&.close
+        end
+        yield "http://127.0.0.1:#{server.addr[1]}/sample.png"
+        peer.value
+      ensure
+        peer&.kill&.join
+      end
+    end
+
+    %i[show_url encode_url].each do |method|
+      it "rejects a short fixed-length response before rendering with #{method}" do
+        expect(TerminalImage).not_to receive(:render)
+
+        with_image_response("Content-Length: #{image.bytesize + 1}\r\n") do |url|
+          expect { TerminalImage.public_send(method, url) }.to raise_error(EOFError, /Content-Length/)
+        end
+      end
+    end
+
+    { 'complete fixed-length' => true, 'close-delimited' => false }.each do |framing, fixed_length|
+      context "with a #{framing} response" do
+        let(:headers) { fixed_length ? "Content-Length: #{image.bytesize}\r\n" : '' }
+
+        it 'renders the image with show_url' do
+          with_image_response(headers) do |url|
+            expect { TerminalImage.show_url(url) }.to output("#{kitty_encoding}\n").to_stdout
+          end
+        end
+
+        it 'renders the image with encode_url' do
+          with_image_response(headers) do |url|
+            expect(TerminalImage.encode_url(url)).to eq(kitty_encoding)
+          end
+        end
+      end
+    end
+  end
+
   describe 'stalled chunked URL downloads' do
     %i[show_url encode_url].each do |method|
       it "closes the connection and preserves ImageTooLarge from #{method}" do

@@ -55,13 +55,22 @@ module TerminalImage
       end
 
       def write_body(response, file, http)
-        check_size(response.content_length.to_i)
+        content_length = response.content_length
+        check_size(content_length.to_i)
         bytes = 0
         read_chunks(response, http) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
           file.write(chunk)
         end
+        check_complete_body(response, content_length, bytes)
+      end
+
+      def check_complete_body(response, content_length, bytes)
+        return unless response.is_a?(Net::HTTPSuccess) && response.class.body_permitted?
+        return if content_length.nil? || response.chunked? || bytes >= content_length
+
+        raise EOFError, "Image download ended before Content-Length (#{bytes} of #{content_length} bytes)"
       end
 
       def read_chunks(response, http)
