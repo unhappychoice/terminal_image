@@ -21,16 +21,10 @@ module TerminalImage
           return if response.is_a?(Net::HTTPSuccess)
 
           uri = redirect_uri(uri, response, visited.size)
-          reset_file(file)
         end
       end
 
       private
-
-      def reset_file(file)
-        file.rewind
-        file.truncate(0)
-      end
 
       def validate_uri(uri)
         return if uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
@@ -56,11 +50,12 @@ module TerminalImage
 
       def write_body(response, file, http)
         check_size(response.content_length.to_i)
+        successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
-          file.write(chunk)
+          file.write(chunk) if successful
         end
       end
 
