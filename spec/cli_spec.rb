@@ -47,11 +47,11 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
-  it 'renders a local PNG through Kitty when the terminal is overridden' do
+  it 'renders a local PNG through Kitty when requested' do
     stdout, stderr, status = run_command(image, 'TERM_PROGRAM' => nil, 'TERM' => 'xterm-kitty')
 
     expect(status).to be_success
-    expect(stdout).to start_with("\e_Ga=T,f=100,")
+    expect(stdout).to start_with("\e_Ga=T,f=100,t=d,q=2,")
     expect(stderr).to be_empty
   end
 
