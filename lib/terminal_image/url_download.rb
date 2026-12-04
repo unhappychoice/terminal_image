@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'net/http'
+require 'timeout'
 require 'uri'
 
 module TerminalImage
@@ -10,7 +11,20 @@ module TerminalImage
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
 
     class << self
-      def write(url, file)
+      def write(url, file, timeout:)
+        validate_timeout(timeout)
+        Timeout.timeout(timeout) { download(url, file) }
+      end
+
+      private
+
+      def validate_timeout(seconds)
+        return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive?
+
+        raise ArgumentError, 'download_timeout must be a finite positive number of seconds'
+      end
+
+      def download(url, file)
         uri = URI.parse(url)
         visited = Set.new
         loop do
@@ -23,8 +37,6 @@ module TerminalImage
           uri = redirect_uri(uri, response, visited.size)
         end
       end
-
-      private
 
       def validate_uri(uri)
         return if uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
