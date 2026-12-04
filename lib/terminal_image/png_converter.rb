@@ -9,6 +9,9 @@ module TerminalImage
   module PngConverter
     COMMANDS = %w[magick convert].freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
+    GIF_HEADER_SIZE = 13
+    GIF_GLOBAL_COLOR_TABLE = 0x80
+    GIF_MAX_PALETTE_SIZE = 256 * 3
     PROBE_TIMEOUT = 2
     CONVERSION_TIMEOUT = 10
 
@@ -16,9 +19,9 @@ module TerminalImage
     @validation_lock = Mutex.new
 
     class << self
-      def convert(file, command:, width:, executable: command)
-        file.rewind
-        args = [executable, *RESOURCE_LIMITS, '-[0]', '-sample', "#{width}x>", 'png:-']
+      def convert(file, command:, width:, height: nil, executable: command)
+        options = canvas_options(file)
+        args = [executable, *RESOURCE_LIMITS, '-[0]', *options, '-sample', "#{width}x#{height}>", 'png:-']
         png, status = pipe(args, CONVERSION_TIMEOUT, input: file)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
@@ -48,6 +51,29 @@ module TerminalImage
       end
 
       private
+
+      def canvas_options(file)
+        file.rewind
+        header = file.read(GIF_HEADER_SIZE + GIF_MAX_PALETTE_SIZE).to_s
+        return [] unless header.start_with?('GIF87a', 'GIF89a')
+
+        background = gif_background(header)
+        return %w[-alpha set -background none -coalesce] unless background
+
+        ['-background', background, '-coalesce']
+      ensure
+        file.rewind
+      end
+
+      def gif_background(header)
+        # Read the logical screen background from the global palette.
+        packed, index = header.byteslice(10, 2).to_s.bytes
+        return unless packed && index && packed.anybits?(GIF_GLOBAL_COLOR_TABLE)
+        return if index >= (2 << (packed & 0x07))
+
+        rgb = header.byteslice(GIF_HEADER_SIZE + (index * 3), 3)
+        "##{rgb.unpack1('H*')}" if rgb&.bytesize == 3
+      end
 
       def executable_identity(path)
         stat = File.stat(path)
