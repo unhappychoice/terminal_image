@@ -154,6 +154,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
 
+    it 'renders a complete fixed-length response' do
+      response['Content-Length'] = image.bytesize.to_s
+      expect(TerminalImage).to receive(:render) do |file|
+        expect(file.read).to eq(image)
+        'encoded'
+      end
+      allow($stdout).to receive(:puts).with('encoded')
+
+      TerminalImage.public_send(method, url)
+    end
+
     it 'stops reading when chunks exceed the limit without a Content-Length' do
       response['Transfer-Encoding'] = 'chunked'
       allow(response).to receive(:read_body) do |&consume|
@@ -170,6 +181,31 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     it 'removes the temporary file when rendering fails' do
       allow(TerminalImage).to receive(:render).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
+    end
+  end
+
+  describe 'truncated fixed-length URL downloads' do
+    %i[show_url encode_url].each do |method|
+      it "raises a download error before rendering from #{method}" do
+        expect(TerminalImage).not_to receive(:render)
+
+        TCPServer.open('127.0.0.1', 0) do |server|
+          peer = Thread.new do
+            socket = server.accept
+            socket.each_line { |line| break if line == "\r\n" }
+            socket.write("HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nabc")
+          ensure
+            socket&.close
+          end
+          url = "http://127.0.0.1:#{server.addr[1]}/sample.png"
+
+          expect { TerminalImage.public_send(method, url) }
+            .to raise_error(EOFError, 'Incomplete image download: received 3 of 20 bytes')
+          peer.value
+        ensure
+          peer&.kill&.join
+        end
+      end
     end
   end
 
