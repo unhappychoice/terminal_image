@@ -7,8 +7,18 @@ module TerminalImage
   module SixelEncoder
     class << self
       def render(file, executable, destination)
+        position = file.pos
+        file.rewind
+        convert(file, executable, destination)
+      ensure
+        file.pos = position if position
+      end
+
+      private
+
+      def convert(file, executable, destination)
         Tempfile.create do |error|
-          result = IO.popen([[executable, 'img2sixel']], 'rb', in: file.path, err: error) do |output|
+          result = IO.popen([[executable, 'img2sixel']], 'rb', in: file, err: error) do |output|
             destination ? write_sixel(output, destination) : (output.read unless output.eof?)
           end
           unless (status = $CHILD_STATUS).success? && !result.nil?
@@ -19,8 +29,6 @@ module TerminalImage
           destination ? (destination.puts unless result) : result
         end
       end
-
-      private
 
       def write_sixel(output, destination)
         chunk = String.new

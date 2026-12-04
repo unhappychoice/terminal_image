@@ -2,11 +2,11 @@
 
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
+require 'terminal_image/iterm2_encoder'
 require 'terminal_image/kitty_encoder'
 require 'terminal_image/sixel_encoder'
 require 'terminal_image/png_converter'
 require 'terminal_image/url_download'
-require 'base64'
 require 'fastimage'
 require 'tempfile'
 
@@ -23,6 +23,8 @@ module TerminalImage
     end
 
     def show(file, sixel: nil)
+      return Iterm2Encoder.show(file, $stdout) if iterm2?(sixel)
+
       render(file, $stdout, sixel: sixel) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
     end
 
@@ -31,15 +33,15 @@ module TerminalImage
     end
 
     def encode(file, sixel: nil)
+      return Iterm2Encoder.encode(file) if iterm2?(sixel)
+
       render(file, sixel: sixel) { KittyEncoder.encode(file) }
     end
 
     private
 
     def render(file, destination = nil, sixel:)
-      encoded = if iterm2?(sixel)
-                  encode_for_iterm2(file)
-                elsif sixel.nil? && kitty_png?(file)
+      encoded = if sixel.nil? && kitty_png?(file)
                   yield
                 elsif sixel != false && (converter = which('img2sixel'))
                   return SixelEncoder.render(file, converter, destination)
@@ -69,13 +71,6 @@ module TerminalImage
         file.rewind
         yield file
       end
-    end
-
-    def encode_for_iterm2(file)
-      width, height = FastImage.size(file)
-      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
-
-      "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
     def encode_for_ansi(file)

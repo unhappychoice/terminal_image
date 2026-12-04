@@ -39,4 +39,6 @@ block with `TerminalImage.show_url('https://example.com/image.png')`, using
 the URL of a PNG you can access. Run the script again to download and display
 the image.
 
-For the code paths behind these examples, see the [architecture guide](architecture.md).
+See the [usage reference](usage.md) for CLI options, Ruby methods, and renderer
+settings. For the code paths behind these examples, see the
+[architecture guide](architecture.md).
