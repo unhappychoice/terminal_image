@@ -731,9 +731,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it { expect(TerminalImage.encode(file, sixel: false)).to eq(ansi_output) }
     end
 
-    context 'without iTerm2 and libsixel' do
-      before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      before { allow(TerminalImage).to receive(:which) { false } }
+    context 'without iTerm2 and with PATH unset' do
+      before do
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+        allow(ENV).to receive(:[]).with('PATH').and_return(nil)
+      end
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
 
       it 'falls back to ANSI colors' do
@@ -771,8 +773,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         end
       end
 
-      it 'raises for other formats when ImageMagick is not installed' do
-        allow(ENV).to receive(:[]).with('PATH').and_return('')
+      it 'raises for GIF input when PATH is unset' do
         expect { TerminalImage.encode(File.open('spec/files/sample.gif')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
       end
