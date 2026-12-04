@@ -13,6 +13,7 @@ require 'tempfile'
 module TerminalImage
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
+  class ConversionTimeout < UnsupportedFormat; end
   class ImageTooLarge < UnsupportedTerminal; end
   class ConversionError < StandardError; end
 
