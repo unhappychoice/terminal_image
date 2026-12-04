@@ -1027,7 +1027,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
       let(:png) { File.binread('spec/files/sample.png') }
-      let(:gif_options) { %w[gif:-[0] -background #ffffff -coalesce -sample 30x> png:-] }
+      let(:gif_options) { %w[gif:-[0] -background #ffffff -coalesce -auto-orient -sample 30x> png:-] }
       let(:probe_timeout) { TerminalImage::PngConverter::PROBE_TIMEOUT }
       let(:conversion_timeout) { TerminalImage::PngConverter::CONVERSION_TIMEOUT }
       let(:policy_env) { hash_including('HOME' => nil, 'XDG_CONFIG_HOME' => kind_of(String)) }

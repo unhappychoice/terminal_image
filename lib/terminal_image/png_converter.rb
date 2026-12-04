@@ -58,7 +58,8 @@ module TerminalImage
       def conversion_args(file, executable, decoder, bounds)
         width, height = bounds
         options = canvas_options(file)
-        [executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", *options, '-sample', "#{width}x#{height}>", 'png:-']
+        geometry = "#{width}x#{height}>"
+        [executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", *options, '-auto-orient', '-sample', geometry, 'png:-']
       end
 
       def canvas_options(file)

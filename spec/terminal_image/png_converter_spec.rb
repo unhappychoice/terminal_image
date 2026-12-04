@@ -127,7 +127,8 @@ RSpec.describe TerminalImage::PngConverter do
         canvas = extension == :gif ? %w[-background #ffffff -coalesce] : []
         expect(Open3).to receive(:popen2)
           .with(hash_including('HOME' => nil, 'XDG_CONFIG_HOME' => kind_of(String)), executable,
-                *described_class::RESOURCE_LIMITS, "#{decoder}:-[0]", *canvas, '-sample', '4x>', 'png:-', err: File::NULL)
+                *described_class::RESOURCE_LIMITS, "#{decoder}:-[0]", *canvas,
+                '-auto-orient', '-sample', '4x>', 'png:-', err: File::NULL)
           .and_call_original
 
         File.open("spec/files/sample.#{extension}", 'rb') do |file|
@@ -150,6 +151,22 @@ RSpec.describe TerminalImage::PngConverter do
       end
 
       TerminalImage.encode(jpeg)
+    end
+
+    [
+      ['orientation-6.jpg', [1, 3], 'rotates a JPEG with EXIF Orientation 6 clockwise'],
+      ['orientation-none.jpg', [3, 1], 'preserves the layout of a JPEG without EXIF orientation']
+    ].each do |filename, dimensions, description|
+      it description do
+        image = File.open("spec/files/#{filename}", 'rb') do |jpeg|
+          png = described_class.convert(jpeg, type: :jpeg, command: command, executable: executable,
+                                        bounds: [dimensions.first])
+          ChunkyPNG::Image.from_io(png)
+        end
+
+        expect([image.width, image.height]).to eq(dimensions)
+        expect(image.pixels).to eq([0, 128, 255].map { |gray| ChunkyPNG::Color.rgb(gray, gray, gray) })
+      end
     end
   end
 
