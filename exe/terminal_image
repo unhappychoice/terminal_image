@@ -14,12 +14,13 @@ parser = OptionParser.new do |options|
 end
 
 begin
-  parser.parse!
-  raise OptionParser::MissingArgument, 'PATH_OR_URL' if ARGV.empty?
-  raise OptionParser::InvalidArgument, 'expected exactly one path or URL' unless ARGV.one?
+  # OptionParser also matches arguments with regular expressions.
+  arguments = parser.parse(ARGV.map { |arg| arg.valid_encoding? ? arg : arg.b })
+  raise OptionParser::MissingArgument, 'PATH_OR_URL' if arguments.empty?
+  raise OptionParser::InvalidArgument, 'expected exactly one path or URL' unless arguments.one?
 
-  source = ARGV.first
-  if source.match?(%r{\Ahttps?://}i)
+  source = arguments.first
+  if source.b.match?(%r{\Ahttps?://}i)
     TerminalImage.show_url(source)
   else
     raise ArgumentError, "Not a regular file: #{source.inspect}" unless File.file?(source)

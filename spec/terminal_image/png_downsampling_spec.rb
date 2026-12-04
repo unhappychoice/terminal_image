@@ -38,6 +38,48 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
+  {
+    RGB: { color_mode: ChunkyPNG::COLOR_TRUECOLOR, filtering: ChunkyPNG::FILTER_UP },
+    RGBA: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_PAETH },
+    indexed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2, filtering: ChunkyPNG::FILTER_AVERAGE }
+  }.each do |format, options|
+    it "matches full decode and resize for odd-sized Adam7 #{format} PNGs" do
+      stream = image.to_datastream(**options, interlace: true)
+      if format == :RGB
+        stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', [0, 0, 255].pack('n*'))
+      end
+
+      expect_reference_output(stream.to_blob, width: 12, height: 9)
+    end
+  end
+
+  it 'skips empty Adam7 passes' do
+    source = ChunkyPNG::Image.new(3, 1, colors.values_at(0, 2, 3))
+    stream = source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
+    red, blue, transparent = source.pixels
+    data = [red, transparent, blue].map { |pixel| "\x00".b + [pixel].pack('N') }.join
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+    expect_reference_output(stream.to_blob, width: 2, height: 1)
+  end
+
+  it 'matches full decode and resize across scanline filter changes' do
+    mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
+    stream = image.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
+    data = Zlib.inflate(stream.data_chunks.map(&:content).join)
+    filters = %i[paeth none up average sub paeth average none paeth sub up]
+    line_size = (image.width * 4) + 1
+
+    filters.each_with_index.reverse_each do |filter, y|
+      offset = y * line_size
+      previous = y.zero? ? nil : offset - line_size
+      image.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+    end
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+    expect_reference_output(stream.to_blob)
+  end
+
   it 'matches full decode and resize for 16-bit RGBA PNGs' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
     stream.header_chunk.depth = 16
@@ -62,13 +104,33 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
-  it 'handles a zlib stream split across multiple IDAT chunks' do
-    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
-    stream.data_chunks = stream.data_chunks.first.content.bytes.each_slice(7).map do |bytes|
-      ChunkyPNG::Chunk::ImageData.new('IDAT', bytes.pack('C*'))
-    end
+  [false, true].each do |interlace|
+    it "handles a zlib stream split across multiple IDAT chunks (interlace: #{interlace})" do
+      stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: interlace)
+      stream.data_chunks = stream.data_chunks.first.content.bytes.each_slice(7).map do |bytes|
+        ChunkyPNG::Chunk::ImageData.new('IDAT', bytes.pack('C*'))
+      end
 
-    expect_reference_output(stream.to_blob)
+      expect_reference_output(stream.to_blob)
+    end
+  end
+
+  it 'rejects an Adam7 stream truncated within the final pass' do
+    stream = image.to_datastream(interlace: true)
+    data = stream.imagedata.byteslice(0...-1)
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+    expect { encoder.encode(StringIO.new(stream.to_blob), width: 7) }
+      .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+  end
+
+  it 'rejects excess inflated data when downsampling Adam7' do
+    stream = ChunkyPNG::Image.new(2, 1, colors.first)
+                      .to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, interlace: true)
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\0".b * 32_768)
+
+    expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
+      .to raise_error(TerminalImage::ImageTooLarge, 'PNG scanlines exceed 8 bytes')
   end
 
   it 'rejects a zlib stream with too few scanlines' do
@@ -87,21 +149,35 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(TerminalImage::ImageTooLarge, 'PNG scanlines exceed 7 bytes')
   end
 
-  it 'decodes a 4000 × 4000 PNG at 80 columns with only an 80 × 80 decoded raster' do
-    stream = ChunkyPNG::Image.new(1, 1, colors.first).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
-    stream.header_chunk.width = stream.header_chunk.height = 4_000
-    row = "\x00".b + "\xff\x00\x00".b * 4_000
-    deflater = Zlib::Deflate.new
-    4_000.times { deflater << row }
-    stream.data_chunks = [ChunkyPNG::Chunk::ImageData.new('IDAT', deflater.finish)]
-    deflater.close
+  { 'non-interlaced' => false, 'Adam7' => true }.each do |format, interlace|
+    it "streams a 4000 × 4000 #{format} PNG into an 80 × 80 raster" do
+      stream = ChunkyPNG::Image.new(1, 1, colors.first)
+                        .to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, interlace: interlace)
+      stream.header_chunk.width = stream.header_chunk.height = 4_000
+      passes = interlace ? ChunkyPNG::Canvas.adam7_pass_sizes(4_000, 4_000) : [[4_000, 4_000]]
+      deflater = Zlib::Deflate.new
+      passes.each do |width, height|
+        row = "\x00".b + "\xff\x00\x00".b * width
+        height.times { deflater << row }
+      end
+      compressed = deflater.finish
+      deflater.close
+      midpoint = compressed.bytesize / 2
+      stream.data_chunks = [compressed.byteslice(0, midpoint), compressed.byteslice(midpoint..)].map do |content|
+        ChunkyPNG::Chunk::ImageData.new('IDAT', content)
+      end
+      input = StringIO.new(stream.to_blob)
 
-    expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
-    expect(ChunkyPNG::Image).not_to receive(:from_datastream)
-    expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
+      expect(TerminalImage.const_get(:BoundedPngDatastream)).to receive(:from_io).with(input).and_wrap_original do |read, io|
+        read.call(io).tap { |datastream| expect(datastream).not_to receive(:imagedata) }
+      end
+      expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
+      expect(ChunkyPNG::Image).not_to receive(:from_datastream)
+      expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
 
-    lines = encoder.encode(StringIO.new(stream.to_blob), width: 80).lines
-    expect(lines.size).to eq(40)
-    expect(lines.map { |line| line.count('▀') }).to all(eq(80))
+      lines = encoder.encode(input, width: 80).lines
+      expect(lines.size).to eq(40)
+      expect(lines.map { |line| line.count('▀') }).to all(eq(80))
+    end
   end
 end
