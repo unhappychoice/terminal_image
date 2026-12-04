@@ -38,6 +38,23 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
+  it 'matches full decode and resize across scanline filter changes' do
+    mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
+    stream = image.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
+    data = Zlib.inflate(stream.data_chunks.map(&:content).join)
+    filters = %i[paeth none up average sub paeth average none paeth sub up]
+    line_size = (image.width * 4) + 1
+
+    filters.each_with_index.reverse_each do |filter, y|
+      offset = y * line_size
+      previous = y.zero? ? nil : offset - line_size
+      image.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+    end
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+    expect_reference_output(stream.to_blob)
+  end
+
   it 'matches full decode and resize for 16-bit RGBA PNGs' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
     stream.header_chunk.depth = 16
