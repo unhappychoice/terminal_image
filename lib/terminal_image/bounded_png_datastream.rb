@@ -98,7 +98,7 @@ module TerminalImage
       while (entry = pending.first)
         pass, line_size, height = entry
         count = [buffer.bytesize / line_size, height - row].min
-        count.times { |index| yield pass, buffer.byteslice(index * line_size, line_size), row + index }
+        count.times { |index| yield pass, buffer, index * line_size, line_size, row + index }
         buffer.slice!(0, count * line_size)
         return row + count if row + count < height
 

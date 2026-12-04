@@ -30,6 +30,7 @@ RSpec.describe 'ANSI PNG downsampling' do
     rgb: { color_mode: ChunkyPNG::COLOR_TRUECOLOR, filtering: ChunkyPNG::FILTER_SUB },
     rgba: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_PAETH },
     indexed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2, filtering: ChunkyPNG::FILTER_UP },
+    adam7: { color_mode: ChunkyPNG::COLOR_INDEXED, interlace: true },
     average: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_AVERAGE }
   }.each do |format, options|
     it "matches full decode and resize for odd-sized #{format} PNGs" do
@@ -62,6 +63,23 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect_reference_output(stream.to_blob, width: 2, height: 1)
   end
 
+  it 'matches full decode and resize across scanline filter changes' do
+    mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
+    stream = image.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
+    data = Zlib.inflate(stream.data_chunks.map(&:content).join)
+    filters = %i[paeth none up average sub paeth average none paeth sub up]
+    line_size = (image.width * 4) + 1
+
+    filters.each_with_index.reverse_each do |filter, y|
+      offset = y * line_size
+      previous = y.zero? ? nil : offset - line_size
+      image.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+    end
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+    expect_reference_output(stream.to_blob)
+  end
+
   it 'matches full decode and resize for 16-bit RGBA PNGs' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
     stream.header_chunk.depth = 16
@@ -86,13 +104,15 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
-  it 'handles a zlib stream split across multiple IDAT chunks' do
-    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
-    stream.data_chunks = stream.data_chunks.first.content.bytes.each_slice(7).map do |bytes|
-      ChunkyPNG::Chunk::ImageData.new('IDAT', bytes.pack('C*'))
-    end
+  [false, true].each do |interlace|
+    it "handles a zlib stream split across multiple IDAT chunks (interlace: #{interlace})" do
+      stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: interlace)
+      stream.data_chunks = stream.data_chunks.first.content.bytes.each_slice(7).map do |bytes|
+        ChunkyPNG::Chunk::ImageData.new('IDAT', bytes.pack('C*'))
+      end
 
-    expect_reference_output(stream.to_blob)
+      expect_reference_output(stream.to_blob)
+    end
   end
 
   it 'rejects an Adam7 stream truncated within the final pass' do
@@ -111,6 +131,22 @@ RSpec.describe 'ANSI PNG downsampling' do
 
     expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
       .to raise_error(TerminalImage::ImageTooLarge, 'PNG scanlines exceed 8 bytes')
+  end
+
+  it 'rejects a zlib stream with too few scanlines' do
+    stream = image.to_datastream
+    stream.data_chunks = [ChunkyPNG::Chunk::ImageData.new('IDAT', Zlib.deflate(''))]
+
+    expect { encoder.encode(StringIO.new(stream.to_blob), width: 7) }
+      .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+  end
+
+  it 'rejects excess inflated data when downsampling' do
+    stream = ChunkyPNG::Image.new(2, 1, colors.first).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\0".b * 32_768)
+
+    expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
+      .to raise_error(TerminalImage::ImageTooLarge, 'PNG scanlines exceed 7 bytes')
   end
 
   { 'non-interlaced' => false, 'Adam7' => true }.each do |format, interlace|
