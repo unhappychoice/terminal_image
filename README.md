@@ -86,6 +86,10 @@ Pass only trusted URLs to `TerminalImage.show_url` and `TerminalImage.encode_url
 
 If your application accepts untrusted URLs, use a downloader that enforces your destination policy before sending the initial request and before following each redirect. Pass the downloaded file to `TerminalImage.show` or `TerminalImage.encode`. Validating the image response alone cannot enforce the destination policy because the request has already been sent.
 
+When using the iTerm2 backend, `encode`, `show`, and their URL variants raise `TerminalImage::InvalidImage`
+(a subclass of `TerminalImage::UnsupportedFormat`) when the image width or height
+cannot be determined. In that case, `show` and `show_url` write nothing to stdout.
+
 Both URL methods allow 30 seconds for the entire download, including redirects.
 Pass `download_timeout: 10` to set a different deadline in seconds. The value must
 be finite and positive. If the deadline expires, the methods raise
@@ -113,16 +117,14 @@ described in [Fallback](#fallback).
 
 Kitty support is unreleased. Use the Git dependency in [Installation](#installation) to enable it.
 
-PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
-When `TERM_PROGRAM=iTerm.app`, iTerm2 rendering takes precedence even if all Kitty conditions are met.
-Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
+PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 
 ## Fallback
 
 All four methods accept a `sixel:` keyword. For a known destination, pass `sixel: false` to select ANSI
 or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
-When omitted or set to `nil`, the library tries iTerm2 when `TERM_PROGRAM` is `iTerm.app`, then Kitty
-for PNG images under the conditions above, then sixel if `img2sixel` is available, then ANSI.
+When omitted or set to `nil`, the library tries Kitty for PNG images under the conditions above, then iTerm2
+when `TERM_PROGRAM` is `iTerm.app`, then sixel if `img2sixel` is available, then ANSI.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
@@ -137,12 +139,16 @@ before resizing, even if the resized image would fit.
 Supported formats:
 
 - **PNG** is decoded with the pure-Ruby [chunky_png](https://github.com/wvanbergen/chunky_png) gem and needs nothing else.
-- **Other formats** (JPEG, GIF, WebP, ...) are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
+- **JPEG, GIF, and WebP** are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
-  Each ImageMagick version probe has a 2-second deadline. A probe that times out is treated as unavailable.
+  Conversion also raises this error when the bundled security policy cannot be verified, including on Windows
+  and when a per-user ImageMagick policy is configured.
+  Each ImageMagick version probe has a 2-second deadline. A version probe that times out is treated as
+  unavailable. Policy verification has the same deadline.
   Conversion has a 10-second deadline and raises `TerminalImage::ConversionTimeout`, a subclass of
   `TerminalImage::UnsupportedFormat`, if the deadline expires.
+- Other formats raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
 
 ## Contributing
 

@@ -15,7 +15,7 @@ module TerminalImage
       cells = cell_pixels unless encoder == :encode_for_ansi
       return [file, :encode_for_ansi, size] unless cells
 
-      dimensions = native_dimensions(file)
+      dimensions = native_dimensions(file, encoder)
       bounds = size.zip(cells).map { |count, pixels| count * pixels }
       fitted = fit(*dimensions, *bounds)
       return [file, encoder, *arguments] if fitted == dimensions
@@ -65,11 +65,12 @@ module TerminalImage
     end
     private_class_method :window_size
 
-    def self.native_dimensions(file)
+    def self.native_dimensions(file, encoder)
       width, height = FastImage.size(file)
       return [width, height] if width&.positive? && height&.positive?
 
-      raise UnsupportedFormat, 'Could not determine image dimensions'
+      error = encoder == :encode_for_iterm2 ? InvalidImage : UnsupportedFormat
+      raise error, 'Could not determine image dimensions'
     end
     private_class_method :native_dimensions
 
