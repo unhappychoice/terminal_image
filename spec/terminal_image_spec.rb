@@ -192,6 +192,32 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  describe 'HTTP proxy authentication' do
+    it 'percent-decodes both credentials and preserves literal plus signs in the Basic header' do
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+      allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+
+      TCPServer.open('127.0.0.1', 0) do |server|
+        allow(ENV).to receive(:[]).with('http_proxy')
+          .and_return("http://us%65r+:p%40ss+@127.0.0.1:#{server.addr[1]}")
+        peer = Thread.new do
+          socket = server.accept
+          headers = socket.each_line.take_while { |line| line != "\r\n" }
+          socket.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+          headers
+        ensure
+          socket&.close
+        end
+
+        TerminalImage::URLDownload.write('http://proxied.example/sample.png', StringIO.new)
+
+        expect(peer.value).to include("Proxy-Authorization: Basic #{['user+:p@ss+'].pack('m0')}\r\n")
+      ensure
+        peer&.kill&.join
+      end
+    end
+  end
+
   describe 'truncated fixed-length URL downloads' do
     %i[show_url encode_url].each do |method|
       it "raises a download error before rendering from #{method}" do
