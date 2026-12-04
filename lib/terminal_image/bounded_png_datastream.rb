@@ -16,12 +16,22 @@ module TerminalImage
 
     def imagedata
       data = ''.b
-      each_inflated_block { |chunk| data << chunk }
+      each_inflated_block(scanline_passes) { |chunk| data << chunk }
       data
     end
 
-    def each_inflated_block
-      limit = image_data_limit
+    def each_scanline(&block)
+      pending = scanline_passes
+      buffer = ''.b
+      row = 0
+      each_inflated_block(pending) { |output| row = consume_scanlines(buffer << output, pending, row, &block) }
+      raise ChunkyPNG::ExpectationFailed, 'Invalid stream length!' unless pending.empty?
+    end
+
+    private
+
+    def each_inflated_block(passes)
+      limit = passes.sum { |_, line_size, height| line_size * height }
       bytes = 0
       inflate_chunks do |chunk|
         bytes += chunk.bytesize
@@ -30,8 +40,6 @@ module TerminalImage
         yield chunk
       end
     end
-
-    private
 
     def read_chunks(io)
       until end_chunk
@@ -65,23 +73,39 @@ module TerminalImage
       end
     end
 
-    def image_data_limit
-      header = header_chunk
-      AnsiEncoder.ensure_within_pixel_limit(header.width, header.height)
-      depth = header.depth
-      raise ChunkyPNG::NotSupported, "Unsupported bit depth: #{depth}" unless [1, 2, 4, 8, 16].include?(depth)
-
-      pass_sizes(header).sum do |width, height|
-        ChunkyPNG::Color.pass_bytesize(header.color, depth, width, height)
-      end
-    end
-
     def pass_sizes(header)
       case header.interlace
       when ChunkyPNG::INTERLACING_NONE then [[header.width, header.height]]
       when ChunkyPNG::INTERLACING_ADAM7 then ChunkyPNG::Canvas.adam7_pass_sizes(header.width, header.height)
       else raise ChunkyPNG::NotSupported, "Invalid PNG interlace method: #{header.interlace}"
       end
+    end
+
+    def scanline_passes
+      header = header_chunk
+      AnsiEncoder.ensure_within_pixel_limit(header.width, header.height)
+      depth = header.depth
+      raise ChunkyPNG::NotSupported, "Unsupported bit depth: #{depth}" unless [1, 2, 4, 8, 16].include?(depth)
+
+      pass_sizes(header).filter_map.with_index do |(width, height), pass|
+        next if width.zero? || height.zero?
+
+        [pass, 1 + ChunkyPNG::Color.scanline_bytesize(header.color, depth, width), height]
+      end
+    end
+
+    def consume_scanlines(buffer, pending, row)
+      while (entry = pending.first)
+        pass, line_size, height = entry
+        count = [buffer.bytesize / line_size, height - row].min
+        count.times { |index| yield pass, buffer.byteslice(index * line_size, line_size), row + index }
+        buffer.slice!(0, count * line_size)
+        return row + count if row + count < height
+
+        pending.shift
+        row = 0
+      end
+      row
     end
 
     def inflate_chunks(&append)
