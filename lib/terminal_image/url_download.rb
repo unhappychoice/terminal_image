@@ -36,7 +36,11 @@ module TerminalImage
         use_ssl = uri.is_a?(URI::HTTPS)
         Net::HTTP.start(uri.hostname, uri.port, *proxy_arguments(uri), use_ssl: use_ssl, max_retries: 0) do |http|
           request = Net::HTTP::Get.new(uri.request_uri, 'Accept-Encoding' => 'identity')
-          http.request(request) { |response| write_body(response, file, http) }
+          http.request(request) do |response|
+            raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
+
+            write_body(response, file, http)
+          end
         end
       end
 
