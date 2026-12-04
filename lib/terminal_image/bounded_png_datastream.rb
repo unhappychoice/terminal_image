@@ -8,7 +8,6 @@ module TerminalImage
     TEXT_CHUNK_TYPES = %w[tEXt zTXt iTXt].freeze
 
     def self.from_io(io)
-      io.set_encoding(Encoding::BINARY)
       verify_signature!(io)
 
       new.tap { |stream| stream.send(:read_chunks, io) }
