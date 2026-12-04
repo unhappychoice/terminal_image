@@ -9,12 +9,24 @@ module TerminalImage
       def render(file, executable, destination)
         position = file.pos
         file.rewind
-        convert(file, executable, destination)
+        with_converter_input(file) { |input| convert(input, executable, destination) }
       ensure
         file.pos = position if position
       end
 
       private
+
+      def with_converter_input(file)
+        input = IO.try_convert(file)
+        return yield input if input
+
+        Tempfile.create do |buffer|
+          buffer.binmode
+          IO.copy_stream(file, buffer)
+          buffer.rewind
+          yield buffer
+        end
+      end
 
       def convert(file, executable, destination)
         Tempfile.create do |error|

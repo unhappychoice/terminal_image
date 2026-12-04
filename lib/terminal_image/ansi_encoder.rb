@@ -18,10 +18,24 @@ module TerminalImage
 
     class << self
       def encode(file, width: terminal_width)
+        output = +''
+        each_row(file, width: width) do |row|
+          output << "\n" unless output.empty?
+          output << row
+        end
+        output
+      end
+
+      def each_row(file, width: terminal_width)
         ensure_within_pixel_limit(*png_dimensions(file))
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
-        encode_rows(decode(stream, width))
+        image = decode(stream, width)
+        (0...image.height).step(2) do |y|
+          top = image.row(y)
+          bottom = y + 1 < image.height ? image.row(y + 1) : []
+          yield encode_line(top, bottom)
+        end
       end
 
       def terminal_width
@@ -55,17 +69,6 @@ module TerminalImage
         IO.console&.winsize&.last
       rescue SystemCallError
         nil
-      end
-
-      def encode_rows(image)
-        output = +''
-        (0...image.height).step(2) do |y|
-          top = image.row(y)
-          bottom = y + 1 < image.height ? image.row(y + 1) : []
-          output << "\n" if y.positive?
-          output << encode_line(top, bottom)
-        end
-        output
       end
 
       def encode_line(top, bottom)
