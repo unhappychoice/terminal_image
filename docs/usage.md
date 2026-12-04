@@ -1,0 +1,41 @@
+# Usage reference
+
+This reference describes the current source. For installation and availability
+of the command-line executable, see the [README](../README.md#command-line).
+
+## Command line
+
+```text
+terminal_image [options] PATH_OR_URL
+```
+
+Pass exactly one local file path or HTTP(S) URL. Use `-h` or `--help` to print
+usage. If a local path starts with a hyphen, place `--` before it to end option
+parsing. The command selects the renderer automatically, writes the preview to
+stdout, and reports errors on stderr with exit status 1.
+
+## Ruby API
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `TerminalImage.show(file, sixel: nil)` | Open local file | Prints the preview to stdout |
+| `TerminalImage.show_url(url, sixel: nil)` | HTTP(S) URL | Downloads the image and prints the preview to stdout |
+| `TerminalImage.encode(file, sixel: nil)` | Open local file | Returns the encoded preview as a string |
+| `TerminalImage.encode_url(url, sixel: nil)` | HTTP(S) URL | Downloads the image and returns the encoded preview as a string |
+
+Open local images in binary mode (`'rb'`). When using either URL method, pass
+a trusted URL without embedded credentials. Downloads are limited to 10 MiB.
+
+## Renderer selection
+
+With `sixel: nil` (the default), TerminalImage tries these backends in order:
+
+1. iTerm2 when `TERM_PROGRAM` is `iTerm.app`.
+2. Kitty for PNG files when `TERM` is `xterm-kitty` and `TMUX` and `STY` are both empty or unset.
+3. Sixel when `img2sixel` is executable on `PATH`.
+4. ANSI otherwise.
+
+Pass `sixel: false` to use ANSI, or `sixel: true` to use Sixel when `img2sixel`
+is available and ANSI otherwise. For ANSI output, TerminalImage uses the console
+width if positive, then a positive `COLUMNS` value, then 80 columns. It looks
+for ImageMagick on `PATH` when the ANSI renderer needs to convert a non-PNG image.
