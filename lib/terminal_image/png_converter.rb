@@ -11,6 +11,9 @@ module TerminalImage
     COMMANDS = %w[magick convert].freeze
     DECODERS = { jpeg: 'jpeg', gif: 'gif', webp: 'webp' }.freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
+    GIF_HEADER_SIZE = 13
+    GIF_GLOBAL_COLOR_TABLE = 0x80
+    GIF_MAX_PALETTE_SIZE = 256 * 3
     PROBE_TIMEOUT = 2
     CONVERSION_TIMEOUT = 10
 
@@ -18,10 +21,8 @@ module TerminalImage
     @validation_lock = Mutex.new
 
     class << self
-      def convert(file, type:, command:, width:, executable: command)
-        file.rewind
-        decoder = DECODERS.fetch(type)
-        args = [executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", '-sample', "#{width}x>", 'png:-']
+      def convert(file, type:, command:, bounds:, executable: command)
+        args = conversion_args(file, executable, DECODERS.fetch(type), bounds)
         png, status = ImageMagickPolicy.with_verified_policy(policy_probe(executable)) do |env|
           pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
         end
@@ -53,6 +54,35 @@ module TerminalImage
       end
 
       private
+
+      def conversion_args(file, executable, decoder, bounds)
+        width, height = bounds
+        options = canvas_options(file)
+        [executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", *options, '-sample', "#{width}x#{height}>", 'png:-']
+      end
+
+      def canvas_options(file)
+        file.rewind
+        header = file.read(GIF_HEADER_SIZE + GIF_MAX_PALETTE_SIZE).to_s
+        return [] unless header.start_with?('GIF87a', 'GIF89a')
+
+        background = gif_background(header)
+        return %w[-alpha set -background none -coalesce] unless background
+
+        ['-background', background, '-coalesce']
+      ensure
+        file.rewind
+      end
+
+      def gif_background(header)
+        # Read the logical screen background from the global palette.
+        packed, index = header.byteslice(10, 2).to_s.bytes
+        return unless packed && index && packed.anybits?(GIF_GLOBAL_COLOR_TABLE)
+        return if index >= (2 << (packed & 0x07))
+
+        rgb = header.byteslice(GIF_HEADER_SIZE + (index * 3), 3)
+        "##{rgb.unpack1('H*')}" if rgb&.bytesize == 3
+      end
 
       def executable_identity(path)
         stat = File.stat(path)

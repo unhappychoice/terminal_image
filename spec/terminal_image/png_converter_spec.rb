@@ -26,16 +26,35 @@ RSpec.describe TerminalImage::PngConverter do
 
     it 'keeps the dimensions of a GIF narrower than the terminal' do
       File.open('spec/files/sample.gif', 'rb') do |file|
-        png = described_class.convert(file, type: :gif, command: command, executable: executable, width: 200)
+        png = described_class.convert(file, type: :gif, command: command, executable: executable, bounds: [200])
 
         expect(FastImage.type(png)).to eq(:png)
         expect(FastImage.size(png)).to eq([150, 150])
       end
     end
 
+    it 'samples a GIF to fit the height limit while preserving its aspect ratio' do
+      File.open('spec/files/sample.gif', 'rb') do |file|
+        png = described_class.convert(file, type: :gif, command: command, executable: executable, bounds: [80, 10])
+        expect(FastImage.size(png)).to eq([10, 10])
+      end
+    end
+
+    it 'samples the logical canvas after placing the first GIF frame' do
+      File.open('spec/files/offset-opaque.gif', 'rb') do |file|
+        png = described_class.convert(file, type: :gif, command: command, executable: executable, bounds: [5])
+        image = ChunkyPNG::Image.from_io(png)
+        green = ChunkyPNG::Color.rgb(0, 255, 0)
+        red = ChunkyPNG::Color.rgb(255, 0, 0)
+
+        expect([image.width, image.height]).to eq([5, 5])
+        expect(image.pixels).to eq([green] * 12 + [red] + [green] * 12)
+      end
+    end
+
     it 'samples the first frame without blending its colors or transparency' do
       gif = image_input('-size', '8x6', 'xc:none', '-fill', 'red', '-draw', 'rectangle 0,0 3,5', 'xc:blue', 'gif:-')
-      png = described_class.convert(gif, type: :gif, command: command, executable: executable, width: 4)
+      png = described_class.convert(gif, type: :gif, command: command, executable: executable, bounds: [4])
       image = ChunkyPNG::Image.from_io(png)
 
       expect([image.width, image.height]).to eq([4, 3])
@@ -63,7 +82,7 @@ RSpec.describe TerminalImage::PngConverter do
         end
 
         File.open('spec/files/sample.gif', 'rb') do |file|
-          png = described_class.convert(file, type: :gif, command: command, executable: executable, width: 10)
+          png = described_class.convert(file, type: :gif, command: command, executable: executable, bounds: [10])
           expect(FastImage.type(png)).to eq(:png)
         end
       end
@@ -76,7 +95,7 @@ RSpec.describe TerminalImage::PngConverter do
       expect(Open3).not_to receive(:popen2)
 
       expect do
-        described_class.convert(StringIO.new, type: :gif, command: command, executable: executable, width: 10)
+        described_class.convert(StringIO.new, type: :gif, command: command, executable: executable, bounds: [10])
       end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
     end
 
@@ -93,7 +112,7 @@ RSpec.describe TerminalImage::PngConverter do
         expect(Open3).not_to receive(:popen2)
 
         expect do
-          described_class.convert(StringIO.new, type: :gif, command: command, executable: executable, width: 10)
+          described_class.convert(StringIO.new, type: :gif, command: command, executable: executable, bounds: [10])
         end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
       end
     end
@@ -105,9 +124,10 @@ RSpec.describe TerminalImage::PngConverter do
         allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
         allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(4)
         allow(Open3).to receive(:popen2).and_call_original
+        canvas = extension == :gif ? %w[-background #ffffff -coalesce] : []
         expect(Open3).to receive(:popen2)
           .with(hash_including('HOME' => nil, 'XDG_CONFIG_HOME' => kind_of(String)), executable,
-                *described_class::RESOURCE_LIMITS, "#{decoder}:-[0]", '-sample', '4x>', 'png:-', err: File::NULL)
+                *described_class::RESOURCE_LIMITS, "#{decoder}:-[0]", *canvas, '-sample', '4x>', 'png:-', err: File::NULL)
           .and_call_original
 
         File.open("spec/files/sample.#{extension}", 'rb') do |file|
@@ -172,7 +192,7 @@ RSpec.describe TerminalImage::PngConverter do
 
         expect do
           described_class.convert(StringIO.new('image contents'), type: :gif, command: 'magick',
-                                  executable: executable, width: 80)
+                                  executable: executable, bounds: [80])
         end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
         expect { Process.kill(0, File.read(pid_path).to_i) }.to raise_error(Errno::ESRCH)
       end
@@ -196,7 +216,7 @@ RSpec.describe TerminalImage::PngConverter do
         expect(described_class.image_magick?(executable)).to be(true)
         expect do
           Timeout.timeout(3) do
-            described_class.convert(StringIO.new('image contents'), type: :gif, command: 'magick', executable: executable, width: 80)
+            described_class.convert(StringIO.new('image contents'), type: :gif, command: 'magick', executable: executable, bounds: [80])
           end
         end.to raise_error(TerminalImage::ConversionTimeout, /magick conversion timed out/)
         expect { Process.kill(0, File.read(pid_path).to_i) }.to raise_error(Errno::ESRCH)
