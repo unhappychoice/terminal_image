@@ -6,6 +6,7 @@ require 'terminal_image/iterm2_encoder'
 require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'terminal_image/renderer'
+require 'terminal_image/sixel_encoder'
 require 'terminal_image/url_download'
 require 'fastimage'
 require 'tempfile'
@@ -29,7 +30,7 @@ module TerminalImage
       with_preview(file, sixel: sixel, size: size) do |source, encoder, *arguments|
         next show_ansi(source, *arguments) if encoder == :encode_for_ansi
         next Iterm2Encoder.show(source, $stdout, *arguments) if encoder == :encode_for_iterm2
-        next puts send(encoder, source, *arguments) unless encoder == :encode_for_kitty
+        next show_sixel(source, *arguments) if encoder == :encode_for_libsixel
 
         KittyEncoder.each_frame(source) { |frame| $stdout.write(frame) }
         puts

@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'open3'
-
 module TerminalImage
   module Renderer
     private
@@ -44,17 +42,9 @@ module TerminalImage
 
     def encode_for_kitty(file) = KittyEncoder.encode(file)
 
-    def encode_for_libsixel(file, converter, dimensions = nil)
-      position = file.pos
-      file.rewind
-      sizing = dimensions ? ['-S', '-w', dimensions[0].to_s, '-h', dimensions[1].to_s] : []
-      output, error, status = Open3.capture3([converter, 'img2sixel'], *sizing, stdin_data: file, binmode: true)
-      return output if status.success? && !output.empty?
+    def show_sixel(file, converter, *dimensions) = SixelEncoder.render(file, converter, $stdout, *dimensions)
 
-      raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
-    ensure
-      file.pos = position if position
-    end
+    def encode_for_libsixel(file, converter, *dimensions) = SixelEncoder.render(file, converter, nil, *dimensions)
 
     def encode_for_ansi(file, size = nil)
       width, height = ansi_bounds(size)
