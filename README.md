@@ -108,16 +108,14 @@ described in [Fallback](#fallback).
 
 Kitty support is unreleased. Use the Git dependency in [Installation](#installation) to enable it.
 
-PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
-When `TERM_PROGRAM=iTerm.app`, iTerm2 rendering takes precedence even if all Kitty conditions are met.
-Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
+PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 
 ## Fallback
 
 All four methods accept a `sixel:` keyword. For a known destination, pass `sixel: false` to select ANSI
 or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
-When omitted or set to `nil`, the library tries iTerm2 when `TERM_PROGRAM` is `iTerm.app`, then Kitty
-for PNG images under the conditions above, then sixel if `img2sixel` is available, then ANSI.
+When omitted or set to `nil`, the library tries Kitty for PNG images under the conditions above, then iTerm2
+when `TERM_PROGRAM` is `iTerm.app`, then sixel if `img2sixel` is available, then ANSI.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)

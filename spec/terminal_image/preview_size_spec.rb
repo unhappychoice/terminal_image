@@ -70,8 +70,7 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(5, 8), size: [1, 1])).to include('width=5px;height=8px:')
     end
 
-    it 'sends a resized PNG to Kitty' do
-      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+    it 'sends a resized PNG to Kitty when both terminal markers are set' do
       allow(ENV).to receive(:[]).and_call_original
       { 'TERM' => 'xterm-kitty', 'TMUX' => nil, 'STY' => nil }.each do |key, value|
         allow(ENV).to receive(:[]).with(key).and_return(value)

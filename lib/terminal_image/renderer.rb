@@ -15,8 +15,8 @@ module TerminalImage
 
     def with_image_encoder(file, sixel:)
       return yield :encode_for_ansi if sixel == false
-      return yield :encode_for_iterm2 if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
       return yield :encode_for_kitty if sixel.nil? && kitty_png?(file)
+      return yield :encode_for_iterm2 if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
 
       converter = which('img2sixel')
       converter ? yield(:encode_for_libsixel, converter) : yield(:encode_for_ansi)

@@ -423,7 +423,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
 
       [6144, 6145].each do |size|
-        it "streams #{size} bytes with the same output as encode" do
+        it "streams #{size} bytes with the same output as encode when both terminal markers are set" do
+          allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app')
           png = File.binread(png_path).ljust(size, "\xFF".b)
           image = StringIO.new(png)
           encoded = TerminalImage.encode(StringIO.new(png))
@@ -444,9 +445,12 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
 
-      it 'streams iTerm2 output when Kitty is also available' do
-        allow(ENV).to receive(:[]).with('TERM').and_return('xterm-kitty')
-        expect { TerminalImage.show(file) }.to output(expected).to_stdout
+      %w[TMUX STY].each do |key|
+        it "streams iTerm2 output when #{key} identifies a multiplexer in Kitty" do
+          allow(ENV).to receive(:[]).with('TERM').and_return('xterm-kitty')
+          allow(ENV).to receive(:[]).with(key).and_return('session')
+          expect { TerminalImage.show(file) }.to output(expected).to_stdout
+        end
       end
 
       { true => 'sixel', false => 'ANSI' }.each do |sixel, backend|
@@ -800,6 +804,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'selects Kitty for PNG before Sixel' do
         expect(TerminalImage).not_to receive(:which)
+        expect(TerminalImage.encode(file)).to eq(kitty_encoding)
+      end
+
+      it 'selects Kitty for PNG when the iTerm2 marker is also set' do
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app')
         expect(TerminalImage.encode(file)).to eq(kitty_encoding)
       end
 

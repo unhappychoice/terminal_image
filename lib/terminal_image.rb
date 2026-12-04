@@ -32,8 +32,7 @@ module TerminalImage
         next Iterm2Encoder.show(source, $stdout, *arguments) if encoder == :encode_for_iterm2
         next show_sixel(source, *arguments) if encoder == :encode_for_libsixel
 
-        KittyEncoder.each_frame(source) { |frame| $stdout.write(frame) }
-        puts
+        KittyEncoder.show(source, $stdout)
       end
     end
 

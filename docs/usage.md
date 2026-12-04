@@ -30,8 +30,8 @@ a trusted URL without embedded credentials. Downloads are limited to 10 MiB.
 
 With `sixel: nil` (the default), TerminalImage tries these backends in order:
 
-1. iTerm2 when `TERM_PROGRAM` is `iTerm.app`.
-2. Kitty for PNG files when `TERM` is `xterm-kitty` and `TMUX` and `STY` are both empty or unset.
+1. Kitty for PNG files when `TERM` is `xterm-kitty` and `TMUX` and `STY` are both empty or unset.
+2. iTerm2 when `TERM_PROGRAM` is `iTerm.app`.
 3. Sixel when `img2sixel` is executable on `PATH`.
 4. ANSI otherwise.
 
