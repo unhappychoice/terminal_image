@@ -896,7 +896,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         expect { TerminalImage.show(gif) }.to output("#{expected}\n").to_stdout
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif).once
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif).once
       end
 
       it 'retries a failed magick probe and caches the successful retry' do
