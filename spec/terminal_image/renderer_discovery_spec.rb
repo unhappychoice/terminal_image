@@ -31,6 +31,24 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     end
   end
 
+  it 'probes a current-directory ImageMagick candidate before accepting a later one' do
+    with_converters do |directory|
+      current = File.join(directory, 'convert')
+      later = File.join('bin', 'convert')
+      [current, later].each do |path|
+        File.write(path, '')
+        File.chmod(0o755, path)
+      end
+      allow(ENV).to receive(:[]).with('PATH').and_return(['', 'bin'].join(File::PATH_SEPARATOR))
+      expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with('convert', current)
+        .ordered.and_return(false)
+      expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with('convert', later)
+        .ordered.and_return(true)
+
+      expect(described_class.send(:image_magick_command)).to eq(['convert', later])
+    end
+  end
+
   def with_converters
     Dir.mktmpdir do |directory|
       Dir.chdir(directory) do

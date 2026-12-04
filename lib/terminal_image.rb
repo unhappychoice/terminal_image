@@ -13,38 +13,42 @@ require 'tempfile'
 module TerminalImage
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
+  class ConversionTimeout < UnsupportedFormat; end
   class ImageTooLarge < UnsupportedTerminal; end
   class ConversionError < StandardError; end
 
   class << self
-    def show_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.show(file) }
+    def show_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| show(file, sixel: sixel) }
     end
 
-    def show(file)
-      puts render(file) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
+    def show(file, sixel: nil)
+      puts render(file, sixel: sixel) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
     end
 
-    def encode_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.encode(file) }
+    def encode_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| encode(file, sixel: sixel) }
     end
 
-    def encode(file)
-      render(file) { KittyEncoder.encode(file) }
+    def encode(file, sixel: nil)
+      render(file, sixel: sixel) { KittyEncoder.encode(file) }
     end
 
     private
 
-    def render(file)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
-        encode_for_iterm2(file)
-      elsif direct_kitty? && FastImage.type(file) == :png
-        yield
-      elsif which 'img2sixel'
-        encode_for_libsixel(file)
-      else
-        encode_for_ansi(file)
-      end
+    def render(file, sixel:)
+      return encode_for_ansi(file) if sixel == false
+      return encode_for_iterm2(file) if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+      return yield if sixel.nil? && kitty_png?(file)
+
+      converter = which('img2sixel')
+      return encode_for_libsixel(file, converter) if converter
+
+      encode_for_ansi(file)
+    end
+
+    def kitty_png?(file)
+      direct_kitty? && FastImage.type(file) == :png
     end
 
     def direct_kitty?
@@ -68,9 +72,9 @@ module TerminalImage
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
-    def encode_for_libsixel(file)
+    def encode_for_libsixel(file, converter)
       output, error, status = File.open(file.path, 'rb') do |input|
-        Open3.capture3('img2sixel', stdin_data: input, binmode: true)
+        Open3.capture3([converter, 'img2sixel'], stdin_data: input, binmode: true)
       end
       return output if status.success? && !output.empty?
 
@@ -95,10 +99,8 @@ module TerminalImage
 
     def image_magick_command
       PngConverter::COMMANDS.each do |name|
-        executable = which(name)
-        next unless executable
-
-        return [name, executable] if PngConverter.validated_image_magick?(name, executable)
+        executable = which(name) { |candidate| PngConverter.validated_image_magick?(name, candidate) }
+        return [name, executable] if executable
       end
       nil
     end
@@ -110,10 +112,11 @@ module TerminalImage
     def which(cmd)
       exts = ENV['PATHEXT'] ? ENV['PATHEXT'].split(';') : ['']
       path_entries.each do |path|
-        path = Dir.pwd if path.empty?
         exts.each do |ext|
           exe = File.join(path, "#{cmd}#{ext}")
-          return exe if File.executable?(exe) && !File.directory?(exe)
+          next unless executable_file?(exe)
+
+          return exe if !block_given? || yield(exe)
         end
       end
       nil
@@ -121,7 +124,13 @@ module TerminalImage
 
     def path_entries
       paths = ENV['PATH'].split(File::PATH_SEPARATOR, -1)
-      paths.empty? ? [''] : paths
+      return [Dir.pwd] if paths.empty?
+
+      paths.map { |path| path.empty? ? Dir.pwd : path }
+    end
+
+    def executable_file?(path)
+      File.executable?(path) && !File.directory?(path)
     end
   end
 end
