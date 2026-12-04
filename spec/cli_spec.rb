@@ -11,7 +11,17 @@ RSpec.describe 'terminal_image command' do
 
   def run_command(*args, **env)
     terminal_env = { 'TERM_PROGRAM' => 'iTerm.app', 'TERM' => 'xterm', 'TMUX' => nil, 'STY' => nil }
-    Open3.capture3(terminal_env.merge(env), RbConfig.ruby, executable, *args)
+    # A new session keeps IO.console from opening the parent terminal.
+    Open3.capture3(terminal_env.merge(env), RbConfig.ruby, '-e', 'Process.setsid; exec(*ARGV)', '--',
+                   RbConfig.ruby, executable, *args)
+  end
+
+  def run_ansi_command(*args, **env)
+    Dir.mktmpdir do |directory|
+      # Bundler needs Git to load the gemspec in the subprocess.
+      File.symlink(Bundler.which('git'), File.join(directory, 'git'))
+      run_command(*args, 'TERM_PROGRAM' => nil, 'PATH' => directory, 'COLUMNS' => '80', **env)
+    end
   end
 
   it 'packages and registers the command as a gem executable' do
@@ -25,21 +35,25 @@ RSpec.describe 'terminal_image command' do
     stdout, stderr, status = run_command('--help')
 
     expect(status).to be_success
-    expect(stdout).to include('Usage: terminal_image')
+    expect(stdout).to include('Usage: terminal_image', '--size COLSxROWS')
     expect(stderr).to be_empty
     expect(File.executable?(executable)).to be(true)
   end
 
   it 'renders a local PNG to stdout through the ANSI fallback' do
-    Dir.mktmpdir do |directory|
-      # Bundler needs Git to load the gemspec in the subprocess.
-      File.symlink(Bundler.which('git'), File.join(directory, 'git'))
-      stdout, stderr, status = run_command(image, 'TERM_PROGRAM' => nil, 'PATH' => directory, 'COLUMNS' => '12')
+    stdout, stderr, status = run_ansi_command(image, 'COLUMNS' => '12')
 
-      expect(stderr).to be_empty
-      expect(status).to be_success
-      expect(stdout).to include("\e[38;2;", '▀')
-    end
+    expect(stderr).to be_empty
+    expect(status).to be_success
+    expect(stdout).to include("\e[38;2;", '▀')
+  end
+
+  it 'limits both axes when previewing a local PNG' do
+    stdout, stderr, status = run_ansi_command('--size=40x3', image)
+
+    expect(stderr).to be_empty
+    expect(status).to be_success
+    expect(stdout.gsub(/\e\[[0-9;]*m/, '').lines(chomp: true).map(&:length)).to eq([6, 6, 6])
   end
 
   it 'renders a local path containing spaces through Sixel' do
@@ -51,6 +65,18 @@ RSpec.describe 'terminal_image command' do
       expect(status).to be_success
       expect(stdout).to start_with("\eP")
       expect(stderr).to be_empty
+    end
+  end
+
+  it 'renders a local PNG with a non-UTF-8 filename under a UTF-8 locale', if: RUBY_PLATFORM.include?('linux') do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "preview\xff.png".b)
+      File.binwrite(path, File.binread(image))
+      stdout, stderr, status = run_command(path, 'LC_ALL' => 'C.UTF-8')
+
+      expect(stderr).to be_empty
+      expect(status).to be_success
+      expect(stdout).to start_with("\e]1337;File=inline=1;")
     end
   end
 
@@ -76,9 +102,9 @@ RSpec.describe 'terminal_image command' do
       end
 
       begin
-        stdout, stderr, status = run_command("http://127.0.0.1:#{server.addr[1]}/sample.png")
+        stdout, stderr, status = run_ansi_command('--size', '40x2', "HtTp://127.0.0.1:#{server.addr[1]}/sample.png")
         expect(status).to be_success
-        expect(stdout).to start_with("\e]1337;File=inline=1;")
+        expect(stdout.gsub(/\e\[[0-9;]*m/, '').lines(chomp: true).map(&:length)).to eq([4, 4])
         expect(stderr).to be_empty
       ensure
         responder.kill.join
@@ -90,8 +116,14 @@ RSpec.describe 'terminal_image command' do
     [] => /missing argument/,
     %w[first.png second.png] => /expected exactly one path or URL/,
     ['--unknown'] => /invalid option/,
+    ['--size'] => /missing argument/,
+    %w[--size 0x12 sample.png] => /positive columns and rows/,
+    %w[--size 12x0 sample.png] => /positive columns and rows/,
+    %w[--size 40 sample.png] => /invalid argument/,
+    %w[--size 40x-2 sample.png] => /invalid argument/,
     ['missing-image.png'] => /Not a regular file/,
-    ['https://example.com/invalid path.png'] => /bad URI/
+    ['https://example.com/invalid path.png'] => /bad URI/,
+    ['hTtPs://example.com/invalid path.png'] => /bad URI/
   }.each do |args, message|
     it "reports an error for #{args.inspect}" do
       stdout, stderr, status = run_command(*args)
@@ -120,6 +152,25 @@ RSpec.describe 'terminal_image command' do
       expect(status.exitstatus).to eq(1)
       expect(stdout).to be_empty
       expect(stderr).to eq("terminal_image: Couldn't read 4 bytes from PNG chunk \\x1B\\x0A\\x7F\\x9B.\n")
+    end
+  end
+
+  it 'escapes invalid bytes and control characters in a UTF-8 error message' do
+    Dir.mktmpdir do |directory|
+      preload = File.join(directory, 'render_error.rb')
+      File.write(preload, <<~'RUBY')
+        require 'terminal_image'
+
+        def TerminalImage.show(*)
+          raise ArgumentError, "Invalid preview: café\xFF\xFE\u009B"
+        end
+      RUBY
+      rubyopt = [ENV['RUBYOPT'], "-r#{preload}"].compact.join(' ')
+      stdout, stderr, status = run_command(image, 'RUBYOPT' => rubyopt)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stdout).to be_empty
+      expect(stderr).to eq("terminal_image: Invalid preview: café\\xFF\\xFE\\x9B\n")
     end
   end
 

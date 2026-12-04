@@ -9,8 +9,7 @@
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
 TerminalImage is a library to show images on terminals. 
-TerminalImage supports [iTerm2](https://iterm2.com/index.html) and terminals with [libsixel](https://github.com/saitoha/libsixel) installed. Support for [Kitty](#kitty) is unreleased.
-When none of these backends apply, images fall back to 24-bit ANSI colors (see [Fallback](#fallback)).
+TerminalImage supports [iTerm2](https://iterm2.com/index.html), sixel via [libsixel](https://github.com/saitoha/libsixel), and 24-bit ANSI colors (see [Fallback](#fallback)). Support for [Kitty](#kitty) is unreleased.
 
 ![](./images/example.png)
 
@@ -22,14 +21,14 @@ To install from [RubyGems](https://rubygems.org/gems/terminal_image), add this l
 gem 'terminal_image'
 ```
 
-To use Kitty graphics, use this Git dependency in your Gemfile and run `bundle install`.
-The pinned commit is from `master` and includes Kitty support.
+To use Kitty graphics and the `size:` option, install from `master` with this Git dependency
+in your Gemfile and run `bundle install`.
 
 ```ruby
-gem 'terminal_image', github: 'unhappychoice/terminal_image', ref: '0db6e50747a68a6e6afc01d62ca25e1848290e86'
+gem 'terminal_image', github: 'unhappychoice/terminal_image', branch: 'master'
 ```
 
-For Sixel output, install `libsixel`'s `img2sixel` command following https://github.com/saitoha/libsixel#install
+For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
 
 ## Usage
 
@@ -37,12 +36,12 @@ See the [getting started guide](docs/getting-started.md) for a first walkthrough
 
 ### Command line
 
-The CLI is unreleased. With Git and Ruby 3.3 or later, build and install the gem from this pinned commit on `master`, which includes the executable.
+The CLI is unreleased. With Git and Ruby 3.3 or later, build and install the gem from
+`master` to use the executable with `--size`.
 
 ```sh
-git clone https://github.com/unhappychoice/terminal_image.git
+git clone --branch master https://github.com/unhappychoice/terminal_image.git
 cd terminal_image
-git checkout --detach d987372393a6885ffcd85f7c7ad094c1e558b4ab
 gem build terminal_image.gemspec
 gem install ./terminal_image-1.1.0.gem
 ```
@@ -51,17 +50,17 @@ Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`. Th
 
 ```sh
 terminal_image --help
-terminal_image images/sample.png
+terminal_image --size 40x12 images/sample.png
 terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
-Once a RubyGems release includes the executable, install it with `gem install terminal_image`.
+Once a RubyGems release includes the CLI and `--size`, install it with `gem install terminal_image`.
 
 To run the CLI directly from a checkout of `master`, run `bundle install` in the checkout and use:
 
 ```sh
 bundle exec exe/terminal_image --help
-bundle exec exe/terminal_image images/sample.png
+bundle exec exe/terminal_image --size 40x12 images/sample.png
 bundle exec exe/terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
@@ -73,33 +72,62 @@ The command writes previews to stdout and reports errors on stderr with a nonzer
 # Print image by File object
 TerminalImage.show(File.open('your-image-path.png'))
 
-# Print image from URL
+# Print image from a trusted URL
 TerminalImage.show_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 
 # Get encoded string ready to be displayed 
 string = TerminalImage.encode(File.open('your-image-path.png'))
 
-# Get encoded string ready to be displayed from URL
+# Get encoded string ready to be displayed from a trusted URL
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 ```
+
+Pass only trusted URLs to `TerminalImage.show_url` and `TerminalImage.encode_url`. Both methods make network requests from the calling process before inspecting the image, so they can reach destinations accessible only from that host.
+
+If your application accepts untrusted URLs, use a downloader that enforces your destination policy before sending the initial request and before following each redirect. Pass the downloaded file to `TerminalImage.show` or `TerminalImage.encode`. Validating the image response alone cannot enforce the destination policy because the request has already been sent.
 
 `show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
 Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
 
+### Preview dimensions
+
+Pass `--size COLSxROWS` on the command line or `size: [columns, rows]` to any of the
+four Ruby methods. Both limits must be positive integers. For example:
+
+```ruby
+File.open('screenshot.png', 'rb') { |file| TerminalImage.show(file, size: [40, 12]) }
+```
+
+Sized previews fit within both limits, preserve the aspect ratio to the nearest pixel,
+and only scale down. ANSI uses two image pixel rows per terminal row and also respects
+the detected terminal width. Native graphics use pixel dimensions reported by the terminal.
+If that information is unavailable, a sized preview uses ANSI with the format requirements
+described in [Fallback](#fallback).
+
 ## Kitty
 
-Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
+Kitty support is unreleased. Use the Git dependency in [Installation](#installation) to enable it.
 
-PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The original PNG is sent inline without external tools.
+PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When `TERM_PROGRAM=iTerm.app`, iTerm2 rendering takes precedence even if all Kitty conditions are met.
 Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
 
 ## Fallback
 
-When iTerm2 and Kitty do not apply and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.
-Each character cell is an upper half block (`▀`): the foreground color is one pixel and the background color is the pixel below it.
+All four methods accept a `sixel:` keyword. For a known destination, pass `sixel: false` to select ANSI
+or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
+When omitted or set to `nil`, the library tries iTerm2 when `TERM_PROGRAM` is `iTerm.app`, then Kitty
+for PNG images under the conditions above, then sixel if `img2sixel` is available, then ANSI.
+
+ANSI output uses 24-bit ("truecolor") colors.
+Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
+uses the top pixel as its foreground color and the bottom pixel as its background color if the bottom pixel is visible.
+When only the bottom pixel is visible, a lower half block (`▄`) uses the bottom pixel as its foreground color.
+When neither pixel is visible, the cell is a space. Pixels with alpha below 128 (on a 0–255 scale) use the
+terminal's default background.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
-Transparent pixels keep the terminal's default background.
+The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exceeds 50 million pixels (width × height)
+before resizing, even if the resized image would fit.
 
 Supported formats:
 
@@ -107,6 +135,9 @@ Supported formats:
 - **Other formats** (JPEG, GIF, WebP, ...) are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
+  Each ImageMagick version probe has a 2-second deadline. A probe that times out is treated as unavailable.
+  Conversion has a 10-second deadline and raises `TerminalImage::ConversionTimeout`, a subclass of
+  `TerminalImage::UnsupportedFormat`, if the deadline expires.
 
 ## Contributing
 

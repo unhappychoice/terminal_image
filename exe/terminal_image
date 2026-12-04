@@ -5,7 +5,10 @@ require 'optparse'
 require 'terminal_image'
 
 def escape_error_message(message)
-  message = if message.encoding == Encoding::BINARY
+  message = case message.encoding
+            when Encoding::UTF_8
+              message
+            when Encoding::BINARY
               message.dup.force_encoding(Encoding::UTF_8)
             else
               message.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
@@ -14,9 +17,14 @@ def escape_error_message(message)
          .gsub(/\p{Cc}/) { |character| format('\\x%02X', character.ord) }
 end
 
+size = nil
 parser = OptionParser.new do |options|
   options.banner = 'Usage: terminal_image [options] PATH_OR_URL'
   options.separator 'Preview a local image or an HTTP(S) image URL.'
+  options.on('--size COLSxROWS', /\A[0-9]+x[0-9]+\z/, 'Limit the preview to columns and rows') do |value|
+    size = value.split('x').map(&:to_i)
+    raise OptionParser::InvalidArgument, 'size requires positive columns and rows' unless size.all?(&:positive?)
+  end
   options.on('-h', '--help', 'Show this help') do
     puts options
     exit
@@ -24,17 +32,18 @@ parser = OptionParser.new do |options|
 end
 
 begin
-  parser.parse!
-  raise OptionParser::MissingArgument, 'PATH_OR_URL' if ARGV.empty?
-  raise OptionParser::InvalidArgument, 'expected exactly one path or URL' unless ARGV.one?
+  # OptionParser also matches arguments with regular expressions.
+  arguments = parser.parse(ARGV.map { |arg| arg.valid_encoding? ? arg : arg.b })
+  raise OptionParser::MissingArgument, 'PATH_OR_URL' if arguments.empty?
+  raise OptionParser::InvalidArgument, 'expected exactly one path or URL' unless arguments.one?
 
-  source = ARGV.first
-  if source.match?(%r{\Ahttps?://}i)
-    TerminalImage.show_url(source)
+  source = arguments.first
+  if source.b.match?(%r{\Ahttps?://}i)
+    TerminalImage.show_url(source, size: size)
   else
     raise ArgumentError, "Not a regular file: #{source.inspect}" unless File.file?(source)
 
-    File.open(source, 'rb') { |file| TerminalImage.show(file) }
+    File.open(source, 'rb') { |file| TerminalImage.show(file, size: size) }
   end
 rescue StandardError => e
   warn "terminal_image: #{escape_error_message(e.message)}"
