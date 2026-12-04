@@ -61,7 +61,8 @@ module TerminalImage
         return [nil] unless proxy
         raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
 
-        [proxy.hostname, proxy.port, proxy.user, proxy.password]
+        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
+        [proxy.hostname, proxy.port, user, password]
       end
 
       def write_body(response, file, http)

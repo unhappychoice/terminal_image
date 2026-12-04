@@ -12,22 +12,26 @@ terminal_image [options] PATH_OR_URL
 Pass exactly one local file path or HTTP(S) URL. Use `-h` or `--help` to print
 usage. If a local path starts with a hyphen, place `--` before it to end option
 parsing. The command selects the renderer automatically, writes the preview to
-stdout, and reports errors on stderr with exit status 1.
+stdout, and reports errors on stderr with exit status 1. Pass `--size COLSxROWS`
+to fit the preview within the specified dimensions.
 
 ## Ruby API
 
 | Method | Input | Output |
 | --- | --- | --- |
-| `TerminalImage.show(file, sixel: nil)` | Open local file | Prints the preview to stdout |
-| `TerminalImage.show_url(url, sixel: nil, download_timeout: 30)` | HTTP(S) URL | Downloads the image and prints the preview to stdout |
-| `TerminalImage.encode(file, sixel: nil)` | Open local file | Returns the encoded preview as a string |
-| `TerminalImage.encode_url(url, sixel: nil, download_timeout: 30)` | HTTP(S) URL | Downloads the image and returns the encoded preview as a string |
+| `TerminalImage.show(file, sixel: nil, size: nil)` | Open local file | Prints the preview to stdout |
+| `TerminalImage.show_url(url, sixel: nil, size: nil, download_timeout: 30)` | HTTP(S) URL | Downloads the image and prints the preview to stdout |
+| `TerminalImage.encode(file, sixel: nil, size: nil)` | Open local file | Returns the encoded preview as a string |
+| `TerminalImage.encode_url(url, sixel: nil, size: nil, download_timeout: 30)` | HTTP(S) URL | Downloads the image and returns the encoded preview as a string |
 
 Open local images in binary mode (`'rb'`). When using either URL method, pass
 a trusted URL without embedded credentials. Downloads are limited to 10 MiB.
 The entire download, including redirects, has a 30-second deadline by default.
 Pass a finite positive number of seconds as `download_timeout:` to change it.
 An expired deadline raises `Timeout::Error` before rendering.
+
+Pass `size: [columns, rows]` to any Ruby method to fit the preview within the
+specified dimensions. Both values must be positive integers.
 
 ## Renderer selection
 

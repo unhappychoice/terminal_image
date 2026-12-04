@@ -4,6 +4,7 @@ require 'chunky_png'
 require 'io/console'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_downsampler'
+require 'terminal_image/preview_size'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -17,20 +18,20 @@ module TerminalImage
     MAX_PIXELS = 50_000_000
 
     class << self
-      def encode(file, width: terminal_width)
+      def encode(file, width: terminal_width, height: nil)
         output = +''
-        each_row(file, width: width) do |row|
+        each_row(file, width: width, height: height) do |row|
           output << "\n" unless output.empty?
           output << row
         end
         output
       end
 
-      def each_row(file, width: terminal_width)
+      def each_row(file, width: terminal_width, height: nil)
         ensure_within_pixel_limit(*png_dimensions(file))
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
-        image = decode(stream, width)
+        image = decode(stream, width, height)
         (0...image.height).step(2) do |y|
           top = image.row(y)
           bottom = y + 1 < image.height ? image.row(y + 1) : []
@@ -50,14 +51,13 @@ module TerminalImage
 
       private
 
-      def decode(stream, width)
+      def decode(stream, width, height)
         header = stream.header_chunk
-        return ChunkyPNG::Image.from_datastream(stream) if header.width <= width
+        original = [header.width, header.height]
+        fitted = PreviewSize.fit(*original, width, height)
+        return ChunkyPNG::Image.from_datastream(stream) if fitted == original
 
-        height = [(header.height * width / header.width.to_f).round, 1].max
-        return PngDownsampler.new(stream, width, height).decode if PngDownsampler.supports?(header, width)
-
-        ChunkyPNG::Image.from_datastream(stream).resample_nearest_neighbor!(width, height)
+        PreviewSize.resize_png(stream, *fitted)
       end
 
       def png_dimensions(file)
