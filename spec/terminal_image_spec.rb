@@ -531,6 +531,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
 
       it 'raises for other formats when ImageMagick is not installed' do
+        allow(ENV).to receive(:[]).with('PATH').and_return('')
         expect { TerminalImage.encode(File.open('spec/files/sample.gif')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
       end
@@ -675,6 +676,37 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         TerminalImage.encode(gif)
         expect(TerminalImage::PngConverter).to have_received(:pipe)
           .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
+      end
+
+      context 'with two convert executables on PATH' do
+        let(:later_directory) { File.join(@command_directory, 'later') }
+        let(:later_convert) { File.join(later_directory, 'convert') }
+
+        before do
+          Dir.mkdir(later_directory)
+          allow(ENV).to receive(:[]).with('PATH').and_return(
+            [@command_directory, later_directory].join(File::PATH_SEPARATOR)
+          )
+          stub_command(convert, version: 'Another conversion tool')
+        end
+
+        it 'renders the GIF using the later ImageMagick convert' do
+          stub_command(later_convert)
+          expected = TerminalImage::AnsiEncoder.encode(file, width: 30)
+
+          expect(TerminalImage.encode(gif)).to eq(expected)
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif).once
+        end
+
+        it 'raises UnsupportedFormat when both candidates fail validation' do
+          stub_command(later_convert, version: 'A different conversion tool')
+
+          expect { TerminalImage.encode(gif) }
+            .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
+          expect(Open3).to have_received(:capture2e).with(later_convert, '-version').once
+          expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+        end
       end
 
       it 'rejects oversized images before converting them' do

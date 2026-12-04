@@ -98,10 +98,8 @@ module TerminalImage
 
     def image_magick_command
       PngConverter::COMMANDS.each do |name|
-        executable = which(name)
-        next unless executable
-
-        return [name, executable] if PngConverter.validated_image_magick?(name, executable)
+        executable = which(name) { |candidate| PngConverter.validated_image_magick?(name, candidate) }
+        return [name, executable] if executable
       end
       nil
     end
@@ -115,10 +113,16 @@ module TerminalImage
       ENV['PATH'].split(File::PATH_SEPARATOR).each do |path|
         exts.each do |ext|
           exe = File.join(path, "#{cmd}#{ext}")
-          return exe if File.executable?(exe) && !File.directory?(exe)
+          next unless executable_file?(exe)
+
+          return exe if !block_given? || yield(exe)
         end
       end
       nil
+    end
+
+    def executable_file?(path)
+      File.executable?(path) && !File.directory?(path)
     end
   end
 end
