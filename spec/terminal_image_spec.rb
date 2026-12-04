@@ -328,6 +328,28 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       TerminalImage.encode_url(url)
     end
 
+    context 'with an invalid redirect response' do
+      let(:response) { Net::HTTPFound.new('1.1', '302', 'Found') }
+
+      before do
+        expect(Net::HTTP).to receive(:start).once.and_yield(http)
+        expect(TerminalImage).not_to receive(:encode)
+      end
+
+      it 'propagates the HTTP error when the Location header is missing' do
+        expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPRetriableError) { |error|
+          expect(error.response).to equal(response)
+        }
+      end
+
+      it 'rejects a target with an unsupported URL scheme' do
+        response['Location'] = 'ftp://example.com/sample.png'
+
+        expect { TerminalImage.encode_url(url) }
+          .to raise_error(ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo')
+      end
+    end
+
     it 'rejects an oversized redirect body before following the redirect' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/redirected.png'
