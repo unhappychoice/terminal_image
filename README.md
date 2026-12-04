@@ -120,9 +120,14 @@ When omitted or set to `nil`, the library tries iTerm2 when `TERM_PROGRAM` is `i
 for PNG images under the conditions above, then sixel if `img2sixel` is available, then ANSI.
 
 ANSI output uses 24-bit ("truecolor") colors.
-Each character cell is an upper half block (`▀`): the foreground color is one pixel and the background color is the pixel below it.
+Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
+uses the top pixel as its foreground color and the bottom pixel as its background color if the bottom pixel is visible.
+When only the bottom pixel is visible, a lower half block (`▄`) uses the bottom pixel as its foreground color.
+When neither pixel is visible, the cell is a space. Pixels with alpha below 128 (on a 0–255 scale) use the
+terminal's default background.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
-Transparent pixels keep the terminal's default background.
+The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exceeds 50 million pixels (width × height)
+before resizing, even if the resized image would fit.
 
 Supported formats:
 
