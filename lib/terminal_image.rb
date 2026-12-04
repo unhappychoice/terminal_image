@@ -2,10 +2,10 @@
 
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
+require 'terminal_image/iterm2_encoder'
 require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'terminal_image/url_download'
-require 'base64'
 require 'fastimage'
 require 'open3'
 require 'tempfile'
@@ -26,6 +26,8 @@ module TerminalImage
     end
 
     def show(file, sixel: nil)
+      return Iterm2Encoder.show(file, $stdout) if iterm2?(sixel)
+
       puts render(file, sixel: sixel) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
     end
 
@@ -41,13 +43,17 @@ module TerminalImage
 
     def render(file, sixel:)
       return encode_for_ansi(file) if sixel == false
-      return encode_for_iterm2(file) if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+      return Iterm2Encoder.encode(file) if iterm2?(sixel)
       return yield if sixel.nil? && kitty_png?(file)
 
       converter = which('img2sixel')
       return encode_for_libsixel(file, converter) if converter
 
       encode_for_ansi(file)
+    end
+
+    def iterm2?(sixel)
+      sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
     end
 
     def kitty_png?(file)
@@ -75,20 +81,15 @@ module TerminalImage
       raise ArgumentError, 'download_timeout must be a finite positive number of seconds'
     end
 
-    def encode_for_iterm2(file)
-      width, height = FastImage.size(file)
-      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
-
-      "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
-    end
-
     def encode_for_libsixel(file, converter)
-      output, error, status = File.open(file.path, 'rb') do |input|
-        Open3.capture3([converter, 'img2sixel'], stdin_data: input, binmode: true)
-      end
+      position = file.pos
+      file.rewind
+      output, error, status = Open3.capture3([converter, 'img2sixel'], stdin_data: file, binmode: true)
       return output if status.success? && !output.empty?
 
       raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
+    ensure
+      file.pos = position if position
     end
 
     def encode_for_ansi(file)
