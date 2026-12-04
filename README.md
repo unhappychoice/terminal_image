@@ -21,11 +21,11 @@ To install from [RubyGems](https://rubygems.org/gems/terminal_image), add this l
 gem 'terminal_image'
 ```
 
-To use Kitty graphics, use this Git dependency in your Gemfile and run `bundle install`.
-The pinned commit is from `master` and includes Kitty support.
+To use Kitty graphics and the `size:` option, install from `master` with this Git dependency
+in your Gemfile and run `bundle install`.
 
 ```ruby
-gem 'terminal_image', github: 'unhappychoice/terminal_image', ref: '0db6e50747a68a6e6afc01d62ca25e1848290e86'
+gem 'terminal_image', github: 'unhappychoice/terminal_image', branch: 'master'
 ```
 
 For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
@@ -36,12 +36,12 @@ See the [getting started guide](docs/getting-started.md) for a first walkthrough
 
 ### Command line
 
-The CLI is unreleased. With Git and Ruby 3.3 or later, build and install the gem from this pinned commit on `master`, which includes the executable.
+The CLI is unreleased. With Git and Ruby 3.3 or later, build and install the gem from
+`master` to use the executable with `--size`.
 
 ```sh
-git clone https://github.com/unhappychoice/terminal_image.git
+git clone --branch master https://github.com/unhappychoice/terminal_image.git
 cd terminal_image
-git checkout --detach d987372393a6885ffcd85f7c7ad094c1e558b4ab
 gem build terminal_image.gemspec
 gem install ./terminal_image-1.1.0.gem
 ```
@@ -50,11 +50,11 @@ Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`. Th
 
 ```sh
 terminal_image --help
-terminal_image images/sample.png
+terminal_image --size 40x12 images/sample.png
 terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
-Once a RubyGems release includes the executable, install it with `gem install terminal_image`.
+Once a RubyGems release includes the CLI and `--size`, install it with `gem install terminal_image`.
 
 To run the CLI directly from a checkout of `master`, run `bundle install` in the checkout and use:
 
@@ -106,7 +106,7 @@ described in [Fallback](#fallback).
 
 ## Kitty
 
-Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
+Kitty support is unreleased. Use the Git dependency in [Installation](#installation) to enable it.
 
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When `TERM_PROGRAM=iTerm.app`, iTerm2 rendering takes precedence even if all Kitty conditions are met.

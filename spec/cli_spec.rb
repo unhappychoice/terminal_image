@@ -18,7 +18,7 @@ RSpec.describe 'terminal_image command' do
     Dir.mktmpdir do |directory|
       # Bundler needs Git to load the gemspec in the subprocess.
       File.symlink(Bundler.which('git'), File.join(directory, 'git'))
-      run_command(*args, 'TERM_PROGRAM' => nil, 'PATH' => directory, **env)
+      run_command(*args, 'TERM_PROGRAM' => nil, 'PATH' => directory, 'COLUMNS' => '80', **env)
     end
   end
 
