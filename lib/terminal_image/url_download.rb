@@ -10,10 +10,37 @@ module TerminalImage
     MAX_REDIRECTS = 64
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
 
+    module DeadlineRead
+      attr_writer :download_deadline
+
+      def read(...)
+        # Net::HTTP may try to read the chunk terminator after a failed body read.
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise Timeout::Error, 'execution expired' if now >= @download_deadline
+
+        super
+      end
+    end
+    private_constant :DeadlineRead
+
+    class HTTP < Net::HTTP
+      attr_writer :download_deadline
+
+      private
+
+      def on_connect
+        super
+        @socket.extend(DeadlineRead)
+        @socket.download_deadline = @download_deadline
+      end
+    end
+    private_constant :HTTP
+
     class << self
       def write(url, file, timeout:)
         validate_timeout(timeout)
-        Timeout.timeout(timeout) { download(url, file) }
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+        Timeout.timeout(timeout, Timeout::Error) { download(url, file, deadline) }
       end
 
       private
@@ -24,14 +51,14 @@ module TerminalImage
         raise ArgumentError, 'download_timeout must be a finite positive number of seconds'
       end
 
-      def download(url, file)
+      def download(url, file, deadline)
         uri = URI.parse(url)
         visited = Set.new
         loop do
           validate_uri(uri)
           raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
 
-          response = receive(uri, file)
+          response = receive(uri, file, deadline)
           return if response.is_a?(Net::HTTPSuccess)
 
           uri = redirect_uri(uri, response, visited.size)
@@ -44,9 +71,9 @@ module TerminalImage
         raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo'
       end
 
-      def receive(uri, file)
-        use_ssl = uri.is_a?(URI::HTTPS)
-        Net::HTTP.start(uri.hostname, uri.port, *proxy_arguments(uri), use_ssl: use_ssl, max_retries: 0) do |http|
+      def receive(uri, file, deadline)
+        options = { use_ssl: uri.is_a?(URI::HTTPS), max_retries: 0, download_deadline: deadline }
+        HTTP.start(uri.hostname, uri.port, *proxy_arguments(uri), **options) do |http|
           request = Net::HTTP::Get.new(uri.request_uri, 'Accept-Encoding' => 'identity')
           http.request(request) do |response|
             raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)

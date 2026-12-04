@@ -12,7 +12,14 @@ RSpec.describe 'URL download deadlines' do
             socket.write("HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\n\r\n")
           end
         end
-        respond(server) { |socket| send_chunks(socket) }
+        respond(server) do |socket|
+          if redirect
+            socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100\r\nx")
+            IO.select([socket], nil, nil, 2) && socket.eof?
+          else
+            send_chunks(socket)
+          end
+        end
       end
 
       begin
@@ -44,7 +51,8 @@ RSpec.describe 'URL download deadlines' do
   end
 
   { show_url: :show, encode_url: :encode }.each do |method, renderer|
-    it "raises a timeout and cleans up a slow download from #{method}" do
+    scenario = method == :encode_url ? 'a stalled partial chunk after a redirect' : 'a stream of slow chunks'
+    it "raises a timeout and cleans up #{scenario} from #{method}" do
       Dir.mktmpdir do |directory|
         allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
           create.call('image', directory, &block)
@@ -58,6 +66,24 @@ RSpec.describe 'URL download deadlines' do
           expect(worker.value).to be(true)
           expect(Dir.children(directory)).to be_empty
         end
+      end
+    end
+  end
+
+  it 'closes the HTTPS proxy connection when the CONNECT response stalls' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with('https_proxy').and_return("http://127.0.0.1:#{server.addr[1]}")
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+      worker = Thread.new { respond(server) { |socket| IO.select([socket], nil, nil, 2) && socket.eof? } }
+
+      begin
+        expect { TerminalImage.encode_url('https://192.0.2.1/sample.png', download_timeout: 0.5) }
+          .to raise_error(Timeout::Error)
+        expect(worker.join(2)).to eq(worker)
+        expect(worker.value).to be(true)
+      ensure
+        worker.kill.join
       end
     end
   end
