@@ -36,7 +36,11 @@ module TerminalImage
         use_ssl = uri.is_a?(URI::HTTPS)
         Net::HTTP.start(uri.hostname, uri.port, *proxy_arguments(uri), use_ssl: use_ssl, max_retries: 0) do |http|
           request = Net::HTTP::Get.new(uri.request_uri, 'Accept-Encoding' => 'identity')
-          http.request(request) { |response| write_body(response, file, http) }
+          http.request(request) do |response|
+            raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
+
+            write_body(response, file, http)
+          end
         end
       end
 
@@ -50,9 +54,8 @@ module TerminalImage
       end
 
       def write_body(response, file, http)
-        raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
-
-        check_size(response.content_length.to_i)
+        expected_bytes = response.content_length
+        check_size(expected_bytes.to_i)
         successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|
@@ -60,6 +63,14 @@ module TerminalImage
           check_size(bytes)
           file.write(chunk) if successful
         end
+        check_complete_body(response, bytes, expected_bytes)
+      end
+
+      def check_complete_body(response, bytes, expected_bytes)
+        return unless expected_bytes && bytes < expected_bytes
+        return if response.chunked? || !response.class.body_permitted?
+
+        raise EOFError, "Incomplete image download: received #{bytes} of #{expected_bytes} bytes"
       end
 
       def read_chunks(response, http)
