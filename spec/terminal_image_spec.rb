@@ -61,11 +61,21 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
-  shared_examples 'a bounded URL renderer' do |method, renderer|
+  shared_context 'with ANSI fallback' do
+    let(:ansi_encoder) { TerminalImage::AnsiEncoder }
+
+    before do
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+      allow(ansi_encoder).to receive(:terminal_width).and_return(2)
+    end
+  end
+
+  shared_examples 'a bounded URL renderer' do |method, render_method|
     it 'downloads the image before passing it to the renderer' do
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
         .ordered.and_yield(response).and_return(response)
-      expect(TerminalImage).to receive(renderer).ordered do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil).ordered do |file|
         expect(file.read).to eq(image)
       end
 
@@ -110,11 +120,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .ordered.and_yield(http)
       expect(Net::HTTP).to receive(:start)
         .with('direct.example', 443, nil, use_ssl: true, max_retries: 0).ordered.and_yield(http)
-      expect(TerminalImage).to receive(:render).with(an_instance_of(File), sixel: nil) do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil) do |file|
         expect(file.read).to eq(image)
         'encoded'
       end
-      allow($stdout).to receive(:puts).with('encoded')
 
       TerminalImage.public_send(method, 'https://proxied.example/sample.png')
     end
@@ -140,7 +149,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       partial['Content-Length'] = '24'
       allow(partial).to receive(:read_body).and_yield(image.byteslice(0, 24))
       allow(http).to receive(:request).and_yield(partial).and_return(partial)
-      expect(TerminalImage).not_to receive(:render)
+      expect(TerminalImage).not_to receive(render_method)
 
       expect { TerminalImage.public_send(method, url) }
         .to raise_error(IOError, 'Image download returned HTTP 206 Partial Content')
@@ -149,18 +158,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     it 'rejects an oversized Content-Length before reading the body' do
       response['Content-Length'] = (image.bytesize + 1).to_s
       expect(response).not_to receive(:read_body)
-      expect(TerminalImage).not_to receive(:render)
+      expect(TerminalImage).not_to receive(render_method)
 
       expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
 
     it 'renders a complete fixed-length response' do
       response['Content-Length'] = image.bytesize.to_s
-      expect(TerminalImage).to receive(:render) do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil) do |file|
         expect(file.read).to eq(image)
-        'encoded'
       end
-      allow($stdout).to receive(:puts).with('encoded')
 
       TerminalImage.public_send(method, url)
     end
@@ -172,14 +179,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         consume.call('a')
         raise 'Read beyond the byte limit'
       end
-      expect(TerminalImage).not_to receive(:render)
+      expect(TerminalImage).not_to receive(render_method)
 
       expect { TerminalImage.public_send(method, url, sixel: true) }
         .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
 
     it 'removes the temporary file when rendering fails' do
-      allow(TerminalImage).to receive(:render).and_raise(ArgumentError, 'rendering failed')
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app')
+      allow(FastImage).to receive(:size).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
     end
   end
@@ -187,7 +195,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   describe 'truncated fixed-length URL downloads' do
     %i[show_url encode_url].each do |method|
       it "raises a download error before rendering from #{method}" do
-        expect(TerminalImage).not_to receive(:render)
+        expect(TerminalImage).not_to receive(method == :show_url ? :show : :encode)
 
         TCPServer.open('127.0.0.1', 0) do |server|
           peer = Thread.new do
@@ -222,13 +230,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   end
 
   describe 'stalled chunked URL downloads' do
-    %i[show_url encode_url].each do |method|
+    { show_url: :show, encode_url: :encode }.each do |method, render_method|
       it "closes the connection and preserves ImageTooLarge from #{method}" do
         stub_const('TerminalImage::URLDownload::MAX_BYTES', 3)
         allow(Net::HTTP).to receive(:start).and_wrap_original do |start, *arguments, **options, &block|
           start.call(*arguments, **options, read_timeout: 0.5, &block)
         end
-        expect(TerminalImage).not_to receive(:render)
+        expect(TerminalImage).not_to receive(render_method)
 
         TCPServer.open('127.0.0.1', 0) do |server|
           socket = nil
@@ -254,6 +262,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   describe '#show_url' do
     include_context 'with an image URL'
     include_examples 'a bounded URL renderer', :show_url, :show
+
+    context 'with ANSI fallback' do
+      include_context 'with ANSI fallback'
+
+      it 'prints the complete URL encoding with a final newline and returns nil' do
+        encoding = File.open('spec/files/sample.png', 'rb') { |image| ansi_encoder.encode(image) }
+        expect(TerminalImage.encode_url(url)).to eq(encoding)
+        expect { expect(TerminalImage.show_url(url)).to be_nil }.to output("#{encoding}\n").to_stdout
+      end
+    end
 
     context 'with Kitty' do
       include_context 'with direct Kitty'
@@ -283,6 +301,45 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#show' do
     let(:file) { File.open('spec/files/sample.png') }
+
+    context 'with ANSI fallback' do
+      include_context 'with ANSI fallback'
+
+      it 'writes each row before encoding the next row and returns nil' do
+        image = ChunkyPNG::Image.new(1, 3, ChunkyPNG::Color::TRANSPARENT)
+        row = "\e[49m \e[0m"
+        encoding = TerminalImage.encode(StringIO.new(image.to_blob))
+        expect(encoding).to eq("#{row}\n#{row}")
+
+        rows_encoded = 0
+        allow(ansi_encoder).to receive(:encode_line).and_wrap_original do |encode_line, *pixels|
+          expect($stdout.string).to eq("#{row}\n" * rows_encoded)
+          rows_encoded += 1
+          encode_line.call(*pixels)
+        end
+
+        expect do
+          expect(TerminalImage.show(StringIO.new(image.to_blob))).to be_nil
+        end.to output("#{encoding}\n").to_stdout
+      end
+
+      it 'prints one newline when no rows are yielded' do
+        allow(ansi_encoder).to receive(:each_row)
+
+        expect { expect(TerminalImage.show(file)).to be_nil }.to output("\n").to_stdout
+      end
+
+      it 'rejects excess PNG scanlines before writing any output' do
+        image = ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::BLACK)
+        stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\0".b * 5)
+
+        expect do
+          expect { TerminalImage.show(StringIO.new(stream.to_blob)) }
+            .to raise_error(TerminalImage::ImageTooLarge, /PNG scanlines exceed/)
+        end.not_to output.to_stdout
+      end
+    end
 
     context 'with Kitty' do
       include_context 'with direct Kitty'
@@ -459,7 +516,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       redirect['Location'] = '/redirected.png'
       allow(redirect).to receive(:read_body).and_yield(image + 'a')
       expect(http).to receive(:request).once.and_yield(redirect)
-      expect(TerminalImage).not_to receive(:render)
+      expect(TerminalImage).not_to receive(:encode)
 
       expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
@@ -475,7 +532,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'consumes the body and propagates the HTTP error when it is within the limit' do
         expect(response).to receive(:read_body).and_yield('Not Found')
-        expect(TerminalImage).not_to receive(:render)
+        expect(TerminalImage).not_to receive(:encode)
 
         expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPClientException) { |error|
           expect(error.response).to equal(response)
@@ -513,7 +570,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         it 'stops before fetching the next target or rendering' do
           expect(http).not_to receive(:request).with(have_attributes(path: '/image-65.png'))
-          expect(TerminalImage).not_to receive(:render)
+          expect(TerminalImage).not_to receive(:encode)
 
           expect { TerminalImage.encode_url(url) }.to raise_error(ArgumentError, 'Too many HTTP redirects')
         end
@@ -796,6 +853,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           .with([convert, '-version'], probe_timeout, err: %i[child out])
         expect(TerminalImage::PngConverter).to have_received(:pipe)
           .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif).twice
+      end
+
+      it 'uses the same terminal width for GIF conversion and ANSI row output' do
+        stub_command(magick)
+        expect(TerminalImage::AnsiEncoder).to receive(:terminal_width).once.and_return(30)
+        expected = TerminalImage::AnsiEncoder.encode(StringIO.new(png), width: 30)
+
+        expect { TerminalImage.show(gif) }.to output("#{expected}\n").to_stdout
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif).once
       end
 
       it 'retries a failed magick probe and caches the successful retry' do
