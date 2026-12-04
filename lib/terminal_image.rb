@@ -2,10 +2,10 @@
 
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
+require 'terminal_image/iterm2_encoder'
 require 'terminal_image/kitty_encoder'
 require 'terminal_image/png_converter'
 require 'terminal_image/url_download'
-require 'base64'
 require 'fastimage'
 require 'open3'
 require 'tempfile'
@@ -25,6 +25,7 @@ module TerminalImage
     def show(file, sixel: nil)
       with_image_encoder(file, sixel: sixel) do |encoder, *arguments|
         next show_ansi(file) if encoder == :encode_for_ansi
+        next Iterm2Encoder.show(file, $stdout) if encoder == :encode_for_iterm2
         next puts send(encoder, file, *arguments) unless encoder == :encode_for_kitty
 
         KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) }
@@ -77,22 +78,19 @@ module TerminalImage
       end
     end
 
-    def encode_for_iterm2(file)
-      width, height = FastImage.size(file)
-      raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
-
-      "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
-    end
+    def encode_for_iterm2(file) = Iterm2Encoder.encode(file)
 
     def encode_for_kitty(file) = KittyEncoder.encode(file)
 
     def encode_for_libsixel(file, converter)
-      output, error, status = File.open(file.path, 'rb') do |input|
-        Open3.capture3([converter, 'img2sixel'], stdin_data: input, binmode: true)
-      end
+      position = file.pos
+      file.rewind
+      output, error, status = Open3.capture3([converter, 'img2sixel'], stdin_data: file, binmode: true)
       return output if status.success? && !output.empty?
 
       raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
+    ensure
+      file.pos = position if position
     end
 
     def encode_for_ansi(file)
