@@ -7,6 +7,11 @@ module TerminalImage
     CHUNK_SIZE = 4096
     RAW_CHUNK_SIZE = CHUNK_SIZE / 4 * 3
 
+    def self.show(file, output)
+      each_frame(file) { |frame| output.write(frame) }
+      output.puts
+    end
+
     def self.encode(file)
       output = +''
       each_frame(file) { |frame| output << frame }

@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'open3'
-
 module TerminalImage
   module Renderer
     private
@@ -17,8 +15,8 @@ module TerminalImage
 
     def with_image_encoder(file, sixel:)
       return yield :encode_for_ansi if sixel == false
-      return yield :encode_for_iterm2 if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
       return yield :encode_for_kitty if sixel.nil? && kitty_png?(file)
+      return yield :encode_for_iterm2 if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
 
       converter = which('img2sixel')
       converter ? yield(:encode_for_libsixel, converter) : yield(:encode_for_ansi)
@@ -44,17 +42,9 @@ module TerminalImage
 
     def encode_for_kitty(file) = KittyEncoder.encode(file)
 
-    def encode_for_libsixel(file, converter, dimensions = nil)
-      position = file.pos
-      file.rewind
-      sizing = dimensions ? ['-S', '-w', dimensions[0].to_s, '-h', dimensions[1].to_s] : []
-      output, error, status = Open3.capture3([converter, 'img2sixel'], *sizing, stdin_data: file, binmode: true)
-      return output if status.success? && !output.empty?
+    def show_sixel(file, converter, *dimensions) = SixelEncoder.render(file, converter, $stdout, *dimensions)
 
-      raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
-    ensure
-      file.pos = position if position
-    end
+    def encode_for_libsixel(file, converter, *dimensions) = SixelEncoder.render(file, converter, nil, *dimensions)
 
     def encode_for_ansi(file, size = nil)
       width, height = ansi_bounds(size)
@@ -72,11 +62,22 @@ module TerminalImage
       type = FastImage.type(file)
       return file if type == :png
 
+      validate_raster(file, type)
       command, executable = image_magick_command
       raise UnsupportedFormat, unsupported_format_message(type) unless command
 
-      AnsiEncoder.ensure_within_pixel_limit(*FastImage.size(file))
-      PngConverter.convert(file, command: command, width: width, height: height, executable: executable)
+      PngConverter.convert(file, type: type, command: command, executable: executable, bounds: [width, height])
+    end
+
+    def validate_raster(file, type)
+      unless PngConverter::DECODERS.key?(type)
+        raise UnsupportedFormat, 'The ANSI fallback supports only PNG, JPEG, GIF, and WebP images'
+      end
+
+      width, height = FastImage.size(file)
+      raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+      AnsiEncoder.ensure_within_pixel_limit(width, height)
     end
 
     def image_magick_command
@@ -88,20 +89,20 @@ module TerminalImage
     end
 
     def unsupported_format_message(type)
-      "Install ImageMagick to show #{type || 'non-PNG'} images without iTerm2 or libsixel"
+      "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
     end
 
     def which(cmd)
       exts = ENV['PATHEXT'] ? ENV['PATHEXT'].split(';') : ['']
-      ENV['PATH'].to_s.split(File::PATH_SEPARATOR).each do |path|
-        exts.each do |ext|
-          exe = File.join(path, "#{cmd}#{ext}")
-          next unless executable_file?(exe)
+      candidates = path_entries.lazy.flat_map { |path| exts.lazy.map { |ext| File.join(path, "#{cmd}#{ext}") } }
+      candidates.find { |exe| executable_file?(exe) && (!block_given? || yield(exe)) }
+    end
 
-          return exe if !block_given? || yield(exe)
-        end
-      end
-      nil
+    def path_entries
+      path = ENV['PATH'] || (return [])
+      return [Dir.pwd] if path.empty?
+
+      path.split(File::PATH_SEPARATOR, -1).map { |entry| entry.empty? ? Dir.pwd : entry }
     end
 
     def executable_file?(path)

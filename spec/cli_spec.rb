@@ -142,6 +142,38 @@ RSpec.describe 'terminal_image command' do
     expect(stderr).to include('Could not determine image dimensions')
   end
 
+  it 'escapes control characters in ANSI fallback errors' do
+    Dir.mktmpdir do |directory|
+      File.symlink(Bundler.which('git'), File.join(directory, 'git'))
+      path = File.join(directory, 'truncated.png')
+      File.binwrite(path, File.binread(image, 33) + [0].pack('N') + "\e\n\x7F\x9B".b)
+      stdout, stderr, status = run_command(path, 'TERM_PROGRAM' => nil, 'PATH' => directory)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stdout).to be_empty
+      expect(stderr).to eq("terminal_image: Couldn't read 4 bytes from PNG chunk \\x1B\\x0A\\x7F\\x9B.\n")
+    end
+  end
+
+  it 'escapes invalid bytes and control characters in a UTF-8 error message' do
+    Dir.mktmpdir do |directory|
+      preload = File.join(directory, 'render_error.rb')
+      File.write(preload, <<~'RUBY')
+        require 'terminal_image'
+
+        def TerminalImage.show(*)
+          raise ArgumentError, "Invalid preview: café\xFF\xFE\u009B"
+        end
+      RUBY
+      rubyopt = [ENV['RUBYOPT'], "-r#{preload}"].compact.join(' ')
+      stdout, stderr, status = run_command(image, 'RUBYOPT' => rubyopt)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stdout).to be_empty
+      expect(stderr).to eq("terminal_image: Invalid preview: café\\xFF\\xFE\\x9B\n")
+    end
+  end
+
   it 'reports an error when Sixel cannot render an image' do
     stdout, stderr, status = run_command(__FILE__, 'TERM_PROGRAM' => nil)
 
