@@ -75,7 +75,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     it 'downloads the image before passing it to the renderer' do
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
         .ordered.and_yield(response).and_return(response)
-      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil).ordered do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil, size: nil).ordered do |file|
         expect(file.read).to eq(image)
       end
 
@@ -120,7 +120,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .ordered.and_yield(http)
       expect(Net::HTTP).to receive(:start)
         .with('direct.example', 443, nil, use_ssl: true, max_retries: 0).ordered.and_yield(http)
-      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil) do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil, size: nil) do |file|
         expect(file.read).to eq(image)
         'encoded'
       end
@@ -165,7 +165,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     it 'renders a complete fixed-length response' do
       response['Content-Length'] = image.bytesize.to_s
-      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil) do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil, size: nil) do |file|
         expect(file.read).to eq(image)
       end
 
@@ -896,7 +896,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         expect { TerminalImage.show(gif) }.to output("#{expected}\n").to_stdout
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif).once
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif).once
       end
 
       it 'retries a failed magick probe and caches the successful retry' do

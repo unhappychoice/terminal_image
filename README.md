@@ -60,7 +60,7 @@ To run the CLI directly from a checkout of `master`, run `bundle install` in the
 
 ```sh
 bundle exec exe/terminal_image --help
-bundle exec exe/terminal_image images/sample.png
+bundle exec exe/terminal_image --size 40x12 images/sample.png
 bundle exec exe/terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
@@ -89,11 +89,26 @@ If your application accepts untrusted URLs, use a downloader that enforces your 
 `show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
 Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
 
+### Preview dimensions
+
+Pass `--size COLSxROWS` on the command line or `size: [columns, rows]` to any of the
+four Ruby methods. Both limits must be positive integers. For example:
+
+```ruby
+File.open('screenshot.png', 'rb') { |file| TerminalImage.show(file, size: [40, 12]) }
+```
+
+Sized previews fit within both limits, preserve the aspect ratio to the nearest pixel,
+and only scale down. ANSI uses two image pixel rows per terminal row and also respects
+the detected terminal width. Native graphics use pixel dimensions reported by the terminal.
+If that information is unavailable, a sized preview uses ANSI with the format requirements
+described in [Fallback](#fallback).
+
 ## Kitty
 
 Kitty support is unreleased. Use the Git revision in [Installation](#installation) to enable it.
 
-PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The original PNG is sent inline without external tools.
+PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When `TERM_PROGRAM=iTerm.app`, iTerm2 rendering takes precedence even if all Kitty conditions are met.
 Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
 
