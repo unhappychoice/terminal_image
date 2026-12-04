@@ -9,8 +9,7 @@
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
 TerminalImage is a library to show images on terminals. 
-TerminalImage supports [iTerm2](https://iterm2.com/index.html) and terminals with [libsixel](https://github.com/saitoha/libsixel) installed. Support for [Kitty](#kitty) is unreleased.
-When none of these backends apply, images fall back to 24-bit ANSI colors (see [Fallback](#fallback)).
+TerminalImage supports [iTerm2](https://iterm2.com/index.html), sixel via [libsixel](https://github.com/saitoha/libsixel), and 24-bit ANSI colors (see [Fallback](#fallback)). Support for [Kitty](#kitty) is unreleased.
 
 ![](./images/example.png)
 
@@ -29,7 +28,7 @@ The pinned commit is from `master` and includes Kitty support.
 gem 'terminal_image', github: 'unhappychoice/terminal_image', ref: '0db6e50747a68a6e6afc01d62ca25e1848290e86'
 ```
 
-For Sixel output, install `libsixel`'s `img2sixel` command following https://github.com/saitoha/libsixel#install
+For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
 
 ## Usage
 
@@ -96,7 +95,12 @@ Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
 
 ## Fallback
 
-When iTerm2 and Kitty do not apply and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.
+All four methods accept a `sixel:` keyword. For a known destination, pass `sixel: false` to select ANSI
+or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
+When omitted or set to `nil`, the library tries iTerm2 when `TERM_PROGRAM` is `iTerm.app`, then Kitty
+for PNG images under the conditions above, then sixel if `img2sixel` is available, then ANSI.
+
+ANSI output uses 24-bit ("truecolor") colors.
 Each character cell is an upper half block (`▀`): the foreground color is one pixel and the background color is the pixel below it.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
 Transparent pixels keep the terminal's default background.

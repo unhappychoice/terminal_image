@@ -17,34 +17,37 @@ module TerminalImage
   class ConversionError < StandardError; end
 
   class << self
-    def show_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.show(file) }
+    def show_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| show(file, sixel: sixel) }
     end
 
-    def show(file)
-      puts render(file) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
+    def show(file, sixel: nil)
+      puts render(file, sixel: sixel) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
     end
 
-    def encode_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.encode(file) }
+    def encode_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| encode(file, sixel: sixel) }
     end
 
-    def encode(file)
-      render(file) { KittyEncoder.encode(file) }
+    def encode(file, sixel: nil)
+      render(file, sixel: sixel) { KittyEncoder.encode(file) }
     end
 
     private
 
-    def render(file)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
-        encode_for_iterm2(file)
-      elsif direct_kitty? && FastImage.type(file) == :png
-        yield
-      elsif which 'img2sixel'
-        encode_for_libsixel(file)
-      else
-        encode_for_ansi(file)
-      end
+    def render(file, sixel:)
+      return encode_for_ansi(file) if sixel == false
+      return encode_for_iterm2(file) if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+      return yield if sixel.nil? && kitty_png?(file)
+
+      converter = which('img2sixel')
+      return encode_for_libsixel(file, converter) if converter
+
+      encode_for_ansi(file)
+    end
+
+    def kitty_png?(file)
+      direct_kitty? && FastImage.type(file) == :png
     end
 
     def direct_kitty?
@@ -68,9 +71,9 @@ module TerminalImage
       "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:#{Base64.strict_encode64(file.read)}\a"
     end
 
-    def encode_for_libsixel(file)
+    def encode_for_libsixel(file, converter)
       output, error, status = File.open(file.path, 'rb') do |input|
-        Open3.capture3('img2sixel', stdin_data: input, binmode: true)
+        Open3.capture3([converter, 'img2sixel'], stdin_data: input, binmode: true)
       end
       return output if status.success? && !output.empty?
 
