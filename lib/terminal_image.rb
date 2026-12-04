@@ -109,13 +109,19 @@ module TerminalImage
 
     def which(cmd)
       exts = ENV['PATHEXT'] ? ENV['PATHEXT'].split(';') : ['']
-      ENV['PATH'].split(File::PATH_SEPARATOR).each do |path|
+      path_entries.each do |path|
+        path = Dir.pwd if path.empty?
         exts.each do |ext|
           exe = File.join(path, "#{cmd}#{ext}")
           return exe if File.executable?(exe) && !File.directory?(exe)
         end
       end
       nil
+    end
+
+    def path_entries
+      paths = ENV['PATH'].split(File::PATH_SEPARATOR, -1)
+      paths.empty? ? [''] : paths
     end
   end
 end
