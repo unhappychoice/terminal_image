@@ -18,6 +18,7 @@ module TerminalImage
   class UnsupportedFormat < UnsupportedTerminal; end
   class ConversionTimeout < UnsupportedFormat; end
   class ImageTooLarge < UnsupportedTerminal; end
+  class InvalidImage < UnsupportedFormat; end
   class ConversionError < StandardError; end
 
   class << self

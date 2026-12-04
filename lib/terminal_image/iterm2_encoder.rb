@@ -29,7 +29,7 @@ module TerminalImage
 
       def iterm2_header(file, dimensions)
         width, height = dimensions || FastImage.size(file)
-        raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
+        raise InvalidImage, 'Could not determine image dimensions' unless width && height
 
         "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:"
       end

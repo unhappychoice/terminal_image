@@ -478,7 +478,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it 'raises without writing a frame when the image dimensions cannot be determined' do
         expect do
           expect { TerminalImage.show(StringIO.new('invalid image')) }
-            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+            .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
         end.to output('').to_stdout
       end
 
@@ -870,7 +870,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it 'raises when the image dimensions cannot be determined' do
         File.open(__FILE__, 'rb') do |invalid_image|
           expect { TerminalImage.encode(invalid_image) }
-            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+            .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions') do |error|
+              expect(error).to be_a(TerminalImage::UnsupportedFormat)
+            end
         end
       end
     end

@@ -86,9 +86,16 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
-    it 'rejects unknown dimensions before emitting native output' do
+    it 'raises InvalidImage when an iTerm2 preview has unknown dimensions' do
       expect { TerminalImage.encode(StringIO.new('invalid image'), size: [1, 1]) }
-        .to raise_error(TerminalImage::UnsupportedFormat, /dimensions/)
+        .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
+    end
+
+    it 'writes nothing when an iTerm2 preview has unknown dimensions' do
+      expect do
+        expect { TerminalImage.show(StringIO.new('invalid image'), size: [1, 1]) }
+          .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
+      end.to output('').to_stdout
     end
   end
 end
