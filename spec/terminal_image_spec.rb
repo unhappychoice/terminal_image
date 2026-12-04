@@ -731,7 +731,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
           expect(TerminalImage.encode(gif)).to eq(expected)
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif).once
+            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'],
+                  conversion_timeout, input: gif).once
         end
 
         it 'raises UnsupportedFormat when both candidates fail validation' do
@@ -739,8 +740,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
           expect { TerminalImage.encode(gif) }
             .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
-          expect(Open3).to have_received(:capture2e).with(later_convert, '-version').once
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([later_convert, '-version'], probe_timeout, err: %i[child out]).once
           expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+            .with(anything, conversion_timeout, input: gif)
         end
       end
 
