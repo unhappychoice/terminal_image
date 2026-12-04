@@ -50,6 +50,8 @@ module TerminalImage
       end
 
       def write_body(response, file, http)
+        raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
+
         check_size(response.content_length.to_i)
         successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
