@@ -3,6 +3,7 @@
 require 'io/wait'
 require 'socket'
 require 'terminal_image'
+require 'stringio'
 
 RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   it 'has a version number' do
@@ -277,6 +278,73 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
+
+      it 'streams iTerm2 output when Kitty is also available' do
+        allow(ENV).to receive(:[]).with('TERM').and_return('xterm-kitty')
+        expect { TerminalImage.show(file) }.to output(expected).to_stdout
+      end
+
+      { true => 'sixel', false => 'ANSI' }.each do |sixel, backend|
+        it "prints #{backend} output when sixel is explicitly #{sixel}" do
+          encoded = File.open(file.path, 'rb') { |image| TerminalImage.encode(image, sixel: sixel) }
+          expect { TerminalImage.show(file, sixel: sixel) }.to output("#{encoded}\n").to_stdout
+        end
+      end
+
+      it 'preserves the original image bytes and file encodings when transcoding is enabled' do
+        path = 'spec/files/sample.png'
+        encodings = [Encoding::ISO_8859_1, Encoding::UTF_8]
+        File.open(path, 'r:ISO-8859-1:UTF-8') do |image|
+          encoded = TerminalImage.encode(image)
+          payload = encoded[/\A\e\]1337;[^:]+:([^\a]*)\a\z/, 1]
+          expect(Base64.strict_decode64(payload)).to eq(File.binread(path))
+          expect([image.external_encoding, image.internal_encoding]).to eq(encodings)
+
+          image.rewind
+          expect { TerminalImage.show(image) }.to output("#{encoded}\n").to_stdout
+          expect([image.external_encoding, image.internal_encoding]).to eq(encodings)
+        end
+      end
+
+      it 'raises without writing a frame when the image dimensions cannot be determined' do
+        expect do
+          expect { TerminalImage.show(StringIO.new('invalid image')) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end.to output('').to_stdout
+      end
+
+      it 'terminates a partial frame and propagates the image read error' do
+        input = StringIO.new('abc')
+        error = IOError.new('image read failed')
+        allow(FastImage).to receive(:size).with(input).and_return([1, 1])
+        allow(input).to receive(:read).and_wrap_original do |read, length|
+          raise error if input.eof?
+
+          read.call(length)
+        end
+
+        expect do
+          expect { TerminalImage.show(input) }.to raise_error(IOError) { |raised| expect(raised).to equal(error) }
+        end.to output("\e]1337;File=inline=1;width=1px;height=1px:YWJj\a\n").to_stdout
+      end
+
+      [0, 1, 2].each do |remainder|
+        it "streams a multi-chunk image with #{remainder} trailing Base64 input bytes" do
+          image = File.binread('spec/files/sample.png').ljust(150_000 + remainder, "\xff".b)
+          encoded = TerminalImage.encode(StringIO.new(image))
+          input = StringIO.new(image)
+          allow(input).to receive(:read).and_wrap_original do |read, length|
+            expect(length).to be_between(1, 64 * 1024)
+            if input.pos >= 64 * 1024 && !input.eof?
+              expect($stdout.string).to start_with("\e]1337;File=inline=1;")
+              expect($stdout.string.split(':', 2).last).not_to be_empty
+            end
+            read.call(length)
+          end
+
+          expect { TerminalImage.show(input) }.to output("#{encoded}\n").to_stdout
+        end
+      end
     end
 
     context 'with sixel' do
