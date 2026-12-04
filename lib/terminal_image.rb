@@ -3,74 +3,58 @@
 require 'terminal_image/version'
 require 'terminal_image/ansi_encoder'
 require 'terminal_image/kitty_encoder'
+require 'terminal_image/sixel_encoder'
 require 'terminal_image/png_converter'
 require 'terminal_image/url_download'
 require 'base64'
-require 'English'
 require 'fastimage'
 require 'tempfile'
 
 module TerminalImage
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
+  class ConversionTimeout < UnsupportedFormat; end
   class ImageTooLarge < UnsupportedTerminal; end
   class ConversionError < StandardError; end
 
   class << self
-    def show_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.show(file) }
+    def show_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| show(file, sixel: sixel) }
     end
 
-    def show(file)
-      render(file, $stdout) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
+    def show(file, sixel: nil)
+      render(file, $stdout, sixel: sixel) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
     end
 
-    def encode_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.encode(file) }
+    def encode_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| encode(file, sixel: sixel) }
     end
 
-    def encode(file)
-      render(file) { KittyEncoder.encode(file) }
+    def encode(file, sixel: nil)
+      render(file, sixel: sixel) { KittyEncoder.encode(file) }
     end
 
     private
 
-    def render(file, destination = nil)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
-        encoded = encode_for_iterm2(file)
-      elsif direct_kitty? && FastImage.type(file) == :png
-        encoded = yield
-      elsif (executable = which('img2sixel'))
-        return render_sixel(file, executable, destination)
-      else
-        encoded = encode_for_ansi(file)
-      end
+    def render(file, destination = nil, sixel:)
+      encoded = if iterm2?(sixel)
+                  encode_for_iterm2(file)
+                elsif sixel.nil? && kitty_png?(file)
+                  yield
+                elsif sixel != false && (converter = which('img2sixel'))
+                  return SixelEncoder.render(file, converter, destination)
+                else
+                  encode_for_ansi(file)
+                end
       destination ? destination.puts(encoded) : encoded
     end
 
-    def render_sixel(file, executable, destination)
-      Tempfile.create do |error|
-        result = IO.popen([[executable, 'img2sixel']], 'rb', in: file.path, err: error) do |output|
-          destination ? write_sixel(output, destination) : (output.read unless output.eof?)
-        end
-        unless (status = $CHILD_STATUS).success? && !result.nil?
-          raise ConversionError, "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
-        end
-
-        destination ? (destination.puts unless result) : result
-      end
+    def iterm2?(sixel)
+      sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
     end
 
-    def write_sixel(output, destination)
-      chunk = String.new
-      ends_with_newline = nil
-      until output.eof?
-        output.readpartial(16 * 1024, chunk)
-        destination.write(chunk)
-        destination.flush
-        ends_with_newline = chunk.end_with?("\n")
-      end
-      ends_with_newline
+    def kitty_png?(file)
+      direct_kitty? && FastImage.type(file) == :png
     end
 
     def direct_kitty?
@@ -112,10 +96,8 @@ module TerminalImage
 
     def image_magick_command
       PngConverter::COMMANDS.each do |name|
-        executable = which(name)
-        next unless executable
-
-        return [name, executable] if PngConverter.validated_image_magick?(name, executable)
+        executable = which(name) { |candidate| PngConverter.validated_image_magick?(name, candidate) }
+        return [name, executable] if executable
       end
       nil
     end
@@ -129,10 +111,16 @@ module TerminalImage
       ENV['PATH'].split(File::PATH_SEPARATOR).each do |path|
         exts.each do |ext|
           exe = File.join(path, "#{cmd}#{ext}")
-          return exe if File.executable?(exe) && !File.directory?(exe)
+          next unless executable_file?(exe)
+
+          return exe if !block_given? || yield(exe)
         end
       end
       nil
+    end
+
+    def executable_file?(path)
+      File.executable?(path) && !File.directory?(path)
     end
   end
 end
