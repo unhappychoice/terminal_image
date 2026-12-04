@@ -23,9 +23,14 @@ module TerminalImage
     end
 
     def show(file, sixel: nil)
-      return Iterm2Encoder.show(file, $stdout) if iterm2?(sixel)
+      with_image_encoder(file, sixel: sixel) do |encoder, *arguments|
+        next show_ansi(file) if encoder == :encode_for_ansi
+        next Iterm2Encoder.show(file, $stdout) if encoder == :encode_for_iterm2
+        next puts send(encoder, file, *arguments) unless encoder == :encode_for_kitty
 
-      puts render(file, sixel: sixel) { KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) } }
+        KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) }
+        puts
+      end
     end
 
     def encode_url(url, sixel: nil)
@@ -33,29 +38,31 @@ module TerminalImage
     end
 
     def encode(file, sixel: nil)
-      render(file, sixel: sixel) { KittyEncoder.encode(file) }
+      with_image_encoder(file, sixel: sixel) { |encoder, *arguments| send(encoder, file, *arguments) }
     end
 
     private
 
-    def render(file, sixel:)
-      return encode_for_ansi(file) if sixel == false
-      return Iterm2Encoder.encode(file) if iterm2?(sixel)
-      return yield if sixel.nil? && kitty_png?(file)
+    def with_image_encoder(file, sixel:)
+      return yield :encode_for_ansi if sixel == false
+      return yield :encode_for_iterm2 if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+      return yield :encode_for_kitty if sixel.nil? && kitty_png?(file)
 
       converter = which('img2sixel')
-      return encode_for_libsixel(file, converter) if converter
-
-      encode_for_ansi(file)
+      converter ? yield(:encode_for_libsixel, converter) : yield(:encode_for_ansi)
     end
 
-    def iterm2?(sixel)
-      sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+    def show_ansi(file)
+      width = AnsiEncoder.terminal_width
+      printed = false
+      AnsiEncoder.each_row(png_source(file, width), width: width) do |row|
+        puts row
+        printed = true
+      end
+      puts unless printed
     end
 
-    def kitty_png?(file)
-      direct_kitty? && FastImage.type(file) == :png
-    end
+    def kitty_png?(file) = direct_kitty? && FastImage.type(file) == :png
 
     def direct_kitty?
       ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
@@ -70,6 +77,10 @@ module TerminalImage
         yield file
       end
     end
+
+    def encode_for_iterm2(file) = Iterm2Encoder.encode(file)
+
+    def encode_for_kitty(file) = KittyEncoder.encode(file)
 
     def encode_for_libsixel(file, converter)
       position = file.pos
@@ -112,22 +123,15 @@ module TerminalImage
 
     def which(cmd)
       exts = ENV['PATHEXT'] ? ENV['PATHEXT'].split(';') : ['']
-      path_entries.each do |path|
-        exts.each do |ext|
-          exe = File.join(path, "#{cmd}#{ext}")
-          next unless executable_file?(exe)
-
-          return exe if !block_given? || yield(exe)
-        end
-      end
-      nil
+      candidates = path_entries.lazy.flat_map { |path| exts.lazy.map { |ext| File.join(path, "#{cmd}#{ext}") } }
+      candidates.find { |exe| executable_file?(exe) && (!block_given? || yield(exe)) }
     end
 
     def path_entries
-      paths = ENV['PATH'].split(File::PATH_SEPARATOR, -1)
-      return [Dir.pwd] if paths.empty?
+      path = ENV['PATH'] || (return [])
+      return [Dir.pwd] if path.empty?
 
-      paths.map { |path| path.empty? ? Dir.pwd : path }
+      path.split(File::PATH_SEPARATOR, -1).map { |entry| entry.empty? ? Dir.pwd : entry }
     end
 
     def executable_file?(path)

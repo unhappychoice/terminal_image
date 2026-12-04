@@ -23,6 +23,14 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     end
   end
 
+  it 'ignores a current-directory converter when PATH is unset' do
+    with_converters do
+      allow(ENV).to receive(:[]).with('PATH').and_return(nil)
+
+      expect(described_class.send(:which, 'img2sixel')).to be_nil
+    end
+  end
+
   it 'prefers a converter in a directory listed before the empty PATH entry' do
     with_converters do
       allow(ENV).to receive(:[]).with('PATH').and_return(['bin', ''].join(File::PATH_SEPARATOR))
