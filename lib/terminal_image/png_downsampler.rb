@@ -25,12 +25,12 @@ module TerminalImage
     def decode
       pixels = []
       next_row = 0
-      previous = nil
-      enum_for(:each_scanline).with_index do |line, y|
-        previous = unfilter(line, previous)
+      buffer = "\x00".b * (2 * @line_size)
+      enum_for(:each_scanline).with_index do |(source, source_offset), y|
+        offset = unfilter(buffer, source, source_offset, y)
         next unless y == @rows[next_row]
 
-        pixels.concat(decode_sample(previous))
+        pixels.concat(decode_sample(buffer, offset))
         next_row += 1
       end
       ChunkyPNG::Canvas.new(@columns.size, @rows.size, pixels)
@@ -49,47 +49,46 @@ module TerminalImage
 
     def consume_scanlines(buffer, remaining)
       count = [buffer.bytesize / @line_size, remaining].min
-      count.times { |index| yield buffer.byteslice(index * @line_size, @line_size) }
+      count.times { |index| yield buffer, index * @line_size }
       buffer.slice!(0, count * @line_size)
       count
     end
 
-    def unfilter(line, previous)
-      return line if line.getbyte(0) == ChunkyPNG::FILTER_NONE
-
-      # ChunkyPNG unfilters in place using offsets into a shared byte string.
-      bytes = previous ? previous + line : line
-      offset = previous ? @line_size : 0
-      decode_png_str_scanline(bytes, offset, previous && 0, @line_size - 1, @pixel_size)
-      bytes.byteslice(offset, @line_size)
+    def unfilter(buffer, source, source_offset, row)
+      # Alternate slots so ChunkyPNG can read the previous row in place.
+      offset = row.even? ? 0 : @line_size
+      previous = @line_size - offset unless row.zero?
+      buffer.bytesplice(offset, @line_size, source, source_offset, @line_size)
+      decode_png_str_scanline(buffer, offset, previous, @line_size - 1, @pixel_size)
+      offset
     end
 
-    def decode_sample(line)
+    def decode_sample(buffer, offset)
       bits = @header.depth
-      sample = bits < 8 ? sample_packed(line, bits) : sample_bytes(line)
+      sample = bits < 8 ? sample_packed(buffer, offset, bits) : sample_bytes(buffer, offset)
       sample << ChunkyPNG::EXTRA_BYTE if @header.color == ChunkyPNG::COLOR_TRUECOLOR
       pixels = send(@decoder, sample, 0, @columns.size, @palette)
       pixels.map! { |pixel| pixel == @transparent_color ? ChunkyPNG::Color::TRANSPARENT : pixel } if @transparent_color
       pixels
     end
 
-    def sample_bytes(line)
+    def sample_bytes(buffer, offset)
       @columns.each_with_object("\x00".b) do |x, sample|
-        sample << line.byteslice(1 + (x * @pixel_size), @pixel_size)
+        sample << buffer.byteslice(offset + 1 + (x * @pixel_size), @pixel_size)
       end
     end
 
-    def sample_packed(line, bits)
+    def sample_packed(buffer, offset, bits)
       sample = "\x00".b * scanline_size(@columns.size)
       @columns.each_with_index do |column, index|
-        write_packed_value(sample, index, bits, packed_value(line, column, bits))
+        write_packed_value(sample, index, bits, packed_value(buffer, offset, column, bits))
       end
       sample
     end
 
-    def packed_value(line, column, bits)
-      source, offset = (column * bits).divmod(8)
-      (line.getbyte(source + 1) >> (8 - bits - offset)) & ((1 << bits) - 1)
+    def packed_value(buffer, offset, column, bits)
+      source, bit_offset = (column * bits).divmod(8)
+      (buffer.getbyte(offset + source + 1) >> (8 - bits - bit_offset)) & ((1 << bits) - 1)
     end
 
     def write_packed_value(sample, index, bits, value)
