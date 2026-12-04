@@ -122,6 +122,18 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       expect { TerminalImage.public_send(method, url) }.to raise_error(IOError, 'download failed')
     end
 
+    it 'rejects partial content even when the body matches Content-Length' do
+      partial = Net::HTTPPartialContent.new('1.1', '206', 'Partial Content')
+      partial['Content-Range'] = "bytes 0-23/#{image.bytesize}"
+      partial['Content-Length'] = '24'
+      allow(partial).to receive(:read_body).and_yield(image.byteslice(0, 24))
+      allow(http).to receive(:request).and_yield(partial).and_return(partial)
+      expect(TerminalImage).not_to receive(:render)
+
+      expect { TerminalImage.public_send(method, url) }
+        .to raise_error(IOError, 'Image download returned HTTP 206 Partial Content')
+    end
+
     it 'rejects an oversized Content-Length before reading the body' do
       response['Content-Length'] = (image.bytesize + 1).to_s
       expect(response).not_to receive(:read_body)
