@@ -783,6 +783,38 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
     end
 
+    context 'with animated GIFs in the ANSI fallback' do
+      before do
+        skip 'ImageMagick is not installed' unless TerminalImage.send(:image_magick_command)
+
+        allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+        allow(TerminalImage).to receive(:which).and_call_original
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
+        allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(10)
+      end
+
+      it 'preserves the logical background and places the first frame at its offset' do
+        green = "\e[38;2;0;255;0m\e[48;2;0;255;0m"
+        red = "\e[38;2;255;0;0m\e[48;2;255;0;0m"
+        expect_gif_canvas('offset-opaque.gif', green + '▀' * 10, "#{green}▀▀▀▀#{red}▀▀#{green}▀▀▀▀")
+      end
+
+      it 'preserves transparency inside and outside the first frame' do
+        default_background = "\e[49m"
+        red = "\e[38;2;255;0;0m▀"
+        expect_gif_canvas('offset-transparent.gif', default_background + ' ' * 10,
+                          "#{default_background}    #{red}#{' ' * 5}")
+      end
+
+      def expect_gif_canvas(name, background_row, frame_row)
+        rows = [background_row, background_row, frame_row, background_row, background_row]
+
+        File.open("spec/files/#{name}", 'rb') do |gif|
+          expect(TerminalImage.encode(gif)).to eq(rows.map { |row| "#{row}\e[0m" }.join("\n"))
+        end
+      end
+    end
+
     context 'when the ANSI fallback cannot read the console size' do
       before do
         allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
@@ -805,6 +837,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
       let(:png) { File.binread('spec/files/sample.png') }
+      let(:gif_options) { %w[-[0] -background #ffffff -coalesce -sample 30x> png:-] }
       let(:probe_timeout) { TerminalImage::PngConverter::PROBE_TIMEOUT }
       let(:conversion_timeout) { TerminalImage::PngConverter::CONVERSION_TIMEOUT }
       let(:magick) { File.join(@command_directory, 'magick') }
@@ -853,7 +886,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage::PngConverter).not_to have_received(:pipe)
           .with([convert, '-version'], probe_timeout, err: %i[child out])
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif).twice
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif).twice
       end
 
       it 'uses the same terminal width for GIF conversion and ANSI row output' do
@@ -897,7 +930,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           expect(TerminalImage::PngConverter).to have_received(:pipe)
             .with([new_magick, '-version'], probe_timeout, err: %i[child out]).once
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif)
+            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif)
         end
       end
 
@@ -918,7 +951,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage::PngConverter).to have_received(:pipe)
           .with([executable, '-version'], probe_timeout, err: %i[child out]).once
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif)
+          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif)
       end
 
       it 'revalidates convert when its contents change at the same path' do
@@ -940,7 +973,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         stub_command(convert)
         TerminalImage.encode(gif)
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif)
+          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif)
       end
 
       context 'with two convert executables on PATH' do
@@ -961,7 +994,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
           expect(TerminalImage.encode(gif)).to eq(expected)
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'],
+            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options],
                   conversion_timeout, input: gif).once
         end
 
