@@ -3,6 +3,7 @@
 require 'io/wait'
 require 'socket'
 require 'terminal_image'
+require 'stringio'
 
 RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   it 'has a version number' do
@@ -153,6 +154,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
 
+    it 'renders a complete fixed-length response' do
+      response['Content-Length'] = image.bytesize.to_s
+      expect(TerminalImage).to receive(:render) do |file|
+        expect(file.read).to eq(image)
+        'encoded'
+      end
+      allow($stdout).to receive(:puts).with('encoded')
+
+      TerminalImage.public_send(method, url)
+    end
+
     it 'stops reading when chunks exceed the limit without a Content-Length' do
       response['Transfer-Encoding'] = 'chunked'
       allow(response).to receive(:read_body) do |&consume|
@@ -169,6 +181,31 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     it 'removes the temporary file when rendering fails' do
       allow(TerminalImage).to receive(:render).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
+    end
+  end
+
+  describe 'truncated fixed-length URL downloads' do
+    %i[show_url encode_url].each do |method|
+      it "raises a download error before rendering from #{method}" do
+        expect(TerminalImage).not_to receive(:render)
+
+        TCPServer.open('127.0.0.1', 0) do |server|
+          peer = Thread.new do
+            socket = server.accept
+            socket.each_line { |line| break if line == "\r\n" }
+            socket.write("HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nabc")
+          ensure
+            socket&.close
+          end
+          url = "http://127.0.0.1:#{server.addr[1]}/sample.png"
+
+          expect { TerminalImage.public_send(method, url) }
+            .to raise_error(EOFError, 'Incomplete image download: received 3 of 20 bytes')
+          peer.value
+        ensure
+          peer&.kill&.join
+        end
+      end
     end
   end
 
@@ -278,6 +315,76 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a\n" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
+
+      %w[TMUX STY].each do |key|
+        it "streams iTerm2 output when #{key} identifies a multiplexer in Kitty" do
+          allow(ENV).to receive(:[]).with('TERM').and_return('xterm-kitty')
+          allow(ENV).to receive(:[]).with(key).and_return('session')
+          expect { TerminalImage.show(file) }.to output(expected).to_stdout
+        end
+      end
+
+      { true => 'sixel', false => 'ANSI' }.each do |sixel, backend|
+        it "prints #{backend} output when sixel is explicitly #{sixel}" do
+          encoded = File.open(file.path, 'rb') { |image| TerminalImage.encode(image, sixel: sixel) }
+          expect { TerminalImage.show(file, sixel: sixel) }.to output("#{encoded}\n").to_stdout
+        end
+      end
+
+      it 'preserves the original image bytes and file encodings when transcoding is enabled' do
+        path = 'spec/files/sample.png'
+        encodings = [Encoding::ISO_8859_1, Encoding::UTF_8]
+        File.open(path, 'r:ISO-8859-1:UTF-8') do |image|
+          encoded = TerminalImage.encode(image)
+          payload = encoded[/\A\e\]1337;[^:]+:([^\a]*)\a\z/, 1]
+          expect(Base64.strict_decode64(payload)).to eq(File.binread(path))
+          expect([image.external_encoding, image.internal_encoding]).to eq(encodings)
+
+          image.rewind
+          expect { TerminalImage.show(image) }.to output("#{encoded}\n").to_stdout
+          expect([image.external_encoding, image.internal_encoding]).to eq(encodings)
+        end
+      end
+
+      it 'raises without writing a frame when the image dimensions cannot be determined' do
+        expect do
+          expect { TerminalImage.show(StringIO.new('invalid image')) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end.to output('').to_stdout
+      end
+
+      it 'terminates a partial frame and propagates the image read error' do
+        input = StringIO.new('abc')
+        error = IOError.new('image read failed')
+        allow(FastImage).to receive(:size).with(input).and_return([1, 1])
+        allow(input).to receive(:read).and_wrap_original do |read, length|
+          raise error if input.eof?
+
+          read.call(length)
+        end
+
+        expect do
+          expect { TerminalImage.show(input) }.to raise_error(IOError) { |raised| expect(raised).to equal(error) }
+        end.to output("\e]1337;File=inline=1;width=1px;height=1px:YWJj\a\n").to_stdout
+      end
+
+      [0, 1, 2].each do |remainder|
+        it "streams a multi-chunk image with #{remainder} trailing Base64 input bytes" do
+          image = File.binread('spec/files/sample.png').ljust(150_000 + remainder, "\xff".b)
+          encoded = TerminalImage.encode(StringIO.new(image))
+          input = StringIO.new(image)
+          allow(input).to receive(:read).and_wrap_original do |read, length|
+            expect(length).to be_between(1, 64 * 1024)
+            if input.pos >= 64 * 1024 && !input.eof?
+              expect($stdout.string).to start_with("\e]1337;File=inline=1;")
+              expect($stdout.string.split(':', 2).last).not_to be_empty
+            end
+            read.call(length)
+          end
+
+          expect { TerminalImage.show(input) }.to output("#{encoded}\n").to_stdout
+        end
+      end
     end
 
     context 'with sixel' do
@@ -327,6 +434,28 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq(image) }
 
       TerminalImage.encode_url(url)
+    end
+
+    context 'with an invalid redirect response' do
+      let(:response) { Net::HTTPFound.new('1.1', '302', 'Found') }
+
+      before do
+        expect(Net::HTTP).to receive(:start).once.and_yield(http)
+        expect(TerminalImage).not_to receive(:encode)
+      end
+
+      it 'propagates the HTTP error when the Location header is missing' do
+        expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPRetriableError) { |error|
+          expect(error.response).to equal(response)
+        }
+      end
+
+      it 'rejects a target with an unsupported URL scheme' do
+        response['Location'] = 'ftp://example.com/sample.png'
+
+        expect { TerminalImage.encode_url(url) }
+          .to raise_error(ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo')
+      end
     end
 
     it 'rejects an oversized redirect body before following the redirect' do
@@ -435,9 +564,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:fetch) { 'Not a iTerm' }
     end
 
-    it 'raises a conversion error from encode' do
+    it 'raises a conversion error from encode and restores the file position' do
+      @invalid_image.pos = 4
       expect { TerminalImage.encode(@invalid_image, sixel: true) }
         .to raise_error(TerminalImage::ConversionError, /img2sixel could not convert the image.*exit \d+/)
+      expect(@invalid_image.pos).to eq(4)
     end
 
     it 'raises a conversion error from show without printing' do
@@ -518,6 +649,22 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it { expect(TerminalImage.encode(file)).to eq(expected) }
       it { expect(TerminalImage.encode(file, sixel: true)).to eq(expected) }
 
+      it 'encodes an unlinked file from the beginning' do
+        local_encoding = TerminalImage.encode(file)
+        expect(local_encoding).not_to be_empty
+
+        Tempfile.create('image') do |image|
+          image.binmode
+          image.write(File.binread(file.path))
+          image.flush
+          File.unlink(image.path)
+          position = image.pos
+
+          expect(TerminalImage.encode(image)).to eq(local_encoding)
+          expect(image.pos).to eq(position)
+        end
+      end
+
       it 'raises a conversion error when img2sixel exits successfully without output' do
         converter = '/usr/bin/img2sixel'
         allow(TerminalImage).to receive(:which).with('img2sixel').and_return(converter)
@@ -550,12 +697,30 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           .to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
-      it 'reports an incomplete PNG chunk in the ANSI fallback' do
-        png = ChunkyPNG::Image.new(1, 1).to_blob
-        truncated = StringIO.new(png.byteslice(0, png.bytesize - 1))
+      it 'matches binary-mode ANSI output while preserving the input encodings' do
+        path = 'spec/files/sample.png'
+        expected = File.open(path, 'rb') { |input| TerminalImage.encode(input) }
 
-        expect { TerminalImage.encode(truncated) }
-          .to raise_error(ChunkyPNG::ExpectationFailed, "Couldn't read 4 bytes from PNG chunk IEND.")
+        File.open(path, 'r:ISO-8859-1:UTF-8') do |input|
+          expect(TerminalImage.encode(input)).to eq(expected)
+          expect([input.external_encoding, input.internal_encoding]).to eq([Encoding::ISO_8859_1, Encoding::UTF_8])
+        end
+      end
+
+      it 'reports an incomplete PNG chunk while preserving the input encodings' do
+        png = ChunkyPNG::Image.new(1, 1).to_blob
+
+        Tempfile.create do |truncated|
+          truncated.binmode
+          truncated.write(png.byteslice(0, png.bytesize - 1))
+          truncated.flush
+
+          File.open(truncated.path, 'r:ISO-8859-1:UTF-8') do |input|
+            expect { TerminalImage.encode(input) }
+              .to raise_error(ChunkyPNG::ExpectationFailed, "Couldn't read 4 bytes from PNG chunk IEND.")
+            expect([input.external_encoding, input.internal_encoding]).to eq([Encoding::ISO_8859_1, Encoding::UTF_8])
+          end
+        end
       end
 
       it 'raises for other formats when ImageMagick is not installed' do
