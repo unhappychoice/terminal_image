@@ -6,6 +6,8 @@ require 'terminal_image'
 require 'stringio'
 
 RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
+  let(:download_http) { TerminalImage::URLDownload.const_get(:HTTP) }
+
   it 'has a version number' do
     expect(TerminalImage::VERSION).not_to be nil
   end
@@ -45,7 +47,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:[]).and_call_original
       allow(ENV).to receive(:[]).with('http_proxy').and_return('')
       allow(ENV).to receive(:[]).with('https_proxy').and_return('')
-      allow(Net::HTTP).to receive(:start).with('example.com', 80, nil, use_ssl: false, max_retries: 0).and_yield(http)
+      allow(download_http).to receive(:start)
+        .with('example.com', 80, nil, use_ssl: false, max_retries: 0, download_deadline: a_kind_of(Numeric))
+        .and_yield(http)
       allow(http).to receive(:finish)
       allow(http).to receive(:request).and_yield(response).and_return(response)
       allow(response).to receive(:read_body)
@@ -82,8 +86,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       TerminalImage.public_send(method, url)
     end
 
+    it 'accepts a preview size and a download deadline together' do
+      expect(TerminalImage::URLDownload).to receive(:write).with(url, an_instance_of(File), timeout: 5).and_call_original
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: false, size: [40, 12])
+
+      TerminalImage.public_send(method, url, sixel: false, size: [40, 12], download_timeout: 5)
+    end
+
     it 'rejects a malformed URL before connecting' do
-      expect(Net::HTTP).not_to receive(:start)
+      expect(download_http).not_to receive(:start)
 
       expect { TerminalImage.public_send(method, 'https://example.com/invalid path.png') }
         .to raise_error(URI::InvalidURIError)
@@ -115,11 +126,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(redirect).to receive(:read_body)
       allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
 
-      expect(Net::HTTP).to receive(:start)
-        .with('proxied.example', 443, 'proxy.example', 8080, 'user', 'pass', use_ssl: true, max_retries: 0)
+      expect(download_http).to receive(:start)
+        .with('proxied.example', 443, 'proxy.example', 8080, 'user', 'pass',
+              use_ssl: true, max_retries: 0, download_deadline: a_kind_of(Numeric))
         .ordered.and_yield(http)
-      expect(Net::HTTP).to receive(:start)
-        .with('direct.example', 443, nil, use_ssl: true, max_retries: 0).ordered.and_yield(http)
+      expect(download_http).to receive(:start)
+        .with('direct.example', 443, nil, use_ssl: true, max_retries: 0, download_deadline: a_kind_of(Numeric))
+        .ordered.and_yield(http)
       expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil, size: nil) do |file|
         expect(file.read).to eq(image)
       end
@@ -131,7 +144,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:[]).with('https_proxy').and_return('https://proxy.example:8080')
       allow(ENV).to receive(:[]).with('no_proxy').and_return('')
       allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
-      expect(Net::HTTP).not_to receive(:start)
+      expect(download_http).not_to receive(:start)
 
       expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
         .to raise_error(ArgumentError, 'Expected an HTTP proxy URL')
@@ -208,7 +221,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           socket&.close
         end
 
-        TerminalImage::URLDownload.write('http://proxied.example/sample.png', StringIO.new)
+        TerminalImage::URLDownload.write('http://proxied.example/sample.png', StringIO.new, timeout: 5)
 
         expect(peer.value).to include("Proxy-Authorization: Basic #{['user+:p@ss+'].pack('m0')}\r\n")
       ensure
@@ -258,7 +271,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     { show_url: :show, encode_url: :encode }.each do |method, render_method|
       it "closes the connection and preserves ImageTooLarge from #{method}" do
         stub_const('TerminalImage::URLDownload::MAX_BYTES', 3)
-        allow(Net::HTTP).to receive(:start).and_wrap_original do |start, *arguments, **options, &block|
+        allow(download_http).to receive(:start).and_wrap_original do |start, *arguments, **options, &block|
           start.call(*arguments, **options, read_timeout: 0.5, &block)
         end
         expect(TerminalImage).not_to receive(render_method)
@@ -584,7 +597,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     include_examples 'a bounded URL renderer', :encode_url, :encode
 
     it 'rejects URL userinfo before connecting' do
-      expect(Net::HTTP).not_to receive(:start)
+      expect(download_http).not_to receive(:start)
 
       expect { TerminalImage.encode_url('http://user@example.com/sample.png') }
         .to raise_error(ArgumentError, /without userinfo/)
@@ -594,7 +607,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = url
       allow(redirect).to receive(:read_body)
-      expect(Net::HTTP).to receive(:start).with('example.com', 443, nil, use_ssl: true, max_retries: 0).and_yield(http)
+      expect(download_http).to receive(:start)
+        .with('example.com', 443, nil, use_ssl: true, max_retries: 0, download_deadline: a_kind_of(Numeric))
+        .and_yield(http)
       expect(http).to receive(:request).once.and_yield(redirect).and_return(redirect)
 
       expect { TerminalImage.encode_url('https://example.com/sample.png') }
@@ -607,9 +622,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(redirect).to receive(:read_body).and_yield('Redirect body')
       allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
       allow(response).to receive(:read_body).and_yield(image)
-      allow(TerminalImage::URLDownload).to receive(:write).and_wrap_original do |write, url, file|
+      allow(TerminalImage::URLDownload).to receive(:write).and_wrap_original do |write, url, file, timeout:|
+        expect(timeout).to eq(30)
         expect(file).to receive(:write).with(image).once.and_call_original
-        write.call(url, file)
+        write.call(url, file, timeout: timeout)
       end
       expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq(image) }
 
@@ -620,7 +636,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:response) { Net::HTTPFound.new('1.1', '302', 'Found') }
 
       before do
-        expect(Net::HTTP).to receive(:start).once.and_yield(http)
+        expect(download_http).to receive(:start).once.and_yield(http)
         expect(TerminalImage).not_to receive(:encode)
       end
 
