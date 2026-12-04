@@ -13,12 +13,12 @@ a temporary file, then rewind it and pass it to the same local methods.
 `show` and `show_url` write to stdout. `encode` and `encode_url` return the
 encoded string. The CLI reports errors on stderr and exits with status 1.
 
-The renderer selects the first applicable backend in this order:
+With the default `sixel: nil`, the renderer selects the first applicable backend in this order:
 
 | Backend | Selected when | Where to read |
 | --- | --- | --- |
-| iTerm2 | `TERM_PROGRAM` is `iTerm.app` | [`TerminalImage`](../lib/terminal_image.rb) reads the image dimensions and builds the inline Base64 sequence. |
 | Kitty | The image is a PNG, `TERM` is `xterm-kitty`, and `TMUX` and `STY` are unset or empty | [`KittyEncoder`](../lib/terminal_image/kitty_encoder.rb) emits Base64 frames. `show` writes each frame as it is generated, while `encode` collects the frames into a string. |
+| iTerm2 | `TERM_PROGRAM` is `iTerm.app` | [`TerminalImage`](../lib/terminal_image.rb) reads the image dimensions and builds the inline Base64 sequence. |
 | Sixel | `img2sixel` is executable on `PATH` | [`TerminalImage`](../lib/terminal_image.rb) passes the file to `img2sixel` on stdin and captures its output. |
 | ANSI | None of the preceding checks match | [`AnsiEncoder`](../lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](../lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
 

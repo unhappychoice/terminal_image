@@ -14,6 +14,13 @@ RSpec.describe 'terminal_image command' do
     Open3.capture3(terminal_env.merge(env), RbConfig.ruby, executable, *args)
   end
 
+  it 'packages and registers the command as a gem executable' do
+    gemspec = Gem::Specification.load(File.expand_path('../terminal_image.gemspec', __dir__))
+
+    expect(gemspec.executables).to include('terminal_image')
+    expect(gemspec.files).to include(File.join(gemspec.bindir, 'terminal_image'))
+  end
+
   it 'prints help to stdout and exits successfully' do
     stdout, stderr, status = run_command('--help')
 
@@ -47,6 +54,18 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'renders a local PNG with a non-UTF-8 filename under a UTF-8 locale', if: RUBY_PLATFORM.include?('linux') do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "preview\xff.png".b)
+      File.binwrite(path, File.binread(image))
+      stdout, stderr, status = run_command(path, 'LC_ALL' => 'C.UTF-8')
+
+      expect(stderr).to be_empty
+      expect(status).to be_success
+      expect(stdout).to start_with("\e]1337;File=inline=1;")
+    end
+  end
+
   it 'renders a local PNG through Kitty when requested' do
     stdout, stderr, status = run_command(image, 'TERM_PROGRAM' => nil, 'TERM' => 'xterm-kitty')
 
@@ -69,7 +88,7 @@ RSpec.describe 'terminal_image command' do
       end
 
       begin
-        stdout, stderr, status = run_command("http://127.0.0.1:#{server.addr[1]}/sample.png")
+        stdout, stderr, status = run_command("HtTp://127.0.0.1:#{server.addr[1]}/sample.png")
         expect(status).to be_success
         expect(stdout).to start_with("\e]1337;File=inline=1;")
         expect(stderr).to be_empty
@@ -84,7 +103,8 @@ RSpec.describe 'terminal_image command' do
     %w[first.png second.png] => /expected exactly one path or URL/,
     ['--unknown'] => /invalid option/,
     ['missing-image.png'] => /Not a regular file/,
-    ['https://example.com/invalid path.png'] => /bad URI/
+    ['https://example.com/invalid path.png'] => /bad URI/,
+    ['hTtPs://example.com/invalid path.png'] => /bad URI/
   }.each do |args, message|
     it "reports an error for #{args.inspect}" do
       stdout, stderr, status = run_command(*args)
