@@ -4,16 +4,15 @@ require 'socket'
 require 'terminal_image'
 
 RSpec.describe 'URL download deadlines' do
-  def with_slow_response
+  def with_slow_response(redirect:)
     TCPServer.open('127.0.0.1', 0) do |server|
       worker = Thread.new do
-        socket = server.accept
-        begin
-          socket.each_line { |line| break if line == "\r\n" }
-          send_chunks(socket)
-        ensure
-          socket.close
+        if redirect
+          respond(server) do |socket|
+            socket.write("HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\n\r\n")
+          end
         end
+        respond(server) { |socket| send_chunks(socket) }
       end
 
       begin
@@ -22,6 +21,14 @@ RSpec.describe 'URL download deadlines' do
         worker.kill.join
       end
     end
+  end
+
+  def respond(server)
+    socket = server.accept
+    socket.each_line { |line| break if line == "\r\n" }
+    yield socket
+  ensure
+    socket&.close
   end
 
   def send_chunks(socket)
@@ -44,8 +51,8 @@ RSpec.describe 'URL download deadlines' do
         end
         expect(TerminalImage).not_to receive(renderer)
 
-        with_slow_response do |url, worker|
-          expect { TerminalImage.public_send(method, url, download_timeout: 0.5) }
+        with_slow_response(redirect: method == :encode_url) do |url, worker|
+          expect { TerminalImage.public_send(method, url, sixel: false, download_timeout: 0.5) }
             .to raise_error(Timeout::Error)
           expect(worker.join(2)).to eq(worker)
           expect(worker.value).to be(true)

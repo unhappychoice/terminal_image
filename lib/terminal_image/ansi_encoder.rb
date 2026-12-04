@@ -2,8 +2,8 @@
 
 require 'chunky_png'
 require 'io/console'
-require 'stringio'
 require 'terminal_image/bounded_png_datastream'
+require 'terminal_image/png_downsampler'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -15,14 +15,13 @@ module TerminalImage
     DEFAULT_WIDTH = 80
     MIN_VISIBLE_ALPHA = 128
     MAX_PIXELS = 50_000_000
-    PNG_TEXT_CHUNKS = %w[tEXt zTXt iTXt].freeze
 
     class << self
       def encode(file, width: terminal_width)
         ensure_within_pixel_limit(*png_dimensions(file))
-        stream = BoundedPngDatastream.from_io(png_without_text(file))
-        image = fit_to_width(ChunkyPNG::Image.from_datastream(stream), width)
-        encode_rows(image)
+        file.rewind
+        stream = BoundedPngDatastream.from_io(file)
+        encode_rows(decode(stream, width))
       end
 
       def terminal_width
@@ -37,33 +36,14 @@ module TerminalImage
 
       private
 
-      def png_without_text(file)
-        file.rewind
-        file.set_encoding(Encoding::BINARY)
-        ChunkyPNG::Datastream.verify_signature!(file)
-        png = StringIO.new(''.b)
-        png.write(ChunkyPNG::Datastream::SIGNATURE)
-        copy_png_chunks(file, png)
-        png.rewind
-        png
-      end
+      def decode(stream, width)
+        header = stream.header_chunk
+        return ChunkyPNG::Image.from_datastream(stream) if header.width <= width
 
-      def copy_png_chunks(file, png)
-        loop do
-          header = ChunkyPNG::Chunk.read_bytes(file, 8)
-          length, type = header.unpack('Na4')
-          copy_png_chunk(file, png, header, length + 4, type)
-          break if type == 'IEND'
-        end
-      end
+        height = [(header.height * width / header.width.to_f).round, 1].max
+        return PngDownsampler.new(stream, width, height).decode if PngDownsampler.supports?(header, width)
 
-      def copy_png_chunk(file, png, header, size, type)
-        return file.seek(size, IO::SEEK_CUR) if PNG_TEXT_CHUNKS.include?(type)
-
-        png.write(header)
-        return if IO.copy_stream(file, png, size) == size
-
-        raise ChunkyPNG::ExpectationFailed, "Couldn't read #{size} bytes from PNG chunk #{type}."
+        ChunkyPNG::Image.from_datastream(stream).resample_nearest_neighbor!(width, height)
       end
 
       def png_dimensions(file)
@@ -75,13 +55,6 @@ module TerminalImage
         IO.console&.winsize&.last
       rescue SystemCallError
         nil
-      end
-
-      def fit_to_width(image, width)
-        return image if image.width <= width
-
-        height = [(image.height * width / image.width.to_f).round, 1].max
-        image.resample_nearest_neighbor(width, height)
       end
 
       def encode_rows(image)
