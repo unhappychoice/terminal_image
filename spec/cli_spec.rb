@@ -11,7 +11,9 @@ RSpec.describe 'terminal_image command' do
 
   def run_command(*args, **env)
     terminal_env = { 'TERM_PROGRAM' => 'iTerm.app', 'TERM' => 'xterm', 'TMUX' => nil, 'STY' => nil }
-    Open3.capture3(terminal_env.merge(env), RbConfig.ruby, executable, *args)
+    # A new session keeps IO.console from opening the parent terminal.
+    Open3.capture3(terminal_env.merge(env), RbConfig.ruby, '-e', 'Process.setsid; exec(*ARGV)', '--',
+                   RbConfig.ruby, executable, *args)
   end
 
   def run_ansi_command(*args, **env)
