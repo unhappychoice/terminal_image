@@ -705,6 +705,20 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
 
+      it 'preserves image bytes and IO encoding when transcoding is enabled' do
+        path = 'spec/files/sample.png'
+        File.open(path, 'rb') { |image| expect(TerminalImage.encode(image)).to eq(expected) }
+
+        File.open(path, 'r:ISO-8859-1:UTF-8') do |image|
+          output = TerminalImage.encode(image)
+          payload = output[/\A\e\]1337;[^:]+:([^\a]*)\a\z/, 1]
+
+          expect(Base64.strict_decode64(payload)).to eq(File.binread(path))
+          expect(output).to eq(expected)
+          expect([image.external_encoding, image.internal_encoding]).to eq([Encoding::ISO_8859_1, Encoding::UTF_8])
+        end
+      end
+
       it 'uses sixel for an explicitly selected destination' do
         expect(TerminalImage.encode(file, sixel: true)).to start_with("\eP")
       end
