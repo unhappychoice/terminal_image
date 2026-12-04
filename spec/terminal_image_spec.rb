@@ -15,6 +15,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   end
 
   shared_context 'with direct Kitty' do
+    let(:sixel_converter) { '/usr/bin/img2sixel' }
     let(:png_path) { 'spec/files/sample.png' }
     let(:kitty_encoding) { File.open(png_path, 'rb') { |image| TerminalImage::KittyEncoder.encode(image) } }
 
@@ -22,7 +23,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
       allow(ENV).to receive(:[]).with('TERM').and_return('xterm-kitty')
-      allow(TerminalImage).to receive(:which).with('img2sixel').and_return('/usr/bin/img2sixel')
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(sixel_converter)
     end
   end
 
@@ -70,6 +71,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   end
 
   shared_examples 'a bounded URL renderer' do |method, render_method|
+    it 'downloads the image before passing it to the renderer' do
+      expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+        .ordered.and_yield(response).and_return(response)
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil).ordered do |file|
+        expect(file.read).to eq(image)
+      end
+
+      TerminalImage.public_send(method, url)
+    end
+
     it 'rejects a malformed URL before connecting' do
       expect(Net::HTTP).not_to receive(:start)
 
@@ -108,7 +119,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .ordered.and_yield(http)
       expect(Net::HTTP).to receive(:start)
         .with('direct.example', 443, nil, use_ssl: true, max_retries: 0).ordered.and_yield(http)
-      expect(TerminalImage).to receive(render_method) do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil) do |file|
         expect(file.read).to eq(image)
         'encoded'
       end
@@ -131,6 +142,18 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       expect { TerminalImage.public_send(method, url) }.to raise_error(IOError, 'download failed')
     end
 
+    it 'rejects partial content even when the body matches Content-Length' do
+      partial = Net::HTTPPartialContent.new('1.1', '206', 'Partial Content')
+      partial['Content-Range'] = "bytes 0-23/#{image.bytesize}"
+      partial['Content-Length'] = '24'
+      allow(partial).to receive(:read_body).and_yield(image.byteslice(0, 24))
+      allow(http).to receive(:request).and_yield(partial).and_return(partial)
+      expect(TerminalImage).not_to receive(render_method)
+
+      expect { TerminalImage.public_send(method, url) }
+        .to raise_error(IOError, 'Image download returned HTTP 206 Partial Content')
+    end
+
     it 'rejects an oversized Content-Length before reading the body' do
       response['Content-Length'] = (image.bytesize + 1).to_s
       expect(response).not_to receive(:read_body)
@@ -148,13 +171,26 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
       expect(TerminalImage).not_to receive(render_method)
 
-      expect { TerminalImage.public_send(method, url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+      expect { TerminalImage.public_send(method, url, sixel: true) }
+        .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
     end
 
     it 'removes the temporary file when rendering fails' do
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app')
       allow(FastImage).to receive(:size).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
+    end
+  end
+
+  shared_context 'with ANSI selected and a sixel converter available' do
+    let(:ansi_output) do
+      File.open('spec/files/sample.png', 'rb') { |image| TerminalImage::AnsiEncoder.encode(image, width: 30) }
+    end
+
+    before do
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('Not a iTerm')
+      allow(TerminalImage).to receive(:which).with('img2sixel').and_return('/usr/bin/img2sixel')
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(30)
     end
   end
 
@@ -214,15 +250,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     context 'with sixel' do
-      before do
-        allow(ENV).to receive(:fetch) { 'Not a iTerm' }
-        allow(TerminalImage).to receive(:which) { true }
-      end
+      before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       it 'matches sixel output from the local image' do
         local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
         expect(local_encoding).not_to be_empty
-        expect { TerminalImage.show_url(url) }.to output("#{local_encoding}\n").to_stdout
+        expect { TerminalImage.show_url(url, sixel: true) }.to output("#{local_encoding}\n").to_stdout
       end
+    end
+
+    context 'with ANSI selected' do
+      include_context 'with ANSI selected and a sixel converter available'
+      it { expect { TerminalImage.show_url(url, sixel: false) }.to output("#{ansi_output}\n").to_stdout }
     end
   end
 
@@ -272,6 +310,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       include_context 'with direct Kitty'
       it { expect { TerminalImage.show(file) }.to output("#{kitty_encoding}\n").to_stdout }
 
+      it 'prints sixel for an explicit sixel destination' do
+        expect(TerminalImage).to receive(:encode_for_libsixel).with(file, sixel_converter).and_return('sixel output')
+        expect { TerminalImage.show(file, sixel: true) }.to output("sixel output\n").to_stdout
+      end
+
       [6144, 6145].each do |size|
         it "streams #{size} bytes with the same output as encode" do
           png = File.binread(png_path).ljust(size, "\xFF".b)
@@ -297,11 +340,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'with sixel' do
       let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\\n" }
-      before do
-        allow(ENV).to receive(:fetch) { 'Not a iTerm' }
-        allow(TerminalImage).to receive(:which) { true }
-      end
+      before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
+    end
+
+    context 'with ANSI selected' do
+      include_context 'with ANSI selected and a sixel converter available'
+      it { expect { TerminalImage.show(file, sixel: false) }.to output("#{ansi_output}\n").to_stdout }
     end
   end
 
@@ -363,7 +408,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'consumes the body and propagates the HTTP error when it is within the limit' do
         expect(response).to receive(:read_body).and_yield('Not Found')
-        expect(TerminalImage).not_to receive(:render)
+        expect(TerminalImage).not_to receive(:encode)
 
         expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPClientException) { |error|
           expect(error.response).to equal(response)
@@ -421,12 +466,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'with sixel' do
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      before { allow(TerminalImage).to receive(:which) { true } }
       it 'matches sixel output from the local image' do
         local_encoding = File.open('spec/files/sample.png', 'rb') { |file| TerminalImage.encode(file) }
         expect(local_encoding).not_to be_empty
-        expect(TerminalImage.encode_url(url)).to eq(local_encoding)
+        expect(TerminalImage.encode_url(url, sixel: true)).to eq(local_encoding)
       end
+    end
+
+    context 'with ANSI selected' do
+      include_context 'with ANSI selected and a sixel converter available'
+      it { expect(TerminalImage.encode_url(url, sixel: false)).to eq(ansi_output) }
     end
   end
 
@@ -442,11 +491,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     before do
       allow(ENV).to receive(:fetch) { 'Not a iTerm' }
-      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(true)
     end
 
     it 'raises a conversion error from encode' do
-      expect { TerminalImage.encode(@invalid_image) }
+      expect { TerminalImage.encode(@invalid_image, sixel: true) }
         .to raise_error(TerminalImage::ConversionError, /img2sixel could not convert the image.*exit \d+/)
     end
 
@@ -468,9 +516,19 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file)).to eq(kitty_encoding)
       end
 
+      it 'selects sixel for an explicit sixel destination' do
+        expect(TerminalImage).to receive(:encode_for_libsixel).with(file, sixel_converter).and_return('sixel output')
+        expect(TerminalImage.encode(file, sixel: true)).to eq('sixel output')
+      end
+
+      it 'selects ANSI for an explicit ANSI destination' do
+        expect(TerminalImage).not_to receive(:which)
+        expect(TerminalImage.encode(file, sixel: false)).to eq(TerminalImage::AnsiEncoder.encode(file))
+      end
+
       it 'keeps Sixel available for non-PNG files' do
         File.open('spec/files/sample.gif', 'rb') do |gif|
-          expect(TerminalImage).to receive(:encode_for_libsixel).with(gif).and_return('sixel output')
+          expect(TerminalImage).to receive(:encode_for_libsixel).with(gif, sixel_converter).and_return('sixel output')
           expect(TerminalImage.encode(gif)).to eq('sixel output')
         end
       end
@@ -478,7 +536,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       %w[TMUX STY].each do |key|
         it "keeps Sixel available when #{key} identifies a multiplexer" do
           allow(ENV).to receive(:[]).with(key).and_return('session')
-          expect(TerminalImage.encode(file)).to start_with("\eP")
+          expect(TerminalImage).to receive(:encode_for_libsixel).with(file, sixel_converter).and_return('sixel output')
+          expect(TerminalImage.encode(file)).to eq('sixel output')
         end
       end
 
@@ -494,6 +553,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
 
+      it 'uses sixel for an explicitly selected destination' do
+        expect(TerminalImage.encode(file, sixel: true)).to start_with("\eP")
+      end
+
       it 'raises when the image dimensions cannot be determined' do
         File.open(__FILE__, 'rb') do |invalid_image|
           expect { TerminalImage.encode(invalid_image) }
@@ -505,18 +568,25 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with sixel' do
       let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\" }
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      before { allow(TerminalImage).to receive(:which) { true } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+      it { expect(TerminalImage.encode(file, sixel: true)).to eq(expected) }
 
       it 'raises a conversion error when img2sixel exits successfully without output' do
+        converter = '/usr/bin/img2sixel'
+        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(converter)
         status = instance_double(Process::Status, success?: true, to_s: 'exit 0')
-        allow(Open3).to receive(:capture3).with('img2sixel', stdin_data: kind_of(File), binmode: true)
+        allow(Open3).to receive(:capture3).with([converter, 'img2sixel'], stdin_data: kind_of(File), binmode: true)
           .and_return(['', 'no Sixel data produced', status])
 
         expect { TerminalImage.encode(file) }
           .to raise_error(TerminalImage::ConversionError,
                           'img2sixel could not convert the image (exit 0): no Sixel data produced')
       end
+    end
+
+    context 'with ANSI selected' do
+      include_context 'with ANSI selected and a sixel converter available'
+      it { expect(TerminalImage.encode(file, sixel: false)).to eq(ansi_output) }
     end
 
     context 'without iTerm2 and libsixel' do
@@ -528,6 +598,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
       end
 
+      it 'falls back to ANSI when the destination supports sixel but the converter is missing' do
+        expect(TerminalImage.encode(file, sixel: true))
+          .to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
+      end
+
       it 'reports an incomplete PNG chunk in the ANSI fallback' do
         png = ChunkyPNG::Image.new(1, 1).to_blob
         truncated = StringIO.new(png.byteslice(0, png.bytesize - 1))
@@ -537,6 +612,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
 
       it 'raises for other formats when ImageMagick is not installed' do
+        allow(ENV).to receive(:[]).with('PATH').and_return('')
         expect { TerminalImage.encode(File.open('spec/files/sample.gif')) }
           .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
       end
@@ -568,6 +644,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
       let(:png) { File.binread('spec/files/sample.png') }
+      let(:probe_timeout) { TerminalImage::PngConverter::PROBE_TIMEOUT }
+      let(:conversion_timeout) { TerminalImage::PngConverter::CONVERSION_TIMEOUT }
       let(:magick) { File.join(@command_directory, 'magick') }
       let(:convert) { File.join(@command_directory, 'convert') }
 
@@ -589,7 +667,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         File.write(path, version)
         File.chmod(0o755, path)
         probe_status = instance_double(Process::Status, success?: true)
-        allow(Open3).to receive(:capture2e).with(path, '-version').and_return([version, probe_status])
+        allow(TerminalImage::PngConverter).to receive(:pipe)
+          .with([path, '-version'], probe_timeout, err: %i[child out])
+          .and_return([version, probe_status])
       end
 
       it 'encodes PNG as ANSI without probing or invoking ImageMagick' do
@@ -597,7 +677,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         allow(TerminalImage::PngConverter).to receive(:convert).and_return(StringIO.new(png))
 
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
-        expect(Open3).not_to have_received(:capture2e)
+        expect(TerminalImage::PngConverter).not_to have_received(:pipe)
         expect(TerminalImage::PngConverter).not_to have_received(:convert)
       end
 
@@ -607,10 +687,12 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expected = TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30)
         2.times { expect(TerminalImage.encode(gif)).to eq(expected) }
 
-        expect(Open3).to have_received(:capture2e).with(magick, '-version').once
-        expect(Open3).not_to have_received(:capture2e).with(convert, '-version')
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif).twice
+          .with([magick, '-version'], probe_timeout, err: %i[child out]).once
+        expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+          .with([convert, '-version'], probe_timeout, err: %i[child out])
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif).twice
       end
 
       it 'uses the same terminal width for GIF conversion and ANSI row output' do
@@ -620,13 +702,14 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         expect { TerminalImage.show(gif) }.to output("#{expected}\n").to_stdout
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif).once
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif).once
       end
 
       it 'retries a failed magick probe and caches the successful retry' do
         stub_command(magick)
         failed_status = instance_double(Process::Status, success?: false)
-        allow(Open3).to receive(:capture2e).with(magick, '-version')
+        allow(TerminalImage::PngConverter).to receive(:pipe)
+          .with([magick, '-version'], probe_timeout, err: %i[child out])
           .and_return(['Temporary failure', failed_status], ['Version: ImageMagick', status])
 
         expect { TerminalImage.encode(gif) }
@@ -634,8 +717,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expected = TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30)
         2.times { expect(TerminalImage.encode(gif)).to eq(expected) }
 
-        expect(Open3).to have_received(:capture2e).with(magick, '-version').twice
-        expect(TerminalImage::PngConverter).to have_received(:pipe).twice
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([magick, '-version'], probe_timeout, err: %i[child out]).twice
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with(anything, conversion_timeout, input: gif).twice
       end
 
       it 'validates the executable discovered after PATH changes' do
@@ -648,9 +733,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           allow(ENV).to receive(:[]).with('PATH').and_return(directory)
           TerminalImage.encode(gif)
 
-          expect(Open3).to have_received(:capture2e).with(new_magick, '-version').once
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
+            .with([new_magick, '-version'], probe_timeout, err: %i[child out]).once
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif)
         end
       end
 
@@ -668,9 +754,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         TerminalImage.encode(gif)
 
-        expect(Open3).to have_received(:capture2e).with(executable, '-version').once
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
+          .with([executable, '-version'], probe_timeout, err: %i[child out]).once
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif)
       end
 
       it 'revalidates convert when its contents change at the same path' do
@@ -682,15 +769,50 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           expect { TerminalImage.encode(gif) }
             .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick/)
         end
-        expect(Open3).to have_received(:capture2e).with(convert, '-version').exactly(3).times
-        expect(TerminalImage::PngConverter).to have_received(:pipe).once
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with([convert, '-version'], probe_timeout, err: %i[child out]).exactly(3).times
+        expect(TerminalImage::PngConverter).to have_received(:pipe)
+          .with(anything, conversion_timeout, input: gif).once
       end
 
       it 'falls back to convert without magick' do
         stub_command(convert)
         TerminalImage.encode(gif)
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], gif)
+          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif)
+      end
+
+      context 'with two convert executables on PATH' do
+        let(:later_directory) { File.join(@command_directory, 'later') }
+        let(:later_convert) { File.join(later_directory, 'convert') }
+
+        before do
+          Dir.mkdir(later_directory)
+          allow(ENV).to receive(:[]).with('PATH').and_return(
+            [@command_directory, later_directory].join(File::PATH_SEPARATOR)
+          )
+          stub_command(convert, version: 'Another conversion tool')
+        end
+
+        it 'renders the GIF using the later ImageMagick convert' do
+          stub_command(later_convert)
+          expected = TerminalImage::AnsiEncoder.encode(file, width: 30)
+
+          expect(TerminalImage.encode(gif)).to eq(expected)
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, '-[0]', '-sample', '30x>', 'png:-'], conversion_timeout, input: gif).once
+        end
+
+        it 'raises UnsupportedFormat when both candidates fail validation' do
+          stub_command(later_convert, version: 'A different conversion tool')
+
+          expect { TerminalImage.encode(gif) }
+            .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick to show gif images/)
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([later_convert, '-version'], probe_timeout, err: %i[child out]).once
+          expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+            .with(anything, conversion_timeout, input: gif)
+        end
       end
 
       it 'rejects oversized images before converting them' do
@@ -698,6 +820,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         allow(FastImage).to receive(:size) { [10_000, 10_000] }
         expect { TerminalImage.encode(gif) }.to raise_error(TerminalImage::ImageTooLarge)
         expect(TerminalImage::PngConverter).not_to have_received(:pipe)
+          .with(anything, conversion_timeout, input: gif)
       end
 
       %w[magick convert].each do |command|

@@ -13,45 +13,42 @@ require 'tempfile'
 module TerminalImage
   class UnsupportedTerminal < StandardError; end
   class UnsupportedFormat < UnsupportedTerminal; end
+  class ConversionTimeout < UnsupportedFormat; end
   class ImageTooLarge < UnsupportedTerminal; end
   class ConversionError < StandardError; end
 
   class << self
-    def show_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.show(file) }
+    def show_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| show(file, sixel: sixel) }
     end
 
-    def show(file)
-      encoder = image_encoder(file)
-      case encoder
-      when :encode_for_kitty
+    def show(file, sixel: nil)
+      with_image_encoder(file, sixel: sixel) do |encoder, *arguments|
+        next show_ansi(file) if encoder == :encode_for_ansi
+        next puts send(encoder, file, *arguments) unless encoder == :encode_for_kitty
+
         KittyEncoder.each_frame(file) { |frame| $stdout.write(frame) }
         puts
-      when :encode_for_ansi then show_ansi(file)
-      else puts send(encoder, file)
       end
     end
 
-    def encode_url(url)
-      with_downloaded_image(url) { |file| TerminalImage.encode(file) }
+    def encode_url(url, sixel: nil)
+      with_downloaded_image(url) { |file| encode(file, sixel: sixel) }
     end
 
-    def encode(file)
-      send(image_encoder(file), file)
+    def encode(file, sixel: nil)
+      with_image_encoder(file, sixel: sixel) { |encoder, *arguments| send(encoder, file, *arguments) }
     end
 
     private
 
-    def image_encoder(file)
-      if ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
-        :encode_for_iterm2
-      elsif direct_kitty? && FastImage.type(file) == :png
-        :encode_for_kitty
-      elsif which 'img2sixel'
-        :encode_for_libsixel
-      else
-        :encode_for_ansi
-      end
+    def with_image_encoder(file, sixel:)
+      return yield :encode_for_ansi if sixel == false
+      return yield :encode_for_iterm2 if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+      return yield :encode_for_kitty if sixel.nil? && kitty_png?(file)
+
+      converter = which('img2sixel')
+      converter ? yield(:encode_for_libsixel, converter) : yield(:encode_for_ansi)
     end
 
     def show_ansi(file)
@@ -64,7 +61,11 @@ module TerminalImage
       puts unless printed
     end
 
-    def direct_kitty? = ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
+    def kitty_png?(file) = direct_kitty? && FastImage.type(file) == :png
+
+    def direct_kitty?
+      ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
+    end
 
     def with_downloaded_image(url)
       Tempfile.create do |file|
@@ -85,9 +86,9 @@ module TerminalImage
 
     def encode_for_kitty(file) = KittyEncoder.encode(file)
 
-    def encode_for_libsixel(file)
+    def encode_for_libsixel(file, converter)
       output, error, status = File.open(file.path, 'rb') do |input|
-        Open3.capture3('img2sixel', stdin_data: input, binmode: true)
+        Open3.capture3([converter, 'img2sixel'], stdin_data: input, binmode: true)
       end
       return output if status.success? && !output.empty?
 
@@ -112,10 +113,8 @@ module TerminalImage
 
     def image_magick_command
       PngConverter::COMMANDS.each do |name|
-        executable = which(name)
-        next unless executable
-
-        return [name, executable] if PngConverter.validated_image_magick?(name, executable)
+        executable = which(name) { |candidate| PngConverter.validated_image_magick?(name, candidate) }
+        return [name, executable] if executable
       end
       nil
     end
@@ -129,10 +128,16 @@ module TerminalImage
       ENV['PATH'].split(File::PATH_SEPARATOR).each do |path|
         exts.each do |ext|
           exe = File.join(path, "#{cmd}#{ext}")
-          return exe if File.executable?(exe) && !File.directory?(exe)
+          next unless executable_file?(exe)
+
+          return exe if !block_given? || yield(exe)
         end
       end
       nil
+    end
+
+    def executable_file?(path)
+      File.executable?(path) && !File.directory?(path)
     end
   end
 end
