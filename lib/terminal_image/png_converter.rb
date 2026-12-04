@@ -3,11 +3,13 @@
 require 'open3'
 require 'stringio'
 require 'timeout'
+require 'terminal_image/image_magick_policy'
 
 module TerminalImage
   # Converts images to PNG with the ImageMagick CLI, reading the first frame only.
   module PngConverter
     COMMANDS = %w[magick convert].freeze
+    DECODERS = { jpeg: 'jpeg', gif: 'gif', webp: 'webp' }.freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
     GIF_HEADER_SIZE = 13
     GIF_GLOBAL_COLOR_TABLE = 0x80
@@ -19,10 +21,11 @@ module TerminalImage
     @validation_lock = Mutex.new
 
     class << self
-      def convert(file, command:, width:, height: nil, executable: command)
-        options = canvas_options(file)
-        args = [executable, *RESOURCE_LIMITS, '-[0]', *options, '-sample', "#{width}x#{height}>", 'png:-']
-        png, status = pipe(args, CONVERSION_TIMEOUT, input: file)
+      def convert(file, type:, command:, bounds:, executable: command)
+        args = conversion_args(file, executable, DECODERS.fetch(type), bounds)
+        png, status = ImageMagickPolicy.with_verified_policy(policy_probe(executable)) do |env|
+          pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
+        end
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
@@ -52,6 +55,12 @@ module TerminalImage
 
       private
 
+      def conversion_args(file, executable, decoder, bounds)
+        width, height = bounds
+        options = canvas_options(file)
+        [executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", *options, '-sample', "#{width}x#{height}>", 'png:-']
+      end
+
       def canvas_options(file)
         file.rewind
         header = file.read(GIF_HEADER_SIZE + GIF_MAX_PALETTE_SIZE).to_s
@@ -80,8 +89,12 @@ module TerminalImage
         [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
       end
 
-      def pipe(args, seconds, input: nil, err: File::NULL)
-        Open3.popen2(*args, err: err) do |stdin, stdout, wait|
+      def policy_probe(executable)
+        ->(env) { pipe([executable, '-list', 'policy'], PROBE_TIMEOUT, env: env) }
+      end
+
+      def pipe(args, seconds, input: nil, err: File::NULL, env: {})
+        Open3.popen2(env, *args, err: err) do |stdin, stdout, wait|
           [stdin, stdout].each(&:binmode)
           exchange(stdin, stdout, wait, seconds, input)
         end

@@ -132,12 +132,16 @@ before resizing, even if the resized image would fit.
 Supported formats:
 
 - **PNG** is decoded with the pure-Ruby [chunky_png](https://github.com/wvanbergen/chunky_png) gem and needs nothing else.
-- **Other formats** (JPEG, GIF, WebP, ...) are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
+- **JPEG, GIF, and WebP** are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
-  Each ImageMagick version probe has a 2-second deadline. A probe that times out is treated as unavailable.
+  Conversion also raises this error when the bundled security policy cannot be verified, including on Windows
+  and when a per-user ImageMagick policy is configured.
+  Each ImageMagick version probe has a 2-second deadline. A version probe that times out is treated as
+  unavailable. Policy verification has the same deadline.
   Conversion has a 10-second deadline and raises `TerminalImage::ConversionTimeout`, a subclass of
   `TerminalImage::UnsupportedFormat`, if the deadline expires.
+- Other formats raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
 
 ## Contributing
 

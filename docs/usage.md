@@ -38,4 +38,5 @@ With `sixel: nil` (the default), TerminalImage tries these backends in order:
 Pass `sixel: false` to use ANSI, or `sixel: true` to use Sixel when `img2sixel`
 is available and ANSI otherwise. For ANSI output, TerminalImage uses the console
 width if positive, then a positive `COLUMNS` value, then 80 columns. It looks
-for ImageMagick on `PATH` when the ANSI renderer needs to convert a non-PNG image.
+for ImageMagick on `PATH` to convert JPEG, GIF, and WebP images. See the
+[ANSI fallback format requirements](../README.md#fallback) for conversion restrictions.
