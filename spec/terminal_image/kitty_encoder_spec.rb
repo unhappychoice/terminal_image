@@ -12,6 +12,20 @@ RSpec.describe TerminalImage::KittyEncoder do
     expect(Base64.strict_decode64(payloads.join)).to eq(png)
   end
 
+  it 'preserves PNG bytes and IO encoding when transcoding is enabled' do
+    path = 'spec/files/sample.png'
+    binary_output = File.open(path, 'rb') { |file| described_class.encode(file) }
+
+    File.open(path, 'r:ISO-8859-1:UTF-8') do |file|
+      output = described_class.encode(file)
+      payloads = output.scan(/\e_G[^;]+;([^\e]*)\e\\/).flatten
+
+      expect(Base64.strict_decode64(payloads.join)).to eq(File.binread(path))
+      expect(output).to eq(binary_output)
+      expect([file.external_encoding, file.internal_encoding]).to eq([Encoding::ISO_8859_1, Encoding::UTF_8])
+    end
+  end
+
   it 'marks a single full chunk as final' do
     data = 'a' * 3072
 

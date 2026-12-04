@@ -9,8 +9,8 @@ module TerminalImage
     private_constant :READ_SIZE
 
     class << self
-      def show(file, output)
-        output.write(iterm2_header(file))
+      def show(file, output, dimensions = nil)
+        output.write(iterm2_header(file, dimensions))
         begin
           # A length-limited read returns raw bytes even when IO transcoding is enabled.
           while (chunk = file.read(READ_SIZE))
@@ -21,14 +21,14 @@ module TerminalImage
         end
       end
 
-      def encode(file)
-        "#{iterm2_header(file)}#{InlinePayload.encode(file)}\a"
+      def encode(file, dimensions = nil)
+        "#{iterm2_header(file, dimensions)}#{InlinePayload.encode(file)}\a"
       end
 
       private
 
-      def iterm2_header(file)
-        width, height = FastImage.size(file)
+      def iterm2_header(file, dimensions)
+        width, height = dimensions || FastImage.size(file)
         raise UnsupportedFormat, 'Could not determine image dimensions' unless width && height
 
         "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:"

@@ -6,10 +6,12 @@ require 'tempfile'
 module TerminalImage
   module SixelEncoder
     class << self
-      def render(file, executable, destination)
+      def render(file, executable, destination, dimensions = nil)
         position = file.pos
         file.rewind
-        with_converter_input(file) { |input| convert(input, executable, destination) }
+        command = [[executable, 'img2sixel']]
+        command.push('-S', '-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
+        with_converter_input(file) { |input| convert(input, command, destination) }
       ensure
         file.pos = position if position
       end
@@ -28,9 +30,9 @@ module TerminalImage
         end
       end
 
-      def convert(file, executable, destination)
+      def convert(file, command, destination)
         Tempfile.create do |error|
-          result = IO.popen([[executable, 'img2sixel']], 'rb', in: file, err: error) do |output|
+          result = IO.popen(command, 'rb', in: file, err: error) do |output|
             destination ? write_sixel(output, destination) : (output.read unless output.eof?)
           end
           unless (status = $CHILD_STATUS).success? && !result.nil?
