@@ -9,8 +9,7 @@
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
 TerminalImage is a library to show images on terminals. 
-TerminalImage supports [iTerm2](https://iterm2.com/index.html) and terminals with [libsixel](https://github.com/saitoha/libsixel) installed. Support for [Kitty](#kitty) is unreleased.
-When none of these backends apply, images fall back to 24-bit ANSI colors (see [Fallback](#fallback)).
+TerminalImage supports [iTerm2](https://iterm2.com/index.html), sixel via [libsixel](https://github.com/saitoha/libsixel), and 24-bit ANSI colors (see [Fallback](#fallback)). Support for [Kitty](#kitty) is unreleased.
 
 ![](./images/example.png)
 
@@ -29,7 +28,7 @@ The pinned commit is from `master` and includes Kitty support.
 gem 'terminal_image', github: 'unhappychoice/terminal_image', ref: '0db6e50747a68a6e6afc01d62ca25e1848290e86'
 ```
 
-For Sixel output, install `libsixel`'s `img2sixel` command following https://github.com/saitoha/libsixel#install
+For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
 
 ## Usage
 
@@ -73,15 +72,19 @@ The command writes previews to stdout and reports errors on stderr with a nonzer
 # Print image by File object
 TerminalImage.show(File.open('your-image-path.png'))
 
-# Print image from URL
+# Print image from a trusted URL
 TerminalImage.show_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 
 # Get encoded string ready to be displayed 
 string = TerminalImage.encode(File.open('your-image-path.png'))
 
-# Get encoded string ready to be displayed from URL
+# Get encoded string ready to be displayed from a trusted URL
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 ```
+
+Pass only trusted URLs to `TerminalImage.show_url` and `TerminalImage.encode_url`. Both methods make network requests from the calling process before inspecting the image, so they can reach destinations accessible only from that host.
+
+If your application accepts untrusted URLs, use a downloader that enforces your destination policy before sending the initial request and before following each redirect. Pass the downloaded file to `TerminalImage.show` or `TerminalImage.encode`. Validating the image response alone cannot enforce the destination policy because the request has already been sent.
 
 `show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
 Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
@@ -96,7 +99,12 @@ Non-PNG images and sessions inside tmux or GNU Screen use the existing backends.
 
 ## Fallback
 
-When iTerm2 and Kitty do not apply and `img2sixel` is not installed, images are drawn with 24-bit ("truecolor") ANSI colors.
+All four methods accept a `sixel:` keyword. For a known destination, pass `sixel: false` to select ANSI
+or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
+When omitted or set to `nil`, the library tries iTerm2 when `TERM_PROGRAM` is `iTerm.app`, then Kitty
+for PNG images under the conditions above, then sixel if `img2sixel` is available, then ANSI.
+
+ANSI output uses 24-bit ("truecolor") colors.
 Each character cell is an upper half block (`▀`): the foreground color is one pixel and the background color is the pixel below it.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
 Transparent pixels keep the terminal's default background.
@@ -109,7 +117,11 @@ Supported formats:
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
   Conversion also raises this error when the bundled security policy cannot be verified, including on Windows
   and when a per-user ImageMagick policy is configured.
-  Other formats also raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
+  Each ImageMagick version probe has a 2-second deadline. A version probe that times out is treated as
+  unavailable. Policy verification has the same deadline.
+  Conversion has a 10-second deadline and raises `TerminalImage::ConversionTimeout`, a subclass of
+  `TerminalImage::UnsupportedFormat`, if the deadline expires.
+- Other formats raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
 
 ## Contributing
 
