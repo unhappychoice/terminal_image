@@ -560,9 +560,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:fetch) { 'Not a iTerm' }
     end
 
-    it 'raises a conversion error from encode' do
+    it 'raises a conversion error from encode and restores the file position' do
+      @invalid_image.pos = 4
       expect { TerminalImage.encode(@invalid_image, sixel: true) }
         .to raise_error(TerminalImage::ConversionError, /img2sixel could not convert the image.*exit \d+/)
+      expect(@invalid_image.pos).to eq(4)
     end
 
     it 'raises a conversion error from show without printing' do
@@ -637,6 +639,22 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
       it { expect(TerminalImage.encode(file, sixel: true)).to eq(expected) }
+
+      it 'encodes an unlinked file from the beginning' do
+        local_encoding = TerminalImage.encode(file)
+        expect(local_encoding).not_to be_empty
+
+        Tempfile.create('image') do |image|
+          image.binmode
+          image.write(File.binread(file.path))
+          image.flush
+          File.unlink(image.path)
+          position = image.pos
+
+          expect(TerminalImage.encode(image)).to eq(local_encoding)
+          expect(image.pos).to eq(position)
+        end
+      end
 
       it 'raises a conversion error when img2sixel exits successfully without output' do
         converter = '/usr/bin/img2sixel'

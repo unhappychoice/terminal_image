@@ -72,12 +72,14 @@ module TerminalImage
     end
 
     def encode_for_libsixel(file, converter)
-      output, error, status = File.open(file.path, 'rb') do |input|
-        Open3.capture3([converter, 'img2sixel'], stdin_data: input, binmode: true)
-      end
+      position = file.pos
+      file.rewind
+      output, error, status = Open3.capture3([converter, 'img2sixel'], stdin_data: file, binmode: true)
       return output if status.success? && !output.empty?
 
       raise ConversionError, "img2sixel could not convert the image (#{status}): #{error.strip}"
+    ensure
+      file.pos = position if position
     end
 
     def encode_for_ansi(file)
