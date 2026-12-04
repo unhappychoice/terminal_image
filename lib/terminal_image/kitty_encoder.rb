@@ -21,6 +21,7 @@ module TerminalImage
     def self.each_frame(file)
       file.rewind
       metadata = 'a=T,f=100,t=d,q=2,'
+      # A length-limited read returns raw bytes even when IO transcoding is enabled.
       while (chunk = file.read(RAW_CHUNK_SIZE))
         more = file.eof? ? 0 : 1
         yield "\e_G#{metadata}m=#{more};#{Base64.strict_encode64(chunk)}\e\\"

@@ -75,7 +75,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     it 'downloads the image before passing it to the renderer' do
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
         .ordered.and_yield(response).and_return(response)
-      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil).ordered do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil, size: nil).ordered do |file|
         expect(file.read).to eq(image)
       end
 
@@ -120,7 +120,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .ordered.and_yield(http)
       expect(Net::HTTP).to receive(:start)
         .with('direct.example', 443, nil, use_ssl: true, max_retries: 0).ordered.and_yield(http)
-      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil) do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil, size: nil) do |file|
         expect(file.read).to eq(image)
         'encoded'
       end
@@ -165,7 +165,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     it 'renders a complete fixed-length response' do
       response['Content-Length'] = image.bytesize.to_s
-      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil) do |file|
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil, size: nil) do |file|
         expect(file.read).to eq(image)
       end
 
@@ -189,6 +189,32 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app')
       allow(FastImage).to receive(:size).and_raise(ArgumentError, 'rendering failed')
       expect { TerminalImage.public_send(method, url) }.to raise_error(ArgumentError, 'rendering failed')
+    end
+  end
+
+  describe 'HTTP proxy authentication' do
+    it 'percent-decodes both credentials and preserves literal plus signs in the Basic header' do
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+      allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+
+      TCPServer.open('127.0.0.1', 0) do |server|
+        allow(ENV).to receive(:[]).with('http_proxy')
+          .and_return("http://us%65r+:p%40ss+@127.0.0.1:#{server.addr[1]}")
+        peer = Thread.new do
+          socket = server.accept
+          headers = socket.each_line.take_while { |line| line != "\r\n" }
+          socket.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+          headers
+        ensure
+          socket&.close
+        end
+
+        TerminalImage::URLDownload.write('http://proxied.example/sample.png', StringIO.new)
+
+        expect(peer.value).to include("Proxy-Authorization: Basic #{['user+:p@ss+'].pack('m0')}\r\n")
+      ensure
+        peer&.kill&.join
+      end
     end
   end
 
@@ -687,6 +713,20 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      it 'preserves image bytes and IO encoding when transcoding is enabled' do
+        path = 'spec/files/sample.png'
+        File.open(path, 'rb') { |image| expect(TerminalImage.encode(image)).to eq(expected) }
+
+        File.open(path, 'r:ISO-8859-1:UTF-8') do |image|
+          output = TerminalImage.encode(image)
+          payload = output[/\A\e\]1337;[^:]+:([^\a]*)\a\z/, 1]
+
+          expect(Base64.strict_decode64(payload)).to eq(File.binread(path))
+          expect(output).to eq(expected)
+          expect([image.external_encoding, image.internal_encoding]).to eq([Encoding::ISO_8859_1, Encoding::UTF_8])
+        end
+      end
 
       it 'uses sixel for an explicitly selected destination' do
         expect(TerminalImage.encode(file, sixel: true)).to start_with("\eP")
