@@ -4,6 +4,16 @@
 require 'optparse'
 require 'terminal_image'
 
+def escape_error_message(message)
+  message = if message.encoding == Encoding::BINARY
+              message.dup.force_encoding(Encoding::UTF_8)
+            else
+              message.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+            end
+  message.scrub { |bytes| bytes.bytes.map { |byte| format('\\x%02X', byte) }.join }
+         .gsub(/\p{Cc}/) { |character| format('\\x%02X', character.ord) }
+end
+
 parser = OptionParser.new do |options|
   options.banner = 'Usage: terminal_image [options] PATH_OR_URL'
   options.separator 'Preview a local image or an HTTP(S) image URL.'
@@ -27,7 +37,7 @@ begin
     File.open(source, 'rb') { |file| TerminalImage.show(file) }
   end
 rescue StandardError => e
-  warn "terminal_image: #{e.message}"
+  warn "terminal_image: #{escape_error_message(e.message)}"
   warn parser.banner if e.is_a?(OptionParser::ParseError)
   exit 1
 end
