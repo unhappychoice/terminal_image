@@ -60,7 +60,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
-  shared_examples 'a bounded URL renderer' do |method|
+  shared_examples 'a bounded URL renderer' do |method, renderer|
+    it 'downloads the image before passing it to the renderer' do
+      expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+        .ordered.and_yield(response).and_return(response)
+      expect(TerminalImage).to receive(renderer).ordered do |file|
+        expect(file.read).to eq(image)
+      end
+
+      TerminalImage.public_send(method, url)
+    end
+
     it 'rejects a malformed URL before connecting' do
       expect(Net::HTTP).not_to receive(:start)
 
@@ -194,7 +204,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#show_url' do
     include_context 'with an image URL'
-    include_examples 'a bounded URL renderer', :show_url
+    include_examples 'a bounded URL renderer', :show_url, :show
 
     context 'with Kitty' do
       include_context 'with direct Kitty'
@@ -271,7 +281,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
   describe '#encode_url' do
     include_context 'with an image URL'
-    include_examples 'a bounded URL renderer', :encode_url
+    include_examples 'a bounded URL renderer', :encode_url, :encode
 
     it 'rejects URL userinfo before connecting' do
       expect(Net::HTTP).not_to receive(:start)
