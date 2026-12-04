@@ -87,20 +87,27 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(TerminalImage::ImageTooLarge, 'PNG scanlines exceed 7 bytes')
   end
 
-  it 'decodes a 4000 × 4000 PNG at 80 columns with only an 80 × 80 decoded raster' do
+  it 'decodes a 4000 × 4000 PNG with multiple IDAT chunks directly from the input' do
     stream = ChunkyPNG::Image.new(1, 1, colors.first).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
     stream.header_chunk.width = stream.header_chunk.height = 4_000
     row = "\x00".b + "\xff\x00\x00".b * 4_000
     deflater = Zlib::Deflate.new
     4_000.times { deflater << row }
-    stream.data_chunks = [ChunkyPNG::Chunk::ImageData.new('IDAT', deflater.finish)]
+    compressed = deflater.finish
     deflater.close
+    midpoint = compressed.bytesize / 2
+    stream.data_chunks = [compressed.byteslice(0, midpoint), compressed.byteslice(midpoint..)].map do |content|
+      ChunkyPNG::Chunk::ImageData.new('IDAT', content)
+    end
+    input = StringIO.new(stream.to_blob)
+
+    expect(TerminalImage.const_get(:BoundedPngDatastream)).to receive(:from_io).with(input).and_call_original
 
     expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
     expect(ChunkyPNG::Image).not_to receive(:from_datastream)
     expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
 
-    lines = encoder.encode(StringIO.new(stream.to_blob), width: 80).lines
+    lines = encoder.encode(input, width: 80).lines
     expect(lines.size).to eq(40)
     expect(lines.map { |line| line.count('▀') }).to all(eq(80))
   end
