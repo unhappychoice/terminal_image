@@ -33,6 +33,25 @@ RSpec.describe TerminalImage::PngConverter do
       end
     end
 
+    it 'samples a GIF to fit the height limit while preserving its aspect ratio' do
+      File.open('spec/files/sample.gif', 'rb') do |file|
+        png = described_class.convert(file, command: command, executable: executable, width: 80, height: 10)
+        expect(FastImage.size(png)).to eq([10, 10])
+      end
+    end
+
+    it 'samples the logical canvas after placing the first GIF frame' do
+      File.open('spec/files/offset-opaque.gif', 'rb') do |file|
+        png = described_class.convert(file, command: command, executable: executable, width: 5)
+        image = ChunkyPNG::Image.from_io(png)
+        green = ChunkyPNG::Color.rgb(0, 255, 0)
+        red = ChunkyPNG::Color.rgb(255, 0, 0)
+
+        expect([image.width, image.height]).to eq([5, 5])
+        expect(image.pixels).to eq([green] * 12 + [red] + [green] * 12)
+      end
+    end
+
     it 'samples the first frame without blending its colors or transparency' do
       gif = image_input('-size', '8x6', 'xc:none', '-fill', 'red', '-draw', 'rectangle 0,0 3,5', 'xc:blue', 'gif:-')
       png = described_class.convert(gif, command: command, executable: executable, width: 4)
