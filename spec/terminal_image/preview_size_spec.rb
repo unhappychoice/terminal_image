@@ -86,6 +86,32 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
+    { [20, 10] => [150, 150], [10, 5] => [80, 80] }.each do |size, (width, height)|
+      it "encodes and shows a #{width}x#{height} Sixel preview while preserving the file position" do
+        File.open('spec/files/sample.png', 'rb') do |source|
+          source.pos = 16
+
+          encoded = TerminalImage.encode(source, sixel: true, size: size)
+          expect(encoded).to include(%("1;1;#{width};#{height}))
+          expect(source.pos).to eq(16)
+
+          expect { TerminalImage.show(source, sixel: true, size: size) }.to output("#{encoded}\n").to_stdout
+          expect(source.pos).to eq(16)
+        end
+      end
+    end
+
+    %i[encode show].each do |method|
+      it "preserves the Sixel input position when #{method} cannot determine the dimensions" do
+        source = StringIO.new('invalid image')
+        source.pos = 5
+
+        expect { TerminalImage.public_send(method, source, sixel: true, size: [1, 1]) }
+          .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        expect(source.pos).to eq(5)
+      end
+    end
+
     it 'raises InvalidImage when an iTerm2 preview has unknown dimensions' do
       expect { TerminalImage.encode(StringIO.new('invalid image'), size: [1, 1]) }
         .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
