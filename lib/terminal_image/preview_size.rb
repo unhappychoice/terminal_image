@@ -66,8 +66,9 @@ module TerminalImage
     private_class_method :window_size
 
     def self.native_dimensions(file, encoder)
-      width, height = FastImage.size(file)
-      return [width, height] if width&.positive? && height&.positive?
+      dimensions = SixelEncoder.ppm_dimensions(file) if encoder == :encode_for_libsixel
+      dimensions ||= FastImage.size(file)
+      return dimensions if dimensions&.all?(&:positive?)
 
       error = encoder == :encode_for_iterm2 ? InvalidImage : UnsupportedFormat
       raise error, 'Could not determine image dimensions'
