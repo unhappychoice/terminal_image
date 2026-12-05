@@ -48,6 +48,20 @@ RSpec.describe 'bounded previews' do
     expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
   end
 
+  it 'renders a bounded ANSI preview when the console rejects the window size request' do
+    stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
+    console = instance_double(IO)
+    allow(IO).to receive(:console).and_return(console)
+    allow(console).to receive(:ioctl).with(0x5413, anything).and_raise(Errno::ENOTTY)
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with('TERM').and_return('xterm')
+
+    output = TerminalImage.encode(png(20, 80), size: [20, 4])
+
+    expect(output).to start_with("\e[38;2;")
+    expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+  end
+
   context 'with native cell metrics' do
     before do
       stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
