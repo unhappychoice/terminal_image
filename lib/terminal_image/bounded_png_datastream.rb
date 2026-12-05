@@ -2,11 +2,10 @@
 
 require 'chunky_png'
 require 'zlib'
+require 'terminal_image/png_chunk_reader'
 
 module TerminalImage
   class BoundedPngDatastream < ChunkyPNG::Datastream
-    TEXT_CHUNK_TYPES = %w[tEXt zTXt iTXt].freeze
-
     def self.from_io(io)
       verify_signature!(io)
 
@@ -41,23 +40,8 @@ module TerminalImage
     end
 
     def read_chunks(io)
-      until end_chunk
-        length, type = ChunkyPNG::Chunk.read_bytes(io, 8).unpack('Na4')
-        if TEXT_CHUNK_TYPES.include?(type)
-          io.seek(length + 4, IO::SEEK_CUR)
-        else
-          store_chunk(read_chunk(io, length, type))
-        end
-      end
-    end
-
-    def read_chunk(io, length, type)
-      content = ChunkyPNG::Chunk.read_bytes(io, length)
-      crc = ChunkyPNG::Chunk.read_bytes(io, 4).unpack1('N')
-      ChunkyPNG::Chunk.verify_crc!(type, content, crc)
-      ChunkyPNG::Chunk::CHUNK_TYPES.fetch(type, ChunkyPNG::Chunk::Generic).read(type, content)
-    rescue ChunkyPNG::ExpectationFailed
-      raise ChunkyPNG::ExpectationFailed, "Couldn't read #{length + 4} bytes from PNG chunk #{type}."
+      @chunks = PngChunkReader.new(io)
+      @chunks.each_metadata_chunk { |chunk| store_chunk(chunk) }
     end
 
     def store_chunk(chunk)
@@ -65,7 +49,6 @@ module TerminalImage
       when 'IHDR' then self.header_chunk = chunk
       when 'PLTE' then self.palette_chunk = chunk
       when 'tRNS' then self.transparency_chunk = chunk
-      when 'IDAT' then data_chunks << chunk
       when 'pHYs' then self.physical_chunk = chunk
       when 'IEND' then self.end_chunk = chunk
       else other_chunks << chunk
@@ -109,11 +92,7 @@ module TerminalImage
 
     def inflate_chunks(&append)
       inflater = Zlib::Inflate.new
-      data_chunks.each do |chunk|
-        break if inflater.finished?
-
-        inflater.inflate(chunk.content, &append)
-      end
+      @chunks.each_idat_block { |block| inflater.inflate(block, &append) unless inflater.finished? }
       inflater.finish(&append) unless inflater.finished?
     ensure
       inflater&.close
