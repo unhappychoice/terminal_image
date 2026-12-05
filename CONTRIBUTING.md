@@ -35,3 +35,11 @@ your fork, and open a pull request against `unhappychoice/terminal_image:master`
 Describe what changed and list the checks you ran.
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Release a gem
+
+Update `lib/terminal_image/version.rb` and `Gemfile.lock` to the same version, and
+add a `## [X.Y.Z]` section to `CHANGELOG.md`. After the version change merges
+and CI passes, tag that commit as `vX.Y.Z` and push the tag. The release workflow
+checks the version, records the matching changelog entry in the GitHub Actions
+job summary, and builds and publishes the gem to RubyGems.org.
