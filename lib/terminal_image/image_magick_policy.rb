@@ -10,20 +10,28 @@ module TerminalImage
 
     class << self
       def with_verified_policy(probe)
-        verify_policy_search!
-
-        Dir.mktmpdir('terminal-image') do |directory|
-          policy = install_policy(directory)
-          # The XDG policy follows system policies. Suppress the subsequent home-directory lookup.
-          env = { 'XDG_CONFIG_HOME' => directory, 'HOME' => nil }
-          verify_policy!(probe, env, policy)
-          yield env
+        begin
+          verify_policy_search!
+          directory = Dir.mktmpdir('terminal-image')
+          env = verified_environment(probe, directory)
+        rescue SystemCallError
+          policy_error!
         end
-      rescue SystemCallError
-        policy_error!
+
+        yield env
+      ensure
+        FileUtils.remove_entry_secure(directory) if directory
       end
 
       private
+
+      def verified_environment(probe, directory)
+        policy = install_policy(directory)
+        # The XDG policy follows system policies. Suppress the subsequent home-directory lookup.
+        env = { 'XDG_CONFIG_HOME' => directory, 'HOME' => nil }
+        verify_policy!(probe, env, policy)
+        env
+      end
 
       def verify_policy_search!
         # Windows builds can load additional policies after the user configuration.
