@@ -63,6 +63,24 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect_reference_output(stream.to_blob, width: 2, height: 1)
   end
 
+  { 1_000 => 2, 1_002 => 6 }.each do |size, sampled_pass|
+    it "only unfilters the sampled pass for a 1 × 1 preview of a #{size} × #{size} Adam7 PNG" do
+      pixels = Array.new(size * size) { |index| colors[index % colors.length] }
+      source = ChunkyPNG::Image.new(size, size, pixels)
+      blob = source.to_blob(interlace: true, color_mode: ChunkyPNG::COLOR_INDEXED, filtering: ChunkyPNG::FILTER_UP)
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(1, 1)
+      _, rows = ChunkyPNG::Canvas.adam7_pass_size(sampled_pass, size, size)
+
+      expect(TerminalImage::PngDownsampler).to receive(:new).and_wrap_original do |build, *args|
+        build.call(*args).tap { |sampler| expect(sampler).to receive(:unfilter).exactly(rows).times.and_call_original }
+      end
+
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      actual = TerminalImage::PreviewSize.resize_png(stream, 1, 1)
+      expect(actual.pixels).to eq(expected.pixels)
+    end
+  end
+
   it 'matches full decode and resize across scanline filter changes' do
     mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
     stream = image.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
@@ -115,13 +133,23 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
-  it 'rejects an Adam7 stream truncated within the final pass' do
-    stream = image.to_datastream(interlace: true)
+  it 'rejects an Adam7 stream truncated within the unsampled final pass' do
+    stream = image.crop(0, 0, 15, 9).to_datastream(interlace: true)
     data = stream.imagedata.byteslice(0...-1)
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
-    expect { encoder.encode(StringIO.new(stream.to_blob), width: 7) }
+    expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+  end
+
+  it 'rejects an unknown filter in the unsampled final Adam7 pass' do
+    stream = image.crop(0, 0, 15, 9).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
+    data = stream.imagedata
+    data.setbyte(-((15 * 4) + 1), 5)
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+    expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
+      .to raise_error(ChunkyPNG::NotSupported, 'Unknown filter type: 5!')
   end
 
   it 'rejects excess inflated data when downsampling Adam7' do
