@@ -70,16 +70,30 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(5, 8), size: [1, 1])).to include('width=5px;height=8px:')
     end
 
-    it 'sends a resized PNG to Kitty when both terminal markers are set' do
-      allow(ENV).to receive(:[]).and_call_original
-      { 'TERM' => 'xterm-kitty', 'TMUX' => nil, 'STY' => nil }.each do |key, value|
-        allow(ENV).to receive(:[]).with(key).and_return(value)
+    context 'with Kitty selected' do
+      before do
+        allow(ENV).to receive(:[]).and_call_original
+        { 'TERM' => 'xterm-kitty', 'TMUX' => nil, 'STY' => nil }.each do |key, value|
+          allow(ENV).to receive(:[]).with(key).and_return(value)
+        end
       end
-      output = TerminalImage.encode(png(120, 40), size: [3, 10])
-      payload = output.match(/;([^;]+)\e\\/)[1]
-      image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(payload))
-      expect([image.width, image.height]).to eq([24, 8])
-      expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
+
+      it 'sends a resized PNG to Kitty when both terminal markers are set' do
+        output = TerminalImage.encode(png(120, 40), size: [3, 10])
+        payload = output.match(/;([^;]+)\e\\/)[1]
+        image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(payload))
+        expect([image.width, image.height]).to eq([24, 8])
+        expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
+      end
+
+      it 'rejects oversized PNGs before decoding when fitting them to the requested size' do
+        stream = ChunkyPNG::Image.new(1, 1).to_datastream
+        stream.header_chunk.width = stream.header_chunk.height = 8000
+        expect(TerminalImage.const_get(:BoundedPngDatastream)).not_to receive(:from_io)
+
+        expect { TerminalImage.encode(StringIO.new(stream.to_blob), size: [3, 10]) }
+          .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
+      end
     end
 
     it 'passes fitted dimensions to the Sixel converter' do

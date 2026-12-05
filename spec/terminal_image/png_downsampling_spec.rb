@@ -20,6 +20,16 @@ RSpec.describe 'ANSI PNG downsampling' do
     end)
   end
 
+  it 'checks source dimensions before inflating PNG scanlines' do
+    stream = image.to_datastream
+    stream.header_chunk.width = stream.header_chunk.height = 8000
+    bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(stream.to_blob))
+    expect(Zlib::Inflate).not_to receive(:new)
+
+    expect { bounded_stream.imagedata }
+      .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
+  end
+
   def expect_reference_output(blob, width: 7, height: 5)
     resized = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(width, height)
     expected = encoder.encode(StringIO.new(resized.to_blob), width: width)

@@ -2,6 +2,7 @@
 
 require 'io/console'
 require 'stringio'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module PreviewSize
@@ -75,7 +76,7 @@ module TerminalImage
     private_class_method :native_dimensions
 
     def self.resized_png(file, fitted, dimensions)
-      AnsiEncoder.ensure_within_pixel_limit(*dimensions)
+      RasterLimit.check(*dimensions)
       file.rewind
       stream = BoundedPngDatastream.from_io(file)
       StringIO.new(resize_png(stream, *fitted).to_blob)
