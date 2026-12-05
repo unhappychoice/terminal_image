@@ -13,7 +13,8 @@ a temporary file, then rewind it and pass it to the same local methods.
 `show` and `show_url` write to stdout. `encode` and `encode_url` return the
 encoded string. The CLI reports errors on stderr and exits with status 1.
 
-With the default `sixel: nil`, the renderer selects the first applicable backend in this order:
+With the default `sixel: nil`, the renderer selects the first applicable backend
+as its initial choice:
 
 | Backend | Selected when | Where to read |
 | --- | --- | --- |
@@ -21,6 +22,12 @@ With the default `sixel: nil`, the renderer selects the first applicable backend
 | iTerm2 | `TERM_PROGRAM` is `iTerm.app` | [`Iterm2Encoder`](../lib/terminal_image/iterm2_encoder.rb) reads the image dimensions and streams the inline Base64 sequence for `show` or returns it as a string for `encode`. |
 | Sixel | `img2sixel` is executable on `PATH` | [`TerminalImage`](../lib/terminal_image.rb) passes the file to `img2sixel` on stdin and captures its output. |
 | ANSI | None of the preceding checks match | [`AnsiEncoder`](../lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](../lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
+
+For a sized preview, [`PreviewSize.prepare`](../lib/terminal_image/preview_size.rb)
+runs after initial backend selection. If terminal cell pixel dimensions are
+unavailable, it switches Kitty, iTerm2, or Sixel to ANSI and passes the requested
+cell bounds to the ANSI renderer. This also applies when `sixel: true` selects
+Sixel explicitly. Unsized previews use the initially selected backend.
 
 The ANSI path uses [`BoundedPngDatastream`](../lib/terminal_image/bounded_png_datastream.rb)
 to limit the inflated scanline data before ChunkyPNG builds the raster.

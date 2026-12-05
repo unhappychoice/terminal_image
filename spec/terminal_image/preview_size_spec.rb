@@ -20,6 +20,13 @@ RSpec.describe 'bounded previews' do
     expect(plain(TerminalImage.encode(png(20, 80), size: [20, 4]))).to eq((['▀▀'] * 4).join("\n"))
   end
 
+  it 'falls back to ANSI for explicit Sixel previews sized without a console' do
+    expect(TerminalImage.encode(png(20, 80), sixel: true)).to start_with("\eP")
+
+    output = TerminalImage.encode(png(20, 80), sixel: true, size: [20, 4])
+    expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+  end
+
   it 'limits a wide PNG to the requested columns' do
     expect { TerminalImage.show(png(80, 20), size: [8, 20], sixel: false) }
       .to output("#{TerminalImage::AnsiEncoder.encode(png(8, 2))}\n").to_stdout
