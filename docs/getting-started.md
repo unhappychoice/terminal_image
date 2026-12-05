@@ -42,3 +42,5 @@ the image.
 See the [usage reference](usage.md) for CLI options, Ruby methods, and renderer
 settings. For the code paths behind these examples, see the
 [architecture guide](architecture.md).
+
+See [Troubleshooting](troubleshooting.md) for help with installation and rendering errors.
