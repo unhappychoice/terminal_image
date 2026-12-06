@@ -52,7 +52,7 @@ module TerminalImage
       end
 
       def download(url, file, deadline)
-        uri = URI.parse(url)
+        uri = parse_image_uri(url)
         visited = Set.new
         loop do
           validate_uri(uri)
@@ -63,6 +63,12 @@ module TerminalImage
 
           uri = redirect_uri(uri, response, visited.size)
         end
+      end
+
+      def parse_image_uri(url)
+        URI.parse(url)
+      rescue URI::Error => e
+        raise e.class, 'Invalid image URL', cause: nil
       end
 
       def validate_uri(uri)
@@ -140,6 +146,8 @@ module TerminalImage
         return target unless uri.scheme == 'https' && target.scheme == 'http'
 
         raise ArgumentError, 'HTTPS to HTTP redirect is forbidden'
+      rescue URI::Error => e
+        raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
     end
   end
