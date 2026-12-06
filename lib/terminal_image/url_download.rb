@@ -21,6 +21,7 @@ module TerminalImage
         super
       end
     end
+    private_constant :DeadlineRead
 
     class HTTP < Net::HTTP
       attr_writer :download_deadline
@@ -46,7 +47,7 @@ module TerminalImage
         @socket.download_deadline = @download_deadline
       end
     end
-    private_constant :DeadlineRead, :HTTP
+    private_constant :HTTP
 
     class << self
       def write(url, file, timeout:)
@@ -92,8 +93,9 @@ module TerminalImage
       end
 
       def redirect_connection(uri, visited)
-        valid_uri = uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
-        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless valid_uri
+        unless uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
+          raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo'
+        end
         raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
 
         [uri.hostname.downcase, uri.port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
@@ -132,7 +134,8 @@ module TerminalImage
       end
 
       def check_complete_body(response, bytes, expected_bytes)
-        return unless expected_bytes && bytes < expected_bytes && !response.chunked? && response.class.body_permitted?
+        return unless expected_bytes && bytes < expected_bytes
+        return if response.chunked? || !response.class.body_permitted?
 
         raise EOFError, "Incomplete image download: received #{bytes} of #{expected_bytes} bytes"
       end
