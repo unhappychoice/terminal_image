@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'terminal_image/raster_limit'
+
 module TerminalImage
   module Renderer
     private
@@ -77,7 +79,7 @@ module TerminalImage
       width, height = FastImage.size(file)
       raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
 
-      AnsiEncoder.ensure_within_pixel_limit(width, height)
+      RasterLimit.check(width, height)
     end
 
     def image_magick_command

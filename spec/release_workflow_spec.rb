@@ -1,12 +1,20 @@
 # frozen_string_literal: true
 
 require 'open3'
+require 'tempfile'
 require 'yaml'
 
 RSpec.describe 'Release workflow' do
   let(:root) { File.expand_path('..', __dir__) }
-  let(:steps) do
-    YAML.safe_load_file(File.join(root, '.github/workflows/release.yaml')).fetch('jobs').fetch('push').fetch('steps')
+  let(:workflow) { YAML.safe_load_file(File.join(root, '.github/workflows/release.yaml')) }
+  let(:steps) { workflow.fetch('jobs').fetch('push').fetch('steps') }
+  let(:version) { TerminalImage::VERSION }
+  let(:script) { steps.find { |step| step['name'] == 'Verify release version and record notes' }.fetch('run') }
+
+  it 'publishes only on tag pushes' do
+    expect(workflow.fetch(true)).to eq('push' => { 'tags' => ['v*'] })
+    expect(steps.index { |step| step['run'] == script }).to be <
+      steps.index { |step| step.fetch('uses', '').start_with?('rubygems/release-gem@') }
   end
 
   it 'pins every action to a full commit SHA' do
@@ -16,16 +24,29 @@ RSpec.describe 'Release workflow' do
     expect(actions).to all(match(/@[0-9a-f]{40}\z/))
   end
 
-  it 'runs the gem-release bump command with the frozen bundle' do
-    script = steps.find { |step| step['name'] == 'Bump version' }.fetch('run')
-    command = script.lines.find { |line| line.include?('gem bump') }.to_s.split
+  it 'writes the matching changelog section to the job summary' do
+    Tempfile.create do |summary|
+      output, status = verify_release("v#{version}", summary.path)
 
-    expect(command.take(5)).to eq(%w[BUNDLE_FROZEN=true bundle exec gem bump])
-
-    output, status = Bundler.with_unbundled_env do
-      Open3.capture2e({ 'BUNDLE_FROZEN' => 'true' }, *command[1, 4], '--help', chdir: root)
+      expect(status).to be_success, output
+      notes = summary.read
+      expect(notes).to start_with("## [#{version}]\n")
+      expect(notes.scan(/^## /).size).to eq(1)
     end
-    expect(status).to be_success, output
-    expect(output).to include('Bumps one, several, or all gems in this directory.')
+  end
+
+  it 'rejects a tag that does not match the gem version' do
+    Tempfile.create do |summary|
+      output, status = verify_release("v#{version}-rc.1", summary.path)
+
+      expect(status).not_to be_success
+      expect(output).to include("Release tag must match the stable gem version v#{version}.")
+      expect(summary.read).to be_empty
+    end
+  end
+
+  def verify_release(tag, summary_path)
+    env = { 'GITHUB_REF_NAME' => tag, 'GITHUB_STEP_SUMMARY' => summary_path }
+    Open3.capture2e(env, 'bash', '-e', '-c', script, chdir: root)
   end
 end

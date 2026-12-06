@@ -2,6 +2,7 @@
 
 require 'io/console'
 require 'stringio'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module PreviewSize
@@ -18,7 +19,7 @@ module TerminalImage
       dimensions = native_dimensions(file, encoder)
       bounds = size.zip(cells).map { |count, pixels| count * pixels }
       fitted = fit(*dimensions, *bounds)
-      return [file, encoder, *arguments] if fitted == dimensions
+      return [file, encoder, *arguments] if fitted == dimensions && encoder != :encode_for_iterm2
       return [resized_png(file, fitted, dimensions), encoder] if encoder == :encode_for_kitty
 
       [file, encoder, *arguments, fitted]
@@ -66,17 +67,18 @@ module TerminalImage
     private_class_method :window_size
 
     def self.native_dimensions(file, encoder)
-      dimensions = SixelEncoder.ppm_dimensions(file) if encoder == :encode_for_libsixel
-      dimensions ||= FastImage.size(file)
-      return dimensions if dimensions&.all?(&:positive?)
+      return Iterm2Encoder.image_dimensions(file) if encoder == :encode_for_iterm2
 
-      error = encoder == :encode_for_iterm2 ? InvalidImage : UnsupportedFormat
-      raise error, 'Could not determine image dimensions'
+      dimensions = SixelEncoder.ppm_dimensions(file) if encoder == :encode_for_libsixel
+      width, height = dimensions || FastImage.size(file)
+      return [width, height] if [width, height].all? { |dimension| dimension&.positive? }
+
+      raise UnsupportedFormat, 'Could not determine image dimensions'
     end
     private_class_method :native_dimensions
 
     def self.resized_png(file, fitted, dimensions)
-      AnsiEncoder.ensure_within_pixel_limit(*dimensions)
+      RasterLimit.check(*dimensions)
       file.rewind
       stream = BoundedPngDatastream.from_io(file)
       StringIO.new(resize_png(stream, *fitted).to_blob)
