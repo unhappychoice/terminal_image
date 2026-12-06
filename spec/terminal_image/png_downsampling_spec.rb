@@ -160,6 +160,25 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
+  {
+    grayscale: [ChunkyPNG::COLOR_GRAYSCALE, [0x1200], [0x1201], [18, 18, 18]],
+    RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
+  }.each do |format, (mode, key, opaque, rgb)|
+    [[4, '  ▀▀'], [2, ' ▀']].each do |width, glyphs|
+      it "matches the full 16-bit #{format} transparency key at preview width #{width}" do
+        source = ChunkyPNG::Image.new(4, 1, ChunkyPNG::Color::BLACK)
+        stream = source.to_datastream(color_mode: mode)
+        stream.header_chunk.depth = 16
+        stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
+        data = "\x00".b + (key + key + opaque + opaque).pack('n*')
+        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+        expected = "\e[49m" + glyphs.sub('▀', "\e[38;2;#{rgb.join(';')}m▀") + "\e[0m"
+        expect(encoder.encode(StringIO.new(stream.to_blob), width: width)).to eq(expected)
+      end
+    end
+  end
+
   [false, true].each do |interlace|
     it "handles a zlib stream split across multiple IDAT chunks (interlace: #{interlace})" do
       stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: interlace)
@@ -169,6 +188,65 @@ RSpec.describe 'ANSI PNG downsampling' do
 
       expect_reference_output(stream.to_blob)
     end
+  end
+
+  it 'feeds a single poorly compressible IDAT to the inflater as it is read' do
+    pixels = Random.new(42).bytes(512 * 512 * 4).unpack('N*')
+    source = ChunkyPNG::Image.new(512, 512, pixels)
+    stream = source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
+    compressed = stream.data_chunks.map(&:content).join
+    expect(compressed.bytesize).to be > 1_000_000
+    stream.data_chunks = [ChunkyPNG::Chunk::ImageData.new('IDAT', compressed)]
+    input = StringIO.new(stream.to_blob)
+    payload_start = input.string.index('IDAT') + 4
+    payload_range = payload_start...(payload_start + compressed.bytesize)
+    expected = encoder.encode(StringIO.new(source.resample_nearest_neighbor(80, 80).to_blob), width: 80)
+    payload_read = 0
+    inflated_input = 0
+
+    allow(input).to receive(:read).and_wrap_original do |read, size|
+      expect(size).to be <= 16_384
+      payload_read += size if payload_range.cover?(input.pos)
+      read.call(size)
+    end
+    inflater = Zlib::Inflate.new
+    allow(Zlib::Inflate).to receive(:new).and_return(inflater)
+    allow(inflater).to receive(:inflate).and_wrap_original do |inflate, block, &append|
+      inflated_input += block.bytesize
+      expect(inflated_input).to eq(payload_read)
+      inflate.call(block, &append)
+    end
+
+    expect(encoder.encode(input, width: 80)).to eq(expected)
+    expect(inflated_input).to eq(compressed.bytesize)
+  end
+
+  it 'validates IDAT CRCs even after the zlib stream has finished' do
+    stream = image.to_datastream
+    stream.data_chunks << ChunkyPNG::Chunk::ImageData.new('IDAT', ''.b)
+    blob = stream.to_blob
+    crc_byte = blob.rindex('IEND') - 5
+    blob.setbyte(crc_byte, blob.getbyte(crc_byte) ^ 1)
+
+    expect { encoder.encode(StringIO.new(blob), width: 7) }.to raise_error(ChunkyPNG::CRCMismatch)
+  end
+
+  it 'preserves decoding when an ancillary chunk appears between IDAT chunks' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    expected = encoder.encode(StringIO.new(stream.to_blob), width: 7)
+    first, rest = stream.data_chunks.first.content.unpack('a3a*')
+    chunks = [
+      stream.header_chunk,
+      ChunkyPNG::Chunk::ImageData.new('IDAT', first),
+      ChunkyPNG::Chunk::Text.new('Title', 'Sample'),
+      ChunkyPNG::Chunk::ImageData.new('IDAT', rest),
+      stream.end_chunk
+    ]
+    input = StringIO.new(''.b)
+    input << ChunkyPNG::Datastream::SIGNATURE
+    chunks.each { |chunk| chunk.write(input) }
+
+    expect(encoder.encode(input, width: 7)).to eq(expected)
   end
 
   it 'rejects an Adam7 stream truncated within the unsampled final pass' do

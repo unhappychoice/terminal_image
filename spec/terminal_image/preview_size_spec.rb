@@ -20,6 +20,13 @@ RSpec.describe 'bounded previews' do
     expect(plain(TerminalImage.encode(png(20, 80), size: [20, 4]))).to eq((['▀▀'] * 4).join("\n"))
   end
 
+  it 'falls back to ANSI for explicit Sixel previews sized without a console' do
+    expect(TerminalImage.encode(png(20, 80), sixel: true)).to start_with("\eP")
+
+    output = TerminalImage.encode(png(20, 80), sixel: true, size: [20, 4])
+    expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+  end
+
   it 'limits a wide PNG to the requested columns' do
     expect { TerminalImage.show(png(80, 20), size: [8, 20], sixel: false) }
       .to output("#{TerminalImage::AnsiEncoder.encode(png(8, 2))}\n").to_stdout
@@ -152,6 +159,32 @@ RSpec.describe 'bounded previews' do
       it 'rejects an invalid PPM header' do
         expect { TerminalImage.encode(StringIO.new("P6\n0 8\n255\n"), sixel: true, size: [1, 1]) }
           .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+      end
+    end
+
+    { [20, 10] => [150, 150], [10, 5] => [80, 80] }.each do |size, (width, height)|
+      it "encodes and shows a #{width}x#{height} Sixel preview while preserving the file position" do
+        File.open('spec/files/sample.png', 'rb') do |source|
+          source.pos = 16
+
+          encoded = TerminalImage.encode(source, sixel: true, size: size)
+          expect(encoded).to include(%("1;1;#{width};#{height}))
+          expect(source.pos).to eq(16)
+
+          expect { TerminalImage.show(source, sixel: true, size: size) }.to output("#{encoded}\n").to_stdout
+          expect(source.pos).to eq(16)
+        end
+      end
+    end
+
+    %i[encode show].each do |method|
+      it "preserves the Sixel input position when #{method} cannot determine the dimensions" do
+        source = StringIO.new('invalid image')
+        source.pos = 5
+
+        expect { TerminalImage.public_send(method, source, sixel: true, size: [1, 1]) }
+          .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        expect(source.pos).to eq(5)
       end
     end
 
