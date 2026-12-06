@@ -176,9 +176,7 @@ module TerminalImage
       end
 
       def check_size(bytes)
-        return if bytes <= MAX_BYTES
-
-        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit"
+        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit" if bytes > MAX_BYTES
       end
     end
   end
