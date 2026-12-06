@@ -33,7 +33,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   shared_context 'with an image URL' do
     let(:url) { 'http://example.com/sample.png' }
     let(:image) { File.binread('spec/files/sample.png') }
-    let(:http) { instance_double(Net::HTTP) }
+    let(:http) { download_http.new('example.com', 80, nil) }
     let(:response) { Net::HTTPOK.new('1.1', '200', 'OK') }
 
     around do |example|
@@ -614,6 +614,23 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       expect { TerminalImage.encode_url('https://example.com/sample.png') }
         .to raise_error(ArgumentError, 'HTTPS to HTTP redirect is forbidden')
+    end
+
+    it 'retries once when a reused socket closes before the redirect response arrives' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = '/redirected.png'
+      allow(redirect).to receive(:read_body)
+      expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+        .ordered.and_yield(redirect).and_return(redirect)
+      expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
+        .ordered.and_raise(EOFError)
+      expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
+        .ordered.and_yield(response).and_return(response)
+      expect(TerminalImage).to receive(:encode).with(an_instance_of(File), sixel: nil, size: nil) do |file|
+        expect(file.read).to eq(image)
+      end
+
+      TerminalImage.encode_url(url)
     end
 
     it 'follows a relative redirect and writes only the final response to the tempfile' do
