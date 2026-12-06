@@ -36,10 +36,9 @@ module TerminalImage
     private
 
     def pass_decoder(pass, pixels, line_size)
-      offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass) if @header.interlace == ChunkyPNG::INTERLACING_ADAM7
-      x_shift, x_offset, y_shift, y_offset = offsets || [0, 0, 0, 0]
-      columns = pass_samples(@columns, x_shift, x_offset)
-      rows = pass_samples(@rows, y_shift, y_offset)
+      offsets = @header.interlace.zero? ? [0, 0, 0, 0] : ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
+      columns = pass_samples(@columns, *offsets.first(2))
+      rows = pass_samples(@rows, *offsets.last(2))
       return method(:validate_filter) if columns.empty? || rows.empty?
 
       decode_pass(pixels, columns.transpose, rows.to_h, line_size)
@@ -47,7 +46,10 @@ module TerminalImage
 
     def decode_pass(pixels, columns, rows, line_size)
       buffer = "\x00".b * (2 * line_size)
+      last_sampled_row = rows.keys.max
       lambda do |source, source_offset, y|
+        next validate_filter(source, source_offset, y) if y > last_sampled_row
+
         offset = unfilter(buffer, source, source_offset, y, line_size)
         write_row(pixels, rows[y], buffer, offset, columns) if rows.key?(y)
       end
@@ -72,9 +74,8 @@ module TerminalImage
     def unfilter(buffer, source, source_offset, row, line_size)
       # Alternate slots so ChunkyPNG can read the previous row in place.
       offset = row.even? ? 0 : line_size
-      previous = line_size - offset unless row.zero?
       buffer.bytesplice(offset, line_size, source, source_offset, line_size)
-      decode_png_str_scanline(buffer, offset, previous, line_size - 1, @pixel_size)
+      decode_png_str_scanline(buffer, offset, row.zero? ? nil : line_size - offset, line_size - 1, @pixel_size)
       offset
     end
 
