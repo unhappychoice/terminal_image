@@ -140,6 +140,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       TerminalImage.public_send(method, 'https://proxied.example/sample.png')
     end
 
+    it 'reports malformed proxy configuration without exposing credentials' do
+      allow(ENV).to receive(:[]).with('https_proxy').and_return('http://proxy-user:placeholder-secret@proxy host:3128')
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+      allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+      expect(download_http).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
+        .to raise_error(ArgumentError, 'Invalid HTTP proxy URL') { |error| expect(error.cause).to be_nil }
+    end
+
     it 'rejects unsupported proxy schemes before connecting' do
       allow(ENV).to receive(:[]).with('https_proxy').and_return('https://proxy.example:8080')
       allow(ENV).to receive(:[]).with('no_proxy').and_return('')
