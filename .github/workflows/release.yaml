@@ -1,16 +1,12 @@
 name: release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Release version
-        required: true
-        type: choice
-        options:
-          - major
-          - minor
-          - patch
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
 jobs:
   push:
     name: Push gem to RubyGems.org
@@ -19,7 +15,7 @@ jobs:
       name: release
     permissions:
       id-token: write
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Ruby
@@ -28,17 +24,19 @@ jobs:
           bundler-cache: true
           bundler: Gemfile.lock
           ruby-version: .ruby-version
-      - name: Setup Git
+      - name: Verify release version and record notes
         run: |
-          git config --global user.email "unhappychoice@gmail.com"
-          git config --global user.name "Yuji Ueki"
-      - name: Bump version
-        run: |
-          git status
-          BUNDLE_FROZEN=true bundle exec gem bump --version ${{inputs.version}} --message ':tada: Bump %{name} to %{version}'
-          git status
-          bundle config set frozen false
-          bundle install
-          git add .
-          git commit --amend --no-edit
+          ruby -r./lib/terminal_image/version <<'RUBY'
+          version = TerminalImage::VERSION
+          unless version.match?(/\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/) &&
+                 ENV.fetch('GITHUB_REF_NAME') == "v#{version}"
+            abort "Release tag must match the stable gem version v#{version}."
+          end
+
+          sections = File.read('CHANGELOG.md').split(/^## /)
+          notes = sections.find { |section| section.lines.first&.chomp == "[#{version}]" }
+          abort "Missing changelog entry for #{version}." unless notes
+
+          File.open(ENV.fetch('GITHUB_STEP_SUMMARY'), 'a') { |summary| summary.puts "## #{notes}" }
+          RUBY
       - uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0

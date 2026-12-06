@@ -3,6 +3,7 @@
 require 'chunky_png'
 require 'zlib'
 require 'terminal_image/png_chunk_reader'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   class BoundedPngDatastream < ChunkyPNG::Datastream
@@ -65,7 +66,7 @@ module TerminalImage
 
     def scanline_passes
       header = header_chunk
-      AnsiEncoder.ensure_within_pixel_limit(header.width, header.height)
+      RasterLimit.check(header.width, header.height)
       depth = header.depth
       raise ChunkyPNG::NotSupported, "Unsupported bit depth: #{depth}" unless [1, 2, 4, 8, 16].include?(depth)
 

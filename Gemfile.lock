@@ -16,12 +16,10 @@ GEM
     diff-lcs (1.6.2)
     erb (6.0.7)
     fastimage (2.4.3)
-    ffi (1.17.4)
     ffi (1.17.4-x86_64-darwin)
     ffi (1.17.4-x86_64-linux-gnu)
     formatador (1.2.3)
       reline
-    gem-release (2.2.4)
     guard (2.21.0)
       formatador (>= 0.2.4)
       listen (>= 2.7, < 4.0)
@@ -67,7 +65,6 @@ GEM
     pp (0.6.4)
       prettyprint
     prettyprint (0.2.1)
-    prism (2.1.0)
     prism (2.1.0-x86_64-darwin)
     prism (2.1.0-x86_64-linux-gnu)
     pry (0.16.1)
@@ -140,7 +137,6 @@ PLATFORMS
 
 DEPENDENCIES
   bundler (~> 4.1)
-  gem-release
   guard
   guard-rspec
   guard-rubocop
