@@ -170,6 +170,58 @@ RSpec.describe TerminalImage::PngConverter do
     end
   end
 
+  describe 'conversion policy errors' do
+    it 'reports a conversion launch failure after a successful policy probe and removes the policy directory' do
+      Dir.mktmpdir do |directory|
+        policy_path = File.join(directory, 'policy-directory')
+        executable = write_converter(directory, <<~RUBY)
+          abort 'Unexpected command' unless ARGV == ['-list', 'policy']
+          config_home = ENV.fetch('XDG_CONFIG_HOME')
+          File.write(#{policy_path.inspect}, config_home)
+          File.unlink($PROGRAM_NAME)
+          puts 'Path: ' + File.join(config_home, 'ImageMagick', 'policy.xml')
+          puts 'Policy: Delegate rights: None pattern: *'
+          puts 'Policy: Path rights: None pattern: @*'
+        RUBY
+
+        expect do
+          described_class.convert(StringIO.new, type: :gif, command: 'magick', executable: executable, bounds: [80])
+        end.to raise_error(TerminalImage::UnsupportedFormat, 'magick conversion process failed (Errno::ENOENT)') { |error|
+          expect(error.cause).to be_a(Errno::ENOENT)
+        }
+        expect(File).not_to exist(File.read(policy_path))
+      end
+    end
+
+    it 'reports a policy verification error and removes the policy directory when the probe cannot start' do
+      policy_directory = nil
+      expect(Open3).to receive(:popen2).with(kind_of(Hash), 'magick', '-list', 'policy', err: File::NULL) do |env|
+        policy_directory = env.fetch('XDG_CONFIG_HOME')
+        expect(File).to exist(File.join(policy_directory, 'ImageMagick', 'policy.xml'))
+        raise Errno::ENOENT, 'magick'
+      end
+
+      expect do
+        described_class.convert(StringIO.new, type: :gif, command: 'magick', bounds: [80])
+      end.to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
+      expect(File).not_to exist(policy_directory)
+    end
+
+    it 'reports a policy setup error and removes the policy directory when the policy cannot be copied' do
+      policy_directory = nil
+      expect(FileUtils).to receive(:cp) do |_source, target|
+        policy_directory = File.dirname(target, 2)
+        raise Errno::EACCES, target
+      end
+      expect(Open3).not_to receive(:popen2)
+
+      expect do
+        described_class.convert(StringIO.new, type: :gif, command: 'magick', bounds: [80])
+      end.to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
+      expect(File).not_to exist(policy_directory)
+    end
+  end
+
   describe 'subprocess deadlines' do
     it 'reaps a stalled version probe and releases another validation waiting on the lock' do
       stub_const('TerminalImage::PngConverter::PROBE_TIMEOUT', 1)

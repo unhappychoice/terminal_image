@@ -9,8 +9,8 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         file.rewind
-        command = [[executable, 'img2sixel']]
-        command.push('-S', '-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
+        command = [[executable, 'img2sixel'], '-S']
+        command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
         with_converter_input(file) { |input| convert(input, command, destination) }
       ensure
         file.pos = position if position

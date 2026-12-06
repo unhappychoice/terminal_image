@@ -11,6 +11,13 @@ RSpec.describe 'GitHub Actions test workflow' do
   let(:coverage_job) { jobs.fetch('coverage') }
   let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
 
+  it 'checks lint and formatting for the library and CLI' do
+    lint_job = jobs.fetch('lint')
+
+    expect(lint_job['if']).to be_nil
+    expect(lint_job.fetch('steps')).to include(a_hash_including('run' => 'bundle exec rubocop lib exe/terminal_image'))
+  end
+
   it 'uses the locked Bundler version and caches gems for lint and test jobs' do
     jobs.values_at('lint', 'test').each do |job|
       expect(job.fetch('steps')).to include(a_hash_including(

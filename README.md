@@ -13,6 +13,12 @@ TerminalImage supports [iTerm2](https://iterm2.com/index.html), sixel via [libsi
 
 ![](./images/example.png)
 
+## Features
+
+- Display local images and images from HTTP(S) URLs from Ruby, or return the encoded preview as a string.
+- Automatically select iTerm2, Sixel via `img2sixel`, or 24-bit ANSI output. The current source also supports Kitty for PNG images.
+- Use the unreleased command-line tool to preview images from the shell. The current source can fit previews within a specified number of terminal columns and rows from Ruby or the command line.
+
 ## Installation
 
 To install from [RubyGems](https://rubygems.org/gems/terminal_image), add this line to your application's Gemfile. RubyGems version `1.1.0` does not support Kitty.
@@ -118,6 +124,8 @@ described in [Fallback](#fallback).
 Kitty support is unreleased. Use the Git dependency in [Installation](#installation) to enable it.
 
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
+When Kitty resizes a PNG locally, a source image over 50 million pixels (width × height) raises
+`TerminalImage::ImageTooLarge` before decoding.
 
 ## Fallback
 
