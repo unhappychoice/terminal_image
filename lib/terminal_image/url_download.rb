@@ -110,8 +110,7 @@ module TerminalImage
       end
 
       def proxy_arguments(uri)
-        proxy = uri.find_proxy
-        return [nil] unless proxy
+        return [nil] unless (proxy = uri.find_proxy)
         raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
 
         user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
