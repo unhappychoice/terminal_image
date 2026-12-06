@@ -49,6 +49,30 @@ module TerminalImage
     end
     private_constant :HTTP
 
+    module ImageURI
+      private
+
+      def parse_image_uri(url)
+        URI.parse(url)
+      rescue URI::Error => e
+        raise e.class, 'Invalid image URL', cause: nil
+      end
+
+      def redirect_uri(uri, response, redirect_count)
+        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
+        raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
+
+        target = uri + response['location']
+        return target unless uri.scheme == 'https' && target.scheme == 'http'
+
+        raise ArgumentError, 'HTTPS to HTTP redirect is forbidden'
+      rescue URI::Error => e
+        raise e.class, 'Invalid HTTP redirect target', cause: nil
+      end
+    end
+    private_constant :ImageURI
+    extend ImageURI
+
     class << self
       def write(url, file, timeout:)
         validate_timeout(timeout)
@@ -65,7 +89,7 @@ module TerminalImage
       end
 
       def download(url, file, deadline)
-        uri = URI.parse(url)
+        uri = parse_image_uri(url)
         visited = Set.new
         connection = redirect_connection(uri, visited)
         uri, connection = download_session(uri, connection, file, deadline, visited) while uri
@@ -155,16 +179,6 @@ module TerminalImage
         return if bytes <= MAX_BYTES
 
         raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit"
-      end
-
-      def redirect_uri(uri, response, redirect_count)
-        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
-        raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
-
-        target = uri + response['location']
-        return target unless uri.scheme == 'https' && target.scheme == 'http'
-
-        raise ArgumentError, 'HTTPS to HTTP redirect is forbidden'
       end
     end
   end

@@ -122,8 +122,7 @@ RSpec.describe 'terminal_image command' do
     %w[--size 40 sample.png] => /invalid argument/,
     %w[--size 40x-2 sample.png] => /invalid argument/,
     ['missing-image.png'] => /Not a regular file/,
-    ['https://example.com/invalid path.png'] => /bad URI/,
-    ['hTtPs://example.com/invalid path.png'] => /bad URI/
+    ['hTtPs://example.com/invalid path.png'] => /Invalid image URL/
   }.each do |args, message|
     it "reports an error for #{args.inspect}" do
       stdout, stderr, status = run_command(*args)
@@ -131,6 +130,38 @@ RSpec.describe 'terminal_image command' do
       expect(status).not_to be_success
       expect(stdout).to be_empty
       expect(stderr).to match(message)
+    end
+  end
+
+  it 'omits credentials and tokens from malformed URL errors' do
+    url = 'https://user:private-password@example.com/invalid path.png?token=private-token'
+    stdout, stderr, status = run_command(url)
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout).to be_empty
+    expect(stderr).to eq("terminal_image: Invalid image URL\n")
+  end
+
+  it 'omits the signature from malformed redirect errors' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      responder = Thread.new do
+        server.accept.tap do |client|
+          client.each_line { |line| break if line == "\r\n" }
+          client.write("HTTP/1.1 302 Found\r\nLocation: /invalid path.png?signature=private-signature\r\n" \
+                       "Content-Length: 0\r\nConnection: close\r\n\r\n")
+        ensure
+          client.close
+        end
+      end
+
+      begin
+        stdout, stderr, status = run_command("http://127.0.0.1:#{server.addr[1]}/sample.png")
+        expect(status.exitstatus).to eq(1)
+        expect(stdout).to be_empty
+        expect(stderr).to eq("terminal_image: Invalid HTTP redirect target\n")
+      ensure
+        responder.kill.join
+      end
     end
   end
 
