@@ -124,6 +124,8 @@ described in [Fallback](#fallback).
 Kitty support is unreleased. Use the Git dependency in [Installation](#installation) to enable it.
 
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
+When Kitty resizes a PNG locally, a source image over 50 million pixels (width × height) raises
+`TerminalImage::ImageTooLarge` before decoding.
 
 ## Fallback
 
