@@ -10,19 +10,6 @@ module TerminalImage
     MAX_REDIRECTS = 64
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
 
-    module DeadlineRead
-      attr_writer :download_deadline
-
-      def read(...)
-        # Net::HTTP may try to read the chunk terminator after a failed body read.
-        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        raise Timeout::Error, 'execution expired' if now >= @download_deadline
-
-        super
-      end
-    end
-    private_constant :DeadlineRead
-
     class HTTP < Net::HTTP
       attr_writer :download_deadline
 
@@ -38,6 +25,19 @@ module TerminalImage
         reused = false
         retry
       end
+
+      module DeadlineRead
+        attr_writer :download_deadline
+
+        def read(...)
+          # Net::HTTP may try to read the chunk terminator after a failed body read.
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          raise Timeout::Error, 'execution expired' if now >= @download_deadline
+
+          super
+        end
+      end
+      private_constant :DeadlineRead
 
       private
 
@@ -134,8 +134,7 @@ module TerminalImage
       end
 
       def check_complete_body(response, bytes, expected_bytes)
-        return unless expected_bytes && bytes < expected_bytes
-        return if response.chunked? || !response.class.body_permitted?
+        return unless expected_bytes && bytes < expected_bytes && !response.chunked? && response.class.body_permitted?
 
         raise EOFError, "Incomplete image download: received #{bytes} of #{expected_bytes} bytes"
       end
