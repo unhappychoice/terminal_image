@@ -69,12 +69,20 @@ module TerminalImage
     def self.native_dimensions(file, encoder)
       return Iterm2Encoder.image_dimensions(file) if encoder == :encode_for_iterm2
 
-      width, height = FastImage.size(file)
+      width, height = encoder == :encode_for_libsixel ? sixel_dimensions(file) : FastImage.size(file)
       return [width, height] if width&.positive? && height&.positive?
 
       raise UnsupportedFormat, 'Could not determine image dimensions'
     end
     private_class_method :native_dimensions
+
+    def self.sixel_dimensions(file)
+      position = file.pos
+      FastImage.size(file)
+    ensure
+      file.pos = position if position
+    end
+    private_class_method :sixel_dimensions
 
     def self.resized_png(file, fitted, dimensions)
       RasterLimit.check(*dimensions)
