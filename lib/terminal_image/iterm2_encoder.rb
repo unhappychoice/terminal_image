@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'terminal_image/inline_payload'
+require 'base64'
 require 'fastimage'
 
 module TerminalImage
@@ -12,25 +12,36 @@ module TerminalImage
       def show(file, output, dimensions = nil)
         output.write(iterm2_header(file, dimensions))
         begin
-          # A length-limited read returns raw bytes even when IO transcoding is enabled.
-          while (chunk = file.read(READ_SIZE))
-            output.write(Base64.strict_encode64(chunk))
-          end
+          each_encoded_chunk(file) { |chunk| output.write(chunk) }
         ensure
           output.puts "\a"
         end
       end
 
       def encode(file, dimensions = nil)
-        "#{iterm2_header(file, dimensions)}#{InlinePayload.encode(file)}\a"
+        frame = iterm2_header(file, dimensions)
+        each_encoded_chunk(file) { |chunk| frame << chunk }
+        frame << "\a"
+      end
+
+      def image_dimensions(file)
+        width, height = FastImage.size(file)
+        return [width, height] if width&.positive? && height&.positive?
+
+        raise InvalidImage, 'Could not determine image dimensions'
       end
 
       private
 
-      def iterm2_header(file, dimensions)
-        width, height = dimensions || FastImage.size(file)
-        raise InvalidImage, 'Could not determine image dimensions' unless width && height
+      def each_encoded_chunk(file)
+        # A length-limited read returns raw bytes even when IO transcoding is enabled.
+        while (chunk = file.read(READ_SIZE))
+          yield Base64.strict_encode64(chunk)
+        end
+      end
 
+      def iterm2_header(file, dimensions)
+        width, height = dimensions || image_dimensions(file)
         "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:"
       end
     end

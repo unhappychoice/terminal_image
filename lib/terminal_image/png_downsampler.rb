@@ -26,7 +26,7 @@ module TerminalImage
       pixels = Array.new(@columns.size * @rows.size)
       decode_line = nil
       @stream.each_scanline do |pass, source, source_offset, line_size, y|
-        decode_line = pass_decoder(pass, pixels, "\x00".b * (2 * line_size), line_size) if y.zero?
+        decode_line = pass_decoder(pass, pixels, line_size) if y.zero?
         decode_line.call(source, source_offset, y)
       end
       ChunkyPNG::Canvas.new(@columns.size, @rows.size, pixels)
@@ -34,32 +34,34 @@ module TerminalImage
 
     private
 
-    def pass_decoder(pass, pixels, buffer, line_size)
-      x_shift, x_offset, y_shift, y_offset = pass_offsets(pass)
-      columns = pass_samples(@columns, x_shift, x_offset).transpose
-      target_row = 0
+    def pass_decoder(pass, pixels, line_size)
+      offsets = @header.interlace.zero? ? [0, 0, 0, 0] : ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
+      x_shift, x_offset, y_shift, y_offset = offsets
+      columns = pass_samples(@columns, x_shift, x_offset)
+      rows = pass_samples(@rows, y_shift, y_offset)
+      return method(:validate_filter) if columns.empty? || rows.empty?
+
+      decode_pass(pixels, columns.transpose, rows.to_h, line_size)
+    end
+
+    def decode_pass(pixels, columns, rows, line_size)
+      buffer = "\x00".b * (2 * line_size)
+      last_sampled_row = rows.keys.max
       lambda do |source, source_offset, y|
+        next validate_filter(source, source_offset, y) if y > last_sampled_row
+
         offset = unfilter(buffer, source, source_offset, y, line_size)
-        source_row = (y << y_shift) + y_offset
-        target_row = advance_to_row(target_row, source_row)
-        write_row(pixels, target_row, buffer, offset, columns) if @rows[target_row] == source_row
+        write_row(pixels, rows[y], buffer, offset, columns) if rows.key?(y)
       end
     end
 
-    def advance_to_row(target_row, source_row)
-      target_row += 1 while @rows.fetch(target_row, @header.height) < source_row
-      target_row
-    end
+    def validate_filter(source, source_offset, _row)
+      filter = source.getbyte(source_offset)
 
-    def pass_offsets(pass)
-      return [0, 0, 0, 0] if @header.interlace == ChunkyPNG::INTERLACING_NONE
-
-      ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
+      raise ChunkyPNG::NotSupported, "Unknown filter type: #{filter}!" if filter > ChunkyPNG::FILTER_PAETH
     end
 
     def write_row(pixels, row, buffer, offset, (source, target))
-      return unless source
-
       sample = decode_sample(buffer, offset, source)
       target.each_with_index { |x, index| pixels[(row * @columns.size) + x] = sample[index] }
     end
@@ -72,9 +74,8 @@ module TerminalImage
     def unfilter(buffer, source, source_offset, row, line_size)
       # Alternate slots so ChunkyPNG can read the previous row in place.
       offset = row.even? ? 0 : line_size
-      previous = line_size - offset unless row.zero?
       buffer.bytesplice(offset, line_size, source, source_offset, line_size)
-      decode_png_str_scanline(buffer, offset, previous, line_size - 1, @pixel_size)
+      decode_png_str_scanline(buffer, offset, row.zero? ? nil : line_size - offset, line_size - 1, @pixel_size)
       offset
     end
 

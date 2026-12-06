@@ -33,7 +33,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   shared_context 'with an image URL' do
     let(:url) { 'http://example.com/sample.png' }
     let(:image) { File.binread('spec/files/sample.png') }
-    let(:http) { instance_double(Net::HTTP) }
+    let(:http) { download_http.new('example.com', 80, nil) }
     let(:response) { Net::HTTPOK.new('1.1', '200', 'OK') }
 
     around do |example|
@@ -138,6 +138,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
 
       TerminalImage.public_send(method, 'https://proxied.example/sample.png')
+    end
+
+    it 'reports malformed proxy configuration without exposing credentials' do
+      allow(ENV).to receive(:[]).with('https_proxy').and_return('http://proxy-user:placeholder-secret@proxy host:3128')
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+      allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+      expect(download_http).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
+        .to raise_error(ArgumentError, 'Invalid HTTP proxy URL') { |error| expect(error.cause).to be_nil }
     end
 
     it 'rejects unsupported proxy schemes before connecting' do
@@ -294,6 +304,19 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           socket&.close
         end
       end
+    end
+  end
+
+  {
+    depth: [3, 'Unsupported bit depth: 3'],
+    interlace: [2, 'Invalid PNG interlace method: 2']
+  }.each do |field, (value, message)|
+    it "rejects an invalid PNG #{field} in the ANSI fallback" do
+      stream = ChunkyPNG::Image.new(1, 1).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+      stream.header_chunk.public_send("#{field}=", value)
+
+      expect { TerminalImage.encode(StringIO.new(stream.to_blob), sixel: false, size: [1, 1]) }
+        .to raise_error(ChunkyPNG::NotSupported, message)
     end
   end
 
@@ -616,6 +639,23 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(ArgumentError, 'HTTPS to HTTP redirect is forbidden')
     end
 
+    it 'retries once when a reused socket closes before the redirect response arrives' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = '/redirected.png'
+      allow(redirect).to receive(:read_body)
+      expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+        .ordered.and_yield(redirect).and_return(redirect)
+      expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
+        .ordered.and_raise(EOFError)
+      expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
+        .ordered.and_yield(response).and_return(response)
+      expect(TerminalImage).to receive(:encode).with(an_instance_of(File), sixel: nil, size: nil) do |file|
+        expect(file.read).to eq(image)
+      end
+
+      TerminalImage.encode_url(url)
+    end
+
     it 'follows a relative redirect and writes only the final response to the tempfile' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/redirected.png'
@@ -790,7 +830,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
     end
 
-    it 'reports diagnostics after streaming partial output' do
+    it 'reports diagnostics and only prints partial output from show' do
       Dir.mktmpdir do |directory|
         converter = File.join(directory, 'test converter')
         File.write(converter, <<~RUBY)
@@ -808,6 +848,12 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
             TerminalImage::ConversionError, /img2sixel could not convert the image.*exit 7.*: diagnostic/
           )
         end.to output('partial').to_stdout
+
+        expect do
+          expect { TerminalImage.encode(@invalid_image) }.to raise_error(
+            TerminalImage::ConversionError, /img2sixel could not convert the image.*exit 7.*: diagnostic/
+          )
+        end.not_to output.to_stdout
       end
     end
   end
@@ -864,6 +910,24 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
+
+      [0, 1, 2].each do |remainder|
+        it "encodes with bounded reads and #{remainder} trailing Base64 input bytes" do
+          image = File.binread('spec/files/sample.png').ljust(150_000 + remainder, "\xff".b)
+          input = StringIO.new(image)
+          header = expected.split(':', 2).first
+          frame = "#{header}:#{Base64.strict_encode64(image)}\a"
+          payload_reads = 0
+          allow(input).to receive(:read).and_wrap_original do |read, length|
+            expect(length).to be_between(1, 64 * 1024)
+            payload_reads += 1 if length > 1024 && !input.eof?
+            read.call(length)
+          end
+
+          expect(TerminalImage.encode(input)).to eq(frame)
+          expect(payload_reads).to be >= 3
+        end
+      end
 
       it 'preserves image bytes and IO encoding when transcoding is enabled' do
         path = 'spec/files/sample.png'
