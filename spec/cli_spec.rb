@@ -165,6 +165,16 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'reports malformed proxy configuration without exposing credentials on stderr' do
+    stdout, stderr, status = run_command('http://192.0.2.1/sample.png',
+                                        'http_proxy' => 'http://proxy-user:placeholder-secret@proxy host:3128',
+                                        'HTTP_PROXY' => nil, 'no_proxy' => '', 'NO_PROXY' => nil)
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout).to be_empty
+    expect(stderr).to eq("terminal_image: Invalid HTTP proxy URL\n")
+  end
+
   it 'reports an error for an invalid local image' do
     stdout, stderr, status = run_command(__FILE__)
 

@@ -5,6 +5,7 @@ require 'io/console'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_downsampler'
 require 'terminal_image/preview_size'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -15,7 +16,6 @@ module TerminalImage
     RESET = "\e[0m"
     DEFAULT_WIDTH = 80
     MIN_VISIBLE_ALPHA = 128
-    MAX_PIXELS = 50_000_000
 
     class << self
       def encode(file, width: terminal_width, height: nil)
@@ -28,7 +28,7 @@ module TerminalImage
       end
 
       def each_row(file, width: terminal_width, height: nil)
-        ensure_within_pixel_limit(*png_dimensions(file))
+        RasterLimit.check(*png_dimensions(file))
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
         image = decode(stream, width, height)
@@ -41,12 +41,6 @@ module TerminalImage
 
       def terminal_width
         [console_width, ENV.fetch('COLUMNS', nil).to_i].compact.find(&:positive?) || DEFAULT_WIDTH
-      end
-
-      def ensure_within_pixel_limit(width, height)
-        return if width.to_i * height.to_i <= MAX_PIXELS
-
-        raise ImageTooLarge, "#{width}x#{height} exceeds the #{MAX_PIXELS} pixel limit of the ANSI fallback"
       end
 
       private

@@ -26,6 +26,19 @@ module TerminalImage
     class HTTP < Net::HTTP
       attr_writer :download_deadline
 
+      def get_image(path, reused:)
+        request(Net::HTTP::Get.new(path, 'Accept-Encoding' => 'identity')) do |response|
+          reused = false
+          yield response
+        end
+      rescue EOFError, Errno::ECONNRESET, Errno::EPIPE
+        # A keep-alive socket can close between Net::HTTP's EOF check and the request.
+        raise unless reused
+
+        reused = false
+        retry
+      end
+
       private
 
       def on_connect
@@ -35,6 +48,30 @@ module TerminalImage
       end
     end
     private_constant :HTTP
+
+    module ImageURI
+      private
+
+      def parse_image_uri(url)
+        URI.parse(url)
+      rescue URI::Error => e
+        raise e.class, 'Invalid image URL', cause: nil
+      end
+
+      def redirect_uri(uri, response, redirect_count)
+        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
+        raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
+
+        target = uri + response['location']
+        return target unless uri.scheme == 'https' && target.scheme == 'http'
+
+        raise ArgumentError, 'HTTPS to HTTP redirect is forbidden'
+      rescue URI::Error => e
+        raise e.class, 'Invalid HTTP redirect target', cause: nil
+      end
+    end
+    private_constant :ImageURI
+    extend ImageURI
 
     class << self
       def write(url, file, timeout:)
@@ -54,38 +91,45 @@ module TerminalImage
       def download(url, file, deadline)
         uri = parse_image_uri(url)
         visited = Set.new
-        loop do
-          validate_uri(uri)
-          raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
+        connection = redirect_connection(uri, visited)
+        uri, connection = download_session(uri, connection, file, deadline, visited) while uri
+      end
 
-          response = receive(uri, file, deadline)
-          return if response.is_a?(Net::HTTPSuccess)
-
-          uri = redirect_uri(uri, response, visited.size)
+      def download_session(uri, connection, file, deadline, visited)
+        host, port, proxy, ssl = connection
+        HTTP.start(host, port, *proxy, use_ssl: ssl, max_retries: 0, download_deadline: deadline) do |http|
+          follow_redirects(uri, connection, file, visited, http)
         end
       end
 
-      def parse_image_uri(url)
-        URI.parse(url)
-      rescue URI::Error => e
-        raise e.class, 'Invalid image URL', cause: nil
+      def follow_redirects(uri, connection, file, visited, http)
+        reused = false
+        loop do
+          response = receive(uri, file, http, reused: reused)
+          return if response.is_a?(Net::HTTPSuccess)
+
+          uri = redirect_uri(uri, response, visited.size)
+          target_connection = redirect_connection(uri, visited)
+          return [uri, target_connection] unless target_connection == connection
+
+          reused = true
+        end
       end
 
-      def validate_uri(uri)
-        return if uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
+      def redirect_connection(uri, visited)
+        unless uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
+          raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo'
+        end
+        raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
 
-        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo'
+        [uri.hostname.downcase, uri.port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
       end
 
-      def receive(uri, file, deadline)
-        options = { use_ssl: uri.is_a?(URI::HTTPS), max_retries: 0, download_deadline: deadline }
-        HTTP.start(uri.hostname, uri.port, *proxy_arguments(uri), **options) do |http|
-          request = Net::HTTP::Get.new(uri.request_uri, 'Accept-Encoding' => 'identity')
-          http.request(request) do |response|
-            raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
+      def receive(uri, file, http, reused:)
+        http.get_image(uri.request_uri, reused: reused) do |response|
+          raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
 
-            write_body(response, file, http)
-          end
+          write_body(response, file, http)
         end
       end
 
@@ -96,6 +140,8 @@ module TerminalImage
 
         user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
         [proxy.hostname, proxy.port, user, password]
+      rescue URI::Error
+        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
       end
 
       def write_body(response, file, http)
@@ -136,18 +182,6 @@ module TerminalImage
         return if bytes <= MAX_BYTES
 
         raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit"
-      end
-
-      def redirect_uri(uri, response, redirect_count)
-        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
-        raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
-
-        target = uri + response['location']
-        return target unless uri.scheme == 'https' && target.scheme == 'http'
-
-        raise ArgumentError, 'HTTPS to HTTP redirect is forbidden'
-      rescue URI::Error => e
-        raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
     end
   end

@@ -72,44 +72,82 @@ RSpec.describe 'bounded previews' do
       end
     end
 
-    it 'requests fitted pixel dimensions from iTerm2 and streams the original bytes' do
-      source = png(40, 120)
-      expected = "\e]1337;File=inline=1;width=11px;height=32px:#{Base64.strict_encode64(source.string)}\a"
-      expect(TerminalImage.encode(source, size: [10, 2])).to eq(expected)
-      source.rewind
-      expect { TerminalImage.show(source, size: [10, 2]) }.to output("#{expected}\n").to_stdout
-    end
+    {
+      'without a size limit' => [40, 120, nil, 40, 120],
+      'when the image fits' => [5, 8, [1, 1], 5, 8],
+      'when the image must shrink' => [40, 120, [10, 2], 11, 32]
+    }.each do |scenario, (width, height, size, display_width, display_height)|
+      context scenario do
+        let(:source) { png(width, height) }
+        let(:expected) do
+          payload = Base64.strict_encode64(source.string)
+          "\e]1337;File=inline=1;width=#{display_width}px;height=#{display_height}px:#{payload}\a"
+        end
 
-    it 'keeps the original iTerm2 dimensions when they fit' do
-      expect(TerminalImage.encode(png(5, 8), size: [1, 1])).to include('width=5px;height=8px:')
-    end
+        it 'encodes the original bytes with one dimension probe' do
+          expect(FastImage).to receive(:size).with(source).once.and_call_original
 
-    it 'sends a resized PNG to Kitty when both terminal markers are set' do
-      allow(ENV).to receive(:[]).and_call_original
-      { 'TERM' => 'xterm-kitty', 'TMUX' => nil, 'STY' => nil }.each do |key, value|
-        allow(ENV).to receive(:[]).with(key).and_return(value)
+          expect(TerminalImage.encode(source, size: size)).to eq(expected)
+        end
+
+        it 'streams the original bytes with one dimension probe' do
+          expect(FastImage).to receive(:size).with(source).once.and_call_original
+
+          expect { TerminalImage.show(source, size: size) }.to output("#{expected}\n").to_stdout
+        end
       end
-      output = TerminalImage.encode(png(120, 40), size: [3, 10])
-      payload = output.match(/;([^;]+)\e\\/)[1]
-      image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(payload))
-      expect([image.width, image.height]).to eq([24, 8])
-      expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
+    end
+
+    context 'with Kitty selected' do
+      before do
+        allow(ENV).to receive(:[]).and_call_original
+        { 'TERM' => 'xterm-kitty', 'TMUX' => nil, 'STY' => nil }.each do |key, value|
+          allow(ENV).to receive(:[]).with(key).and_return(value)
+        end
+      end
+
+      it 'sends a resized PNG to Kitty when both terminal markers are set' do
+        output = TerminalImage.encode(png(120, 40), size: [3, 10])
+        payload = output.match(/;([^;]+)\e\\/)[1]
+        image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(payload))
+        expect([image.width, image.height]).to eq([24, 8])
+        expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
+      end
+
+      it 'rejects oversized PNGs before decoding when fitting them to the requested size' do
+        stream = ChunkyPNG::Image.new(1, 1).to_datastream
+        stream.header_chunk.width = stream.header_chunk.height = 8000
+        expect(TerminalImage.const_get(:BoundedPngDatastream)).not_to receive(:from_io)
+
+        expect { TerminalImage.encode(StringIO.new(stream.to_blob), size: [3, 10]) }
+          .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
+      end
     end
 
     it 'passes fitted dimensions to the Sixel converter' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
-    it 'raises InvalidImage when an iTerm2 preview has unknown dimensions' do
-      expect { TerminalImage.encode(StringIO.new('invalid image'), size: [1, 1]) }
-        .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
-    end
+    [nil, [1, nil], [0, 8], [5, -1]].each do |dimensions|
+      [nil, [1, 1]].each do |size|
+        context "with dimensions #{dimensions.inspect} and size #{size.inspect}" do
+          let(:source) { png(5, 8) }
 
-    it 'writes nothing when an iTerm2 preview has unknown dimensions' do
-      expect do
-        expect { TerminalImage.show(StringIO.new('invalid image'), size: [1, 1]) }
-          .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
-      end.to output('').to_stdout
+          before { expect(FastImage).to receive(:size).with(source).once.and_return(dimensions) }
+
+          it 'rejects invalid iTerm2 dimensions during encoding' do
+            expect { TerminalImage.encode(source, size: size) }
+              .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
+          end
+
+          it 'rejects invalid iTerm2 dimensions before writing to stdout' do
+            expect do
+              expect { TerminalImage.show(source, size: size) }
+                .to raise_error(TerminalImage::InvalidImage, 'Could not determine image dimensions')
+            end.to output('').to_stdout
+          end
+        end
+      end
     end
   end
 end
