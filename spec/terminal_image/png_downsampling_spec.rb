@@ -160,6 +160,25 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
+  {
+    grayscale: [ChunkyPNG::COLOR_GRAYSCALE, [0x1200], [0x1201], [18, 18, 18]],
+    RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
+  }.each do |format, (mode, key, opaque, rgb)|
+    [[4, '  ▀▀'], [2, ' ▀']].each do |width, glyphs|
+      it "matches the full 16-bit #{format} transparency key at preview width #{width}" do
+        source = ChunkyPNG::Image.new(4, 1, ChunkyPNG::Color::BLACK)
+        stream = source.to_datastream(color_mode: mode)
+        stream.header_chunk.depth = 16
+        stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
+        data = "\x00".b + (key + key + opaque + opaque).pack('n*')
+        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+        expected = "\e[49m" + glyphs.sub('▀', "\e[38;2;#{rgb.join(';')}m▀") + "\e[0m"
+        expect(encoder.encode(StringIO.new(stream.to_blob), width: width)).to eq(expected)
+      end
+    end
+  end
+
   [false, true].each do |interlace|
     it "handles a zlib stream split across multiple IDAT chunks (interlace: #{interlace})" do
       stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: interlace)

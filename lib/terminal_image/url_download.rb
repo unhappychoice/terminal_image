@@ -93,9 +93,8 @@ module TerminalImage
       end
 
       def redirect_connection(uri, visited)
-        unless uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
-          raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo'
-        end
+        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
+          uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
         raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
 
         [uri.hostname.downcase, uri.port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
