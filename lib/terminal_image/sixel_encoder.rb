@@ -5,7 +5,23 @@ require 'tempfile'
 
 module TerminalImage
   module SixelEncoder
+    PPM_WHITESPACE = /[ \t\r\n\v\f]/
+    PPM_TOKEN_END = /[ \t\r\n\v\f#]/
+    PPM_MAX_DIMENSION = (2**31) - 1
+
     class << self
+      def ppm_dimensions(file)
+        position = file.pos
+        file.rewind
+        return unless file.read(2) == 'P6' && PPM_WHITESPACE.match?(file.read(1))
+
+        dimensions = Array.new(2) { ppm_number(file) }
+        max_value = ppm_number(file)
+        dimensions if dimensions.all? && (1..65_535).cover?(max_value)
+      ensure
+        file.pos = position
+      end
+
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         file.rewind
@@ -17,6 +33,31 @@ module TerminalImage
       end
 
       private
+
+      def ppm_number(file)
+        character = ppm_token_start(file)
+        value = 0
+        while /[0-9]/.match?(character)
+          value = (value * 10) + character.to_i
+          return if value > PPM_MAX_DIMENSION
+
+          character = file.read(1)
+        end
+        return unless value.positive? && PPM_TOKEN_END.match?(character)
+
+        file.pos -= 1 if character == '#'
+        value
+      end
+
+      def ppm_token_start(file)
+        while (character = file.read(1))
+          next if PPM_WHITESPACE.match?(character)
+          return character unless character == '#'
+
+          nil until (character = file.read(1)).nil? || character == "\n" || character == "\r"
+        end
+        nil
+      end
 
       def with_converter_input(file)
         input = IO.try_convert(file)

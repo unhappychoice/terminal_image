@@ -135,6 +135,33 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
+    context 'with a binary PPM' do
+      let(:source) { StringIO.new("P6\n# Red image\n32 8\n255\n".b + ("\xff\0\0".b * 256)) }
+
+      it 'encodes and shows a proportionally scaled preview' do
+        source.pos = 4
+        output = TerminalImage.encode(source, sixel: true, size: [1, 1])
+
+        expect(output).to include('"1;1;8;2')
+        expect(source.pos).to eq(4)
+        expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{output}\n").to_stdout
+        expect(source.pos).to eq(4)
+      end
+
+      it 'encodes and shows the original dimensions when the image fits' do
+        original = TerminalImage.encode(source, sixel: true)
+
+        expect(original).to include('"1;1;32;8')
+        expect(TerminalImage.encode(source, sixel: true, size: [5, 2])).to eq(original)
+        expect { TerminalImage.show(source, sixel: true, size: [5, 2]) }.to output("#{original}\n").to_stdout
+      end
+
+      it 'rejects an invalid PPM header' do
+        expect { TerminalImage.encode(StringIO.new("P6\n0 8\n255\n"), sixel: true, size: [1, 1]) }
+          .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+      end
+    end
+
     { [20, 10] => [150, 150], [10, 5] => [80, 80] }.each do |size, (width, height)|
       it "encodes and shows a #{width}x#{height} Sixel preview while preserving the file position" do
         File.open('spec/files/sample.png', 'rb') do |source|
