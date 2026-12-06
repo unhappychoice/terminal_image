@@ -3,7 +3,23 @@
 require 'socket'
 require 'terminal_image'
 
-RSpec.describe 'URL download deadlines' do
+RSpec.describe 'URL downloads' do
+  def with_responses(*responses)
+    TCPServer.open('127.0.0.1', 0) do |server|
+      worker = Thread.new do
+        responses.each { |response| respond(server) { |socket| socket.write(response) } }
+      rescue Errno::ECONNRESET, Errno::EPIPE
+        # The client can close the connection while rejecting the response.
+      end
+
+      begin
+        yield "http://127.0.0.1:#{server.addr[1]}/sample.png"
+      ensure
+        worker.kill.join
+      end
+    end
+  end
+
   def with_slow_response(redirect:)
     TCPServer.open('127.0.0.1', 0) do |server|
       worker = Thread.new do
@@ -51,6 +67,29 @@ RSpec.describe 'URL download deadlines' do
   end
 
   { show_url: :show, encode_url: :encode }.each do |method, renderer|
+    it "rejects oversized response headers before reading the body or rendering from #{method}" do
+      headers = Array.new(128) { |index| "X-Test-#{index}: #{'x' * 8192}\r\n" }.join
+      response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n#{headers}\r\n"
+      expect(TerminalImage::URLDownload).not_to receive(:write_body)
+      expect(TerminalImage).not_to receive(renderer)
+
+      with_responses(response) do |url|
+        expect { TerminalImage.public_send(method, url, download_timeout: 5) }
+          .to raise_error(Net::HTTPBadResponse, /response header too large/)
+      end
+    end
+
+    it "downloads an image after an HTTP redirect from #{method}" do
+      image = File.binread('spec/files/sample.png')
+      redirect = "HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\n\r\n"
+      response = "HTTP/1.1 200 OK\r\nContent-Length: #{image.bytesize}\r\n\r\n#{image}"
+      expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
+
+      with_responses(redirect, response) do |url|
+        TerminalImage.public_send(method, url, download_timeout: 5)
+      end
+    end
+
     scenario = method == :encode_url ? 'a stalled partial chunk after a redirect' : 'a stream of slow chunks'
     it "raises a timeout and cleans up #{scenario} from #{method}" do
       Dir.mktmpdir do |directory|
