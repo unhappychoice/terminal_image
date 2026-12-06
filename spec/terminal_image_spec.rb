@@ -297,6 +297,19 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  {
+    depth: [3, 'Unsupported bit depth: 3'],
+    interlace: [2, 'Invalid PNG interlace method: 2']
+  }.each do |field, (value, message)|
+    it "rejects an invalid PNG #{field} in the ANSI fallback" do
+      stream = ChunkyPNG::Image.new(1, 1).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+      stream.header_chunk.public_send("#{field}=", value)
+
+      expect { TerminalImage.encode(StringIO.new(stream.to_blob), sixel: false, size: [1, 1]) }
+        .to raise_error(ChunkyPNG::NotSupported, message)
+    end
+  end
+
   context 'when the ANSI fallback receives an unsupported image' do
     let(:svg) { '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>' }
 
