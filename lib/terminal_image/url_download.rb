@@ -39,20 +39,6 @@ module TerminalImage
         retry
       end
 
-      def read_chunks(response)
-        size_error = nil
-        response.read_body do |chunk|
-          yield chunk
-        rescue ImageTooLarge => e
-          size_error = e
-          finish
-          raise
-        end
-      ensure
-        # Net::HTTP can read the chunk terminator while unwinding the body callback.
-        raise size_error, cause: nil if size_error
-      end
-
       private
 
       def on_connect
@@ -139,7 +125,7 @@ module TerminalImage
         check_size(expected_bytes.to_i)
         successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
-        http.read_chunks(response) do |chunk|
+        read_chunks(response, http) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
           file.write(chunk) if successful
@@ -148,16 +134,27 @@ module TerminalImage
       end
 
       def check_complete_body(response, bytes, expected_bytes)
-        return unless expected_bytes && bytes < expected_bytes
-        return if response.chunked? || !response.class.body_permitted?
+        return unless expected_bytes && bytes < expected_bytes && !response.chunked? && response.class.body_permitted?
 
         raise EOFError, "Incomplete image download: received #{bytes} of #{expected_bytes} bytes"
       end
 
-      def check_size(bytes)
-        return if bytes <= MAX_BYTES
+      def read_chunks(response, http)
+        size_error = nil
+        response.read_body do |chunk|
+          yield chunk
+        rescue ImageTooLarge => e
+          size_error = e
+          http.finish
+          raise
+        end
+      ensure
+        # Net::HTTP can read the chunk terminator while unwinding the body callback.
+        raise size_error, cause: nil if size_error
+      end
 
-        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit"
+      def check_size(bytes)
+        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit" if bytes > MAX_BYTES
       end
 
       def redirect_uri(uri, response, redirect_count)
