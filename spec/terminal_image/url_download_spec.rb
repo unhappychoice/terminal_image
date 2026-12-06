@@ -20,6 +20,12 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  def read_request(socket)
+    request = socket.gets
+    socket.each_line { |line| break if line == "\r\n" } if request
+    request
+  end
+
   def with_slow_response(redirect:)
     TCPServer.open('127.0.0.1', 0) do |server|
       worker = Thread.new do
@@ -48,10 +54,74 @@ RSpec.describe 'URL downloads' do
 
   def respond(server)
     socket = server.accept
-    socket.each_line { |line| break if line == "\r\n" }
-    yield socket
+    request = read_request(socket)
+    yield socket, request
   ensure
     socket&.close
+  end
+
+  def send_image(socket, image)
+    socket.write("HTTP/1.1 200 OK\r\nContent-Length: #{image.bytesize}\r\n\r\n")
+    socket.write(image)
+  end
+
+  def expect_image_download(server, image)
+    body = StringIO.new
+    TerminalImage::URLDownload.write("http://127.0.0.1:#{server.addr[1]}/sample.png", body, timeout: 2)
+    expect(body.string.b).to eq(image)
+  end
+
+  it 'requests both same-origin URLs on one connection' do
+    image = File.binread('spec/files/sample.png')
+    TCPServer.open('127.0.0.1', 0) do |server|
+      worker = Thread.new do
+        respond(server) do |socket, first_request|
+          socket.write("HTTP/1.1 302 Found\r\nLocation: /final.png\r\nContent-Length: 4\r\n" \
+                       "Connection: keep-alive\r\n\r\nskip")
+          final_request = read_request(socket)
+          send_image(socket, image) if final_request
+          [first_request, final_request]
+        end
+      end
+
+      begin
+        expect_image_download(server, image)
+        expect(worker.value).to eq(["GET /sample.png HTTP/1.1\r\n", "GET /final.png HTTP/1.1\r\n"])
+      ensure
+        worker.kill.join
+      end
+    end
+  end
+
+  %i[closed_connection different_origin].each do |scenario|
+    it "opens a new connection after a redirect with #{scenario.to_s.tr('_', ' ')}" do
+      image = File.binread('spec/files/sample.png')
+      TCPServer.open('127.0.0.1', 0) do |server|
+        TCPServer.open('127.0.0.1', 0) do |other_server|
+          destination = scenario == :different_origin ? other_server : server
+          location = "http://127.0.0.1:#{destination.addr[1]}/final.png"
+          connection = destination == server ? 'close' : 'keep-alive'
+          worker = Thread.new do
+            respond(server) do |socket|
+              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: 0\r\n" \
+                           "Connection: #{connection}\r\n\r\n")
+              socket.eof? if destination != server
+            end
+            respond(destination) do |socket, request|
+              send_image(socket, image)
+              request
+            end
+          end
+
+          begin
+            expect_image_download(server, image)
+            expect(worker.value).to eq("GET /final.png HTTP/1.1\r\n")
+          ensure
+            worker.kill.join
+          end
+        end
+      end
+    end
   end
 
   def send_chunks(socket)
@@ -81,7 +151,7 @@ RSpec.describe 'URL downloads' do
 
     it "downloads an image after an HTTP redirect from #{method}" do
       image = File.binread('spec/files/sample.png')
-      redirect = "HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\n\r\n"
+      redirect = "HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
       response = "HTTP/1.1 200 OK\r\nContent-Length: #{image.bytesize}\r\n\r\n#{image}"
       expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
 
