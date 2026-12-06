@@ -20,7 +20,7 @@ Run the same test, lint, and build commands used by CI:
 
 ```sh
 bundle exec rspec
-bundle exec rubocop lib
+bundle exec rubocop lib exe/terminal_image
 bundle exec rake build
 ```
 
