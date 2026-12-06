@@ -790,7 +790,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
     end
 
-    it 'reports diagnostics after streaming partial output' do
+    it 'reports diagnostics and only prints partial output from show' do
       Dir.mktmpdir do |directory|
         converter = File.join(directory, 'test converter')
         File.write(converter, <<~RUBY)
@@ -808,6 +808,12 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
             TerminalImage::ConversionError, /img2sixel could not convert the image.*exit 7.*: diagnostic/
           )
         end.to output('partial').to_stdout
+
+        expect do
+          expect { TerminalImage.encode(@invalid_image) }.to raise_error(
+            TerminalImage::ConversionError, /img2sixel could not convert the image.*exit 7.*: diagnostic/
+          )
+        end.not_to output.to_stdout
       end
     end
   end
