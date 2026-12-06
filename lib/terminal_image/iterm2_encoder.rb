@@ -25,12 +25,17 @@ module TerminalImage
         "#{iterm2_header(file, dimensions)}#{InlinePayload.encode(file)}\a"
       end
 
+      def image_dimensions(file)
+        width, height = FastImage.size(file)
+        return [width, height] if width&.positive? && height&.positive?
+
+        raise InvalidImage, 'Could not determine image dimensions'
+      end
+
       private
 
       def iterm2_header(file, dimensions)
-        width, height = dimensions || FastImage.size(file)
-        raise InvalidImage, 'Could not determine image dimensions' unless width && height
-
+        width, height = dimensions || image_dimensions(file)
         "\033]1337;File=inline=1;width=#{width}px;height=#{height}px:"
       end
     end

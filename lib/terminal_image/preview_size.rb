@@ -18,7 +18,7 @@ module TerminalImage
       dimensions = native_dimensions(file, encoder)
       bounds = size.zip(cells).map { |count, pixels| count * pixels }
       fitted = fit(*dimensions, *bounds)
-      return [file, encoder, *arguments] if fitted == dimensions
+      return [file, encoder, *arguments] if fitted == dimensions && encoder != :encode_for_iterm2
       return [resized_png(file, fitted, dimensions), encoder] if encoder == :encode_for_kitty
 
       [file, encoder, *arguments, fitted]
@@ -66,11 +66,12 @@ module TerminalImage
     private_class_method :window_size
 
     def self.native_dimensions(file, encoder)
+      return Iterm2Encoder.image_dimensions(file) if encoder == :encode_for_iterm2
+
       width, height = FastImage.size(file)
       return [width, height] if width&.positive? && height&.positive?
 
-      error = encoder == :encode_for_iterm2 ? InvalidImage : UnsupportedFormat
-      raise error, 'Could not determine image dimensions'
+      raise UnsupportedFormat, 'Could not determine image dimensions'
     end
     private_class_method :native_dimensions
 
