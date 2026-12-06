@@ -901,6 +901,24 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:fetch) { 'iTerm.app' } }
       it { expect(TerminalImage.encode(file)).to eq(expected) }
 
+      [0, 1, 2].each do |remainder|
+        it "encodes with bounded reads and #{remainder} trailing Base64 input bytes" do
+          image = File.binread('spec/files/sample.png').ljust(150_000 + remainder, "\xff".b)
+          input = StringIO.new(image)
+          header = expected.split(':', 2).first
+          frame = "#{header}:#{Base64.strict_encode64(image)}\a"
+          payload_reads = 0
+          allow(input).to receive(:read).and_wrap_original do |read, length|
+            expect(length).to be_between(1, 64 * 1024)
+            payload_reads += 1 if length > 1024 && !input.eof?
+            read.call(length)
+          end
+
+          expect(TerminalImage.encode(input)).to eq(frame)
+          expect(payload_reads).to be >= 3
+        end
+      end
+
       it 'preserves image bytes and IO encoding when transcoding is enabled' do
         path = 'spec/files/sample.png'
         File.open(path, 'rb') { |image| expect(TerminalImage.encode(image)).to eq(expected) }
