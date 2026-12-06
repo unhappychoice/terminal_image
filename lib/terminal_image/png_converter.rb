@@ -25,6 +25,8 @@ module TerminalImage
         args = conversion_args(file, executable, DECODERS.fetch(type), bounds)
         png, status = ImageMagickPolicy.with_verified_policy(policy_probe(executable)) do |env|
           pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
+        rescue SystemCallError => e
+          raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
         end
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
@@ -56,9 +58,8 @@ module TerminalImage
       private
 
       def conversion_args(file, executable, decoder, bounds)
-        width, height = bounds
         options = canvas_options(file)
-        geometry = "#{width}x#{height}>"
+        geometry = "#{bounds[0]}x#{bounds[1]}>"
         [executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", *options, '-auto-orient', '-sample', geometry, 'png:-']
       end
 
