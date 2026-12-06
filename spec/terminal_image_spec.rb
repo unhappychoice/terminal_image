@@ -93,11 +93,22 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       TerminalImage.public_send(method, url, sixel: false, size: [40, 12], download_timeout: 5)
     end
 
-    it 'rejects a malformed URL before connecting' do
+    it 'rejects a malformed URL before connecting without exposing credentials' do
       expect(download_http).not_to receive(:start)
 
-      expect { TerminalImage.public_send(method, 'https://example.com/invalid path.png') }
-        .to raise_error(URI::InvalidURIError)
+      malformed_url = 'https://user:private-password@example.com/invalid path.png?token=private-token'
+      expect { TerminalImage.public_send(method, malformed_url) }
+        .to raise_error(URI::InvalidURIError, 'Invalid image URL') { |error| expect(error.cause).to be_nil }
+    end
+
+    it 'rejects a malformed redirect target without exposing its signature' do
+      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+      redirect['Location'] = '/invalid path.png?signature=private-signature'
+      allow(redirect).to receive(:read_body)
+      expect(http).to receive(:request).once.and_yield(redirect).and_return(redirect)
+
+      expect { TerminalImage.public_send(method, url) }
+        .to raise_error(URI::InvalidURIError, 'Invalid HTTP redirect target') { |error| expect(error.cause).to be_nil }
     end
 
     it 'rejects a redirect loop before requesting the first URL again' do
@@ -656,11 +667,14 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       TerminalImage.encode_url(url)
     end
 
-    it 'follows a relative redirect and writes only the final response to the tempfile' do
+    it 'follows a signed relative redirect from a signed URL and writes only the final response' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
-      redirect['Location'] = '/redirected.png'
+      redirect['Location'] = '/redirected.png?signature=redirect%2Fsignature'
       allow(redirect).to receive(:read_body).and_yield('Redirect body')
-      allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
+      expect(http).to receive(:request).with(have_attributes(path: '/sample.png?token=image%2Ftoken'))
+        .ordered.and_yield(redirect).and_return(redirect)
+      expect(http).to receive(:request).with(have_attributes(path: redirect['Location']))
+        .ordered.and_yield(response).and_return(response)
       allow(response).to receive(:read_body).and_yield(image)
       allow(TerminalImage::URLDownload).to receive(:write).and_wrap_original do |write, url, file, timeout:|
         expect(timeout).to eq(30)
@@ -669,7 +683,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
       expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq(image) }
 
-      TerminalImage.encode_url(url)
+      TerminalImage.encode_url("#{url}?token=image%2Ftoken")
     end
 
     context 'with an invalid redirect response' do

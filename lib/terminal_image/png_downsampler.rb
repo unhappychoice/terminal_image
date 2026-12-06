@@ -19,7 +19,8 @@ module TerminalImage
       @rows = steps(@header.height, height)
       @pixel_size = ChunkyPNG::Color.pixel_bytesize(@header.color, @header.depth)
       @decoder = decode_png_pixels_from_scanline_method(@header.color, @header.depth)
-      @palette, @transparent_color = transparency
+      @keyed_decoder = PngTransparencyKey16.read(stream)&.method(:decode_row)
+      @palette, @transparent_color = transparency unless @keyed_decoder
     end
 
     def decode
@@ -36,9 +37,8 @@ module TerminalImage
 
     def pass_decoder(pass, pixels, line_size)
       offsets = @header.interlace.zero? ? [0, 0, 0, 0] : ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
-      x_shift, x_offset, y_shift, y_offset = offsets
-      columns = pass_samples(@columns, x_shift, x_offset)
-      rows = pass_samples(@rows, y_shift, y_offset)
+      columns = pass_samples(@columns, *offsets.first(2))
+      rows = pass_samples(@rows, *offsets.last(2))
       return method(:validate_filter) if columns.empty? || rows.empty?
 
       decode_pass(pixels, columns.transpose, rows.to_h, line_size)
@@ -62,7 +62,7 @@ module TerminalImage
     end
 
     def write_row(pixels, row, buffer, offset, (source, target))
-      sample = decode_sample(buffer, offset, source)
+      sample = @keyed_decoder ? @keyed_decoder.call(buffer, offset, source) : decode_sample(buffer, offset, source)
       target.each_with_index { |x, index| pixels[(row * @columns.size) + x] = sample[index] }
     end
 
@@ -126,4 +126,36 @@ module TerminalImage
       end
     end
   end
+
+  class PngTransparencyKey16
+    def self.read(stream)
+      header = stream.header_chunk
+      return unless header.depth == 16 && stream.transparency_chunk
+      return unless [ChunkyPNG::COLOR_GRAYSCALE, ChunkyPNG::COLOR_TRUECOLOR].include?(header.color)
+
+      new(stream.transparency_chunk.content, ChunkyPNG::Color.pixel_bytesize(header.color, header.depth))
+    end
+
+    def initialize(key, pixel_size)
+      @key = key
+      @pixel_size = pixel_size
+    end
+
+    def decode_row(buffer, offset, columns)
+      columns.map { |x| decode_pixel(buffer, offset + 1 + (x * @pixel_size)) }
+    end
+
+    private
+
+    def decode_pixel(buffer, offset)
+      return ChunkyPNG::Color::TRANSPARENT if buffer.byteslice(offset, @pixel_size) == @key
+
+      red = buffer.getbyte(offset)
+      return ChunkyPNG::Color.grayscale(red) if @pixel_size == 2
+
+      ChunkyPNG::Color.rgb(red, buffer.getbyte(offset + 2), buffer.getbyte(offset + 4))
+    end
+  end
+
+  private_constant :PngTransparencyKey16
 end

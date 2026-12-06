@@ -49,7 +49,7 @@ module TerminalImage
         header = stream.header_chunk
         original = [header.width, header.height]
         fitted = PreviewSize.fit(*original, width, height)
-        return ChunkyPNG::Image.from_datastream(stream) if fitted == original
+        return ChunkyPNG::Image.from_datastream(stream) if fitted == original && !PngTransparencyKey16.read(stream)
 
         PreviewSize.resize_png(stream, *fitted)
       end

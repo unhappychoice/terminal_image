@@ -1,0 +1,33 @@
+# FAQ and troubleshooting
+
+## Why is `terminal_image` missing after I install the gem?
+
+The RubyGems release `1.1.0` provides the Ruby API. To use the unreleased CLI,
+follow the [source installation instructions](../README.md#command-line).
+If your shell still cannot find the executable, run `gem environment` and
+add the directory listed as `EXECUTABLE DIRECTORY` to `PATH`.
+
+## Why does the preview show blocks or escape sequences?
+
+Colored half-blocks are expected with the ANSI renderer. For inline graphics,
+see the [renderer selection rules](usage.md#renderer-selection) and check that
+the terminal where you view the output supports the selected protocol. Having
+`img2sixel` on `PATH` can select Sixel output even if the terminal cannot
+display it. If you are using the Ruby API, pass `sixel: false` to render
+with ANSI in a truecolor terminal.
+
+## Why does a PNG work when a JPEG, GIF, or WebP fails?
+
+The ANSI renderer reads PNG directly. For JPEG, GIF, and WebP, install
+ImageMagick and make sure `magick` or ImageMagick 6's `convert` is on the
+`PATH` of the process running TerminalImage. If conversion still fails, see the
+[ANSI fallback requirements](../README.md#fallback) for policy restrictions and
+conversion timeouts, or convert the image to PNG separately and preview that file.
+
+## Why does a URL fail when a local image works?
+
+Use a trusted URL that serves the image directly over HTTP or HTTPS and has no
+embedded credentials. If the download exceeds 10 MiB, use a smaller copy or
+preview a local file. If the download times out, the unreleased Ruby API accepts
+`download_timeout:` on `show_url` and `encode_url`. See the
+[Ruby API reference](usage.md#ruby-api) for the default and accepted values.

@@ -10,19 +10,6 @@ module TerminalImage
     MAX_REDIRECTS = 64
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
 
-    module DeadlineRead
-      attr_writer :download_deadline
-
-      def read(...)
-        # Net::HTTP may try to read the chunk terminator after a failed body read.
-        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        raise Timeout::Error, 'execution expired' if now >= @download_deadline
-
-        super
-      end
-    end
-    private_constant :DeadlineRead
-
     class HTTP < Net::HTTP
       attr_writer :download_deadline
 
@@ -39,6 +26,19 @@ module TerminalImage
         retry
       end
 
+      module DeadlineRead
+        attr_writer :download_deadline
+
+        def read(...)
+          # Net::HTTP may try to read the chunk terminator after a failed body read.
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          raise Timeout::Error, 'execution expired' if now >= @download_deadline
+
+          super
+        end
+      end
+      private_constant :DeadlineRead
+
       private
 
       def on_connect
@@ -48,6 +48,30 @@ module TerminalImage
       end
     end
     private_constant :HTTP
+
+    module ImageURI
+      private
+
+      def parse_image_uri(url)
+        URI.parse(url)
+      rescue URI::Error => e
+        raise e.class, 'Invalid image URL', cause: nil
+      end
+
+      def redirect_uri(uri, response, redirect_count)
+        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
+        raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
+
+        target = uri + response['location']
+        return target unless uri.scheme == 'https' && target.scheme == 'http'
+
+        raise ArgumentError, 'HTTPS to HTTP redirect is forbidden'
+      rescue URI::Error => e
+        raise e.class, 'Invalid HTTP redirect target', cause: nil
+      end
+    end
+    private_constant :ImageURI
+    extend ImageURI
 
     class << self
       def write(url, file, timeout:)
@@ -65,7 +89,7 @@ module TerminalImage
       end
 
       def download(url, file, deadline)
-        uri = URI.parse(url)
+        uri = parse_image_uri(url)
         visited = Set.new
         connection = redirect_connection(uri, visited)
         uri, connection = download_session(uri, connection, file, deadline, visited) while uri
@@ -93,8 +117,8 @@ module TerminalImage
       end
 
       def redirect_connection(uri, visited)
-        valid_url = uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
-        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless valid_url
+        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
+          uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
         raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
 
         [uri.hostname.downcase, uri.port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
@@ -109,8 +133,7 @@ module TerminalImage
       end
 
       def proxy_arguments(uri)
-        proxy = uri.find_proxy
-        return [nil] unless proxy
+        return [nil] unless (proxy = uri.find_proxy)
         raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
 
         user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
@@ -133,7 +156,7 @@ module TerminalImage
       end
 
       def check_complete_body(response, bytes, expected_bytes)
-        return if !expected_bytes || bytes >= expected_bytes || response.chunked? || !response.class.body_permitted?
+        return unless expected_bytes && bytes < expected_bytes && !response.chunked? && response.class.body_permitted?
 
         raise EOFError, "Incomplete image download: received #{bytes} of #{expected_bytes} bytes"
       end
@@ -153,19 +176,7 @@ module TerminalImage
       end
 
       def check_size(bytes)
-        return if bytes <= MAX_BYTES
-
-        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit"
-      end
-
-      def redirect_uri(uri, response, redirect_count)
-        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
-        raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
-
-        target = uri + response['location']
-        return target unless uri.scheme == 'https' && target.scheme == 'http'
-
-        raise ArgumentError, 'HTTPS to HTTP redirect is forbidden'
+        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit" if bytes > MAX_BYTES
       end
     end
   end

@@ -29,13 +29,10 @@ RSpec.describe 'URL downloads' do
   def with_slow_response(redirect:)
     TCPServer.open('127.0.0.1', 0) do |server|
       worker = Thread.new do
-        if redirect
-          respond(server) do |socket|
-            socket.write("HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\n\r\n")
-          end
-        end
         respond(server) do |socket|
           if redirect
+            socket.write("HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\n\r\n")
+            expect(read_request(socket)).to eq("GET /redirected.png HTTP/1.1\r\n")
             socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100\r\nx")
             IO.select([socket], nil, nil, 2) && socket.eof?
           else
@@ -160,7 +157,7 @@ RSpec.describe 'URL downloads' do
       end
     end
 
-    scenario = method == :encode_url ? 'a stalled partial chunk after a redirect' : 'a stream of slow chunks'
+    scenario = method == :encode_url ? 'a stalled partial chunk on a reused connection' : 'a stream of slow chunks'
     it "raises a timeout and cleans up #{scenario} from #{method}" do
       Dir.mktmpdir do |directory|
         allow(Tempfile).to receive(:create).and_wrap_original do |create, &block|
