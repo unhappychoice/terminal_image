@@ -39,6 +39,20 @@ module TerminalImage
         retry
       end
 
+      def read_chunks(response)
+        size_error = nil
+        response.read_body do |chunk|
+          yield chunk
+        rescue ImageTooLarge => e
+          size_error = e
+          finish
+          raise
+        end
+      ensure
+        # Net::HTTP can read the chunk terminator while unwinding the body callback.
+        raise size_error, cause: nil if size_error
+      end
+
       private
 
       def on_connect
@@ -125,7 +139,7 @@ module TerminalImage
         check_size(expected_bytes.to_i)
         successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
-        read_chunks(response, http) do |chunk|
+        http.read_chunks(response) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
           file.write(chunk) if successful
@@ -138,20 +152,6 @@ module TerminalImage
         return if response.chunked? || !response.class.body_permitted?
 
         raise EOFError, "Incomplete image download: received #{bytes} of #{expected_bytes} bytes"
-      end
-
-      def read_chunks(response, http)
-        size_error = nil
-        response.read_body do |chunk|
-          yield chunk
-        rescue ImageTooLarge => e
-          size_error = e
-          http.finish
-          raise
-        end
-      ensure
-        # Net::HTTP can read the chunk terminator while unwinding the body callback.
-        raise size_error, cause: nil if size_error
       end
 
       def check_size(bytes)
