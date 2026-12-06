@@ -21,7 +21,6 @@ module TerminalImage
         super
       end
     end
-    private_constant :DeadlineRead
 
     class HTTP < Net::HTTP
       attr_writer :download_deadline
@@ -47,7 +46,7 @@ module TerminalImage
         @socket.download_deadline = @download_deadline
       end
     end
-    private_constant :HTTP
+    private_constant :DeadlineRead, :HTTP
 
     class << self
       def write(url, file, timeout:)
@@ -123,19 +122,17 @@ module TerminalImage
       def write_body(response, file, http)
         expected_bytes = response.content_length
         check_size(expected_bytes.to_i)
-        successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|
           bytes += chunk.bytesize
           check_size(bytes)
-          file.write(chunk) if successful
+          file.write(chunk) if response.is_a?(Net::HTTPSuccess)
         end
         check_complete_body(response, bytes, expected_bytes)
       end
 
       def check_complete_body(response, bytes, expected_bytes)
-        return unless expected_bytes && bytes < expected_bytes
-        return if response.chunked? || !response.class.body_permitted?
+        return unless expected_bytes && bytes < expected_bytes && !response.chunked? && response.class.body_permitted?
 
         raise EOFError, "Incomplete image download: received #{bytes} of #{expected_bytes} bytes"
       end
