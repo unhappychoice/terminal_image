@@ -78,7 +78,7 @@ module TerminalImage
 
     def self.sixel_dimensions(file)
       position = file.pos
-      SixelEncoder.ppm_dimensions(file) || FastImage.size(file)
+      SixelEncoder.pnm_dimensions(file) || FastImage.size(file)
     ensure
       file.pos = position if position
     end

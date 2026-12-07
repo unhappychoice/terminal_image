@@ -5,19 +5,22 @@ require 'tempfile'
 
 module TerminalImage
   module SixelEncoder
-    PPM_WHITESPACE = /[ \t\r\n\v\f]/
-    PPM_TOKEN_END = /[ \t\r\n\v\f#]/
-    PPM_MAX_DIMENSION = (2**31) - 1
+    PNM_WHITESPACE = /[ \t\r\n\v\f]/
+    PNM_TOKEN_END = /[ \t\r\n\v\f#]/
+    PNM_MAX_DIMENSION = (2**31) - 1
 
     class << self
-      def ppm_dimensions(file)
+      def pnm_dimensions(file)
         position = file.pos
         file.rewind
-        return unless file.read(2) == 'P6' && PPM_WHITESPACE.match?(file.read(1))
+        format = file.read(2)
+        return unless /\AP[1-6]\z/.match?(format) && PNM_WHITESPACE.match?(file.read(1))
 
-        dimensions = Array.new(2) { ppm_number(file) }
-        max_value = ppm_number(file)
-        dimensions if dimensions.all? && (1..65_535).cover?(max_value)
+        dimensions = Array.new(2) { pnm_number(file) }
+        return unless dimensions.all?
+        return dimensions if %w[P1 P4].include?(format)
+
+        dimensions if (1..65_535).cover?(pnm_number(file))
       ensure
         file.pos = position
       end
@@ -34,24 +37,24 @@ module TerminalImage
 
       private
 
-      def ppm_number(file)
-        character = ppm_token_start(file)
+      def pnm_number(file)
+        character = pnm_token_start(file)
         value = 0
         while /[0-9]/.match?(character)
           value = (value * 10) + character.to_i
-          return if value > PPM_MAX_DIMENSION
+          return if value > PNM_MAX_DIMENSION
 
           character = file.read(1)
         end
-        return unless value.positive? && PPM_TOKEN_END.match?(character)
+        return unless value.positive? && PNM_TOKEN_END.match?(character)
 
         file.pos -= 1 if character == '#'
         value
       end
 
-      def ppm_token_start(file)
+      def pnm_token_start(file)
         while (character = file.read(1))
-          next if PPM_WHITESPACE.match?(character)
+          next if PNM_WHITESPACE.match?(character)
           return character unless character == '#'
 
           nil until (character = file.read(1)).nil? || character == "\n" || character == "\r"
