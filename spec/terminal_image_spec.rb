@@ -127,6 +127,19 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(ArgumentError, 'HTTP redirect loop').and output('').to_stdout
     end
 
+    ['', '#original'].each do |fragment|
+      it "rejects a redirect that #{fragment.empty? ? 'adds' : 'changes'} a fragment before a second GET" do
+        redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+        redirect['Location'] = '#preview'
+        allow(redirect).to receive(:read_body)
+        expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+          .once.and_yield(redirect).and_return(redirect)
+
+        expect { TerminalImage.public_send(method, "#{url}#{fragment}") }
+          .to raise_error(ArgumentError, 'HTTP redirect loop').and output('').to_stdout
+      end
+    end
+
     it 'uses https_proxy and honors no_proxy for a redirect target' do
       allow(ENV).to receive(:[]).with('https_proxy').and_return('http://user:pass@proxy.example:8080')
       allow(ENV).to receive(:[]).with('no_proxy').and_return('direct.example')
