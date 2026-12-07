@@ -78,11 +78,21 @@ module TerminalImage
 
     def self.sixel_dimensions(file)
       position = file.pos
-      SixelEncoder.ppm_dimensions(file) || FastImage.size(file)
+      SixelEncoder.ppm_dimensions(file) || sixel_image_dimensions(file)
     ensure
       file.pos = position if position
     end
     private_class_method :sixel_dimensions
+
+    def self.sixel_image_dimensions(file)
+      image = FastImage.new(file)
+      dimensions = image.size
+      # img2sixel renders JPEGs in stored raster order.
+      return dimensions.reverse if dimensions && image.type == :jpeg && image.orientation >= 5
+
+      dimensions
+    end
+    private_class_method :sixel_image_dimensions
 
     def self.resized_png(file, fitted, dimensions)
       RasterLimit.check(*dimensions)
