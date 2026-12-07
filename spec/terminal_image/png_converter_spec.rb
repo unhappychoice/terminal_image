@@ -325,6 +325,43 @@ RSpec.describe TerminalImage::PngConverter do
       end
     end
 
+    it 'probes an executable in the child while its parent is still probing it' do
+      skip 'fork is unavailable' unless Process.respond_to?(:fork)
+
+      Dir.mktmpdir do |directory|
+        executable = write_converter(directory, "puts 'Version: ImageMagick'\n")
+        parent_pid = Process.pid
+        started = Queue.new
+        release = Queue.new
+        allow(described_class).to receive(:probe_version).and_wrap_original do |probe, path|
+          if Process.pid == parent_pid
+            started << true
+            release.pop
+          end
+          probe.call(path)
+        end
+
+        parent_probe = Thread.new { described_class.validated_image_magick?('magick', executable) }
+        Timeout.timeout(3) { started.pop }
+        child_pid = Process.fork do
+          exit! Timeout.timeout(3) { described_class.validated_image_magick?('magick', executable) }
+        rescue Timeout::Error
+          exit! false
+        end
+
+        _, status = Timeout.timeout(5) { Process.wait2(child_pid) }
+        child_pid = nil
+        expect(status).to be_success
+      ensure
+        if child_pid
+          Process.kill('KILL', child_pid)
+          Process.wait(child_pid)
+        end
+        release&.close
+        parent_probe&.join
+      end
+    end
+
     it 'rejects an executable that disappears before its identity is checked' do
       Dir.mktmpdir do |directory|
         path = File.join(directory, 'magick')

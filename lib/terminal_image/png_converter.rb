@@ -14,6 +14,7 @@ module TerminalImage
     def initialize
       @results = {}
       @pending = {}
+      @pid = Process.pid
       @lock = Mutex.new
     end
 
@@ -35,6 +36,7 @@ module TerminalImage
 
     def claim(identity)
       @lock.synchronize do
+        discard_inherited_probes
         return @results[identity] if @results.key?(identity)
 
         pending = @pending[identity]
@@ -44,6 +46,14 @@ module TerminalImage
       end
     end
 
+    def discard_inherited_probes
+      pid = Process.pid
+      return if @pid == pid
+
+      @pending.clear
+      @pid = pid
+    end
+
     def wait_for(validation)
       validation.ready.wait(@lock) while validation.result.nil?
       validation.result
@@ -51,6 +61,8 @@ module TerminalImage
 
     def finish(identity, validation, result)
       @lock.synchronize do
+        return unless @pid == Process.pid && @pending[identity].equal?(validation)
+
         store(identity, result) unless result.nil?
         validation.result = result == true
         @pending.delete(identity)
