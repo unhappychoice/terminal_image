@@ -223,7 +223,7 @@ RSpec.describe TerminalImage::PngConverter do
   end
 
   describe 'subprocess deadlines' do
-    it 'reaps a stalled version probe and releases another validation waiting on the lock' do
+    it 'reaps a stalled version probe while another executable is validated' do
       stub_const('TerminalImage::PngConverter::PROBE_TIMEOUT', 1)
       Dir.mktmpdir do |directory|
         pid_path = File.join(directory, 'probe.pid')
@@ -294,6 +294,37 @@ RSpec.describe TerminalImage::PngConverter do
   end
 
   describe '.validated_image_magick?' do
+    it 'shares a pending probe and serves a cached executable while it is pending' do
+      Dir.mktmpdir do |directory|
+        stalled = write_converter(directory, '')
+        healthy = write_converter(directory, "warn 'Version: ImageMagick'\n", name: 'convert')
+        started = Queue.new
+        release = Queue.new
+        successful = instance_double(Process::Status, success?: true)
+        allow(described_class).to receive(:pipe).and_call_original
+        expect(described_class).to receive(:pipe).with([stalled, '-version'], anything, err: %i[child out]).once do
+          started << true
+          release.pop
+          ['Another tool', successful]
+        end
+        expect(described_class.validated_image_magick?('convert', healthy)).to be(true)
+
+        first = Thread.new { described_class.validated_image_magick?('magick', stalled) }
+        Timeout.timeout(3) { started.pop }
+        second = Thread.new { described_class.validated_image_magick?('magick', stalled) }
+        Timeout.timeout(3) { Thread.pass until second.status == 'sleep' || !second.alive? }
+
+        cached = Thread.new { described_class.validated_image_magick?('convert', healthy) }
+        expect(cached.join(3)&.value).to be(true)
+        release.close
+        expect(first.value).to be(false)
+        expect(second.value).to be(false)
+      ensure
+        release&.close
+        [first, second, cached].compact.each(&:join)
+      end
+    end
+
     it 'rejects an executable that disappears before its identity is checked' do
       Dir.mktmpdir do |directory|
         path = File.join(directory, 'magick')

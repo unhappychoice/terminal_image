@@ -6,6 +6,70 @@ require 'timeout'
 require 'terminal_image/image_magick_policy'
 
 module TerminalImage
+  class ImageMagickValidation
+    CACHE_LIMIT = 128
+    Pending = Struct.new(:ready, :result)
+    private_constant :Pending
+
+    def initialize
+      @results = {}
+      @pending = {}
+      @lock = Mutex.new
+    end
+
+    def fetch(path)
+      identity = executable_identity(path)
+      validation = claim(identity)
+      return validation unless validation.is_a?(Pending)
+
+      probed = yield
+      result = probed if executable_identity(path) == identity
+      result == true
+    rescue SystemCallError
+      false
+    ensure
+      finish(identity, validation, result) if validation.is_a?(Pending)
+    end
+
+    private
+
+    def claim(identity)
+      @lock.synchronize do
+        return @results[identity] if @results.key?(identity)
+
+        pending = @pending[identity]
+        return wait_for(pending) if pending
+
+        @pending[identity] = Pending.new(ConditionVariable.new)
+      end
+    end
+
+    def wait_for(validation)
+      validation.ready.wait(@lock) while validation.result.nil?
+      validation.result
+    end
+
+    def finish(identity, validation, result)
+      @lock.synchronize do
+        store(identity, result) unless result.nil?
+        validation.result = result == true
+        @pending.delete(identity)
+        validation.ready.broadcast
+      end
+    end
+
+    def store(identity, result)
+      @results.shift if @results.size >= CACHE_LIMIT
+      @results[identity] = result
+    end
+
+    def executable_identity(path)
+      stat = File.stat(path)
+      [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
+    end
+  end
+  private_constant :ImageMagickValidation
+
   # Converts images to PNG with the ImageMagick CLI, reading the first frame only.
   module PngConverter
     COMMANDS = %w[magick convert].freeze
@@ -17,8 +81,7 @@ module TerminalImage
     PROBE_TIMEOUT = 2
     CONVERSION_TIMEOUT = 10
 
-    @validations = {}
-    @validation_lock = Mutex.new
+    @validations = ImageMagickValidation.new
 
     class << self
       def convert(file, type:, command:, bounds:, executable: command)
@@ -36,26 +99,21 @@ module TerminalImage
       end
 
       def image_magick?(command)
-        output, status = pipe([command, '-version'], PROBE_TIMEOUT, err: %i[child out])
-        status.success? && output.include?('ImageMagick')
-      rescue SystemCallError, Timeout::Error
-        false
+        probe_version(command) == true
       end
 
-      def validated_image_magick?(name, path)
-        @validation_lock.synchronize do
-          identity = executable_identity(path)
-          return true if identity == @validations[name]
-          return false unless image_magick?(path)
-
-          @validations[name] = identity
-          true
-        end
-      rescue SystemCallError
-        false
+      def validated_image_magick?(_name, path)
+        @validations.fetch(path) { probe_version(path) }
       end
 
       private
+
+      def probe_version(path)
+        output, status = pipe([path, '-version'], PROBE_TIMEOUT, err: %i[child out])
+        output.include?('ImageMagick') if status.success?
+      rescue SystemCallError, Timeout::Error
+        nil
+      end
 
       def conversion_args(file, executable, decoder, bounds)
         options = canvas_options(file)
@@ -84,11 +142,6 @@ module TerminalImage
 
         rgb = header.byteslice(GIF_HEADER_SIZE + (index * 3), 3)
         "##{rgb.unpack1('H*')}" if rgb&.bytesize == 3
-      end
-
-      def executable_identity(path)
-        stat = File.stat(path)
-        [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
       end
 
       def policy_probe(executable)
