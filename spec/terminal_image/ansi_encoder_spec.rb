@@ -117,11 +117,35 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         .to raise_error(ChunkyPNG::CRCMismatch)
     end
 
-    it 'rejects images above the pixel limit before decoding them' do
-      header = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".b + [10_000, 10_000].pack('N2')
-      expect(TerminalImage.const_get(:BoundedPngDatastream)).not_to receive(:from_io)
+    it 'rejects parsed dimensions above the pixel limit before fitting a preview' do
+      stream = ChunkyPNG::Image.new(1, 1, red).to_datastream
+      stream.header_chunk.width = stream.header_chunk.height = 10_000
+      expect(TerminalImage::PreviewSize).not_to receive(:fit)
+      expect(TerminalImage::PngDownsampler).not_to receive(:new)
 
-      expect { described_class.encode(StringIO.new(header), width: 80) }.to raise_error(TerminalImage::ImageTooLarge)
+      expect { described_class.encode(StringIO.new(stream.to_blob), width: 80) }
+        .to raise_error(TerminalImage::ImageTooLarge, /10000x10000/)
+    end
+
+    it 'rejects duplicate headers before fitting a preview' do
+      stream = ChunkyPNG::Image.new(2, 2, red).to_datastream
+      stream.other_chunks << stream.header_chunk.dup
+      expect(TerminalImage::PreviewSize).not_to receive(:fit)
+      expect(TerminalImage::PngDownsampler).not_to receive(:new)
+
+      expect { described_class.encode(StringIO.new(stream.to_blob), width: 1) }
+        .to raise_error(ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk')
+    end
+
+    it 'rejects a PNG with a text chunk before its header' do
+      blob = png([[red]]).string
+      comment = StringIO.new(''.b)
+      ChunkyPNG::Chunk::Text.new('Title', 'Sample').write(comment)
+      blob.insert(ChunkyPNG::Datastream::SIGNATURE.bytesize, comment.string)
+      expect(TerminalImage::PreviewSize).not_to receive(:fit)
+
+      expect { described_class.encode(StringIO.new(blob), width: 80) }
+        .to raise_error(ChunkyPNG::ExpectationFailed, 'IHDR must be the first PNG chunk')
     end
 
     it 'stops inflating excess image data before the complete stream is produced' do

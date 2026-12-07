@@ -5,7 +5,6 @@ require 'io/console'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_downsampler'
 require 'terminal_image/preview_size'
-require 'terminal_image/raster_limit'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -28,7 +27,6 @@ module TerminalImage
       end
 
       def each_row(file, width: terminal_width, height: nil)
-        RasterLimit.check(*png_dimensions(file))
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
         image = decode(stream, width, height)
@@ -52,11 +50,6 @@ module TerminalImage
         return ChunkyPNG::Image.from_datastream(stream) if fitted == original && !PngTransparencyKey16.read(stream)
 
         PreviewSize.resize_png(stream, *fitted)
-      end
-
-      def png_dimensions(file)
-        file.rewind
-        file.read(24).to_s.b.unpack('@16N2').map(&:to_i)
       end
 
       def console_width

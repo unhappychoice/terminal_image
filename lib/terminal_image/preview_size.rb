@@ -2,7 +2,6 @@
 
 require 'io/console'
 require 'stringio'
-require 'terminal_image/raster_limit'
 
 module TerminalImage
   module PreviewSize
@@ -18,9 +17,10 @@ module TerminalImage
 
       dimensions = native_dimensions(file, encoder)
       bounds = size.zip(cells).map { |count, pixels| count * pixels }
+      return prepare_kitty(file, dimensions, bounds) if encoder == :encode_for_kitty
+
       fitted = fit(*dimensions, *bounds)
       return [file, encoder, *arguments] if fitted == dimensions && encoder != :encode_for_iterm2
-      return [resized_png(file, fitted, dimensions), encoder] if encoder == :encode_for_kitty
 
       [file, encoder, *arguments, fitted]
     end
@@ -84,12 +84,15 @@ module TerminalImage
     end
     private_class_method :sixel_dimensions
 
-    def self.resized_png(file, fitted, dimensions)
-      RasterLimit.check(*dimensions)
+    def self.prepare_kitty(file, dimensions, bounds)
+      return [file, :encode_for_kitty] if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
+
       file.rewind
       stream = BoundedPngDatastream.from_io(file)
-      StringIO.new(resize_png(stream, *fitted).to_blob)
+      header = stream.header_chunk
+      fitted = fit(header.width, header.height, *bounds)
+      [StringIO.new(resize_png(stream, *fitted).to_blob), :encode_for_kitty]
     end
-    private_class_method :resized_png
+    private_class_method :prepare_kitty
   end
 end

@@ -12,16 +12,9 @@ module TerminalImage
       @io = io
     end
 
-    def each_metadata_chunk
-      loop do
-        length, type = read_header
-        case type
-        when 'IDAT' then skip_idat(length)
-        when *TEXT_CHUNK_TYPES then skip_chunk(length)
-        else yield read_chunk(length, type)
-        end
-        break if type == 'IEND'
-      end
+    def each_metadata_chunk(&)
+      yield read_ihdr
+      each_remaining_chunk(&)
     end
 
     def each_idat_block(&)
@@ -38,6 +31,26 @@ module TerminalImage
     end
 
     private
+
+    def each_remaining_chunk
+      loop do
+        length, type = read_header
+        case type
+        when 'IHDR' then raise ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk'
+        when 'IDAT' then skip_idat(length)
+        when 'IEND' then return yield read_chunk(length, type)
+        when *TEXT_CHUNK_TYPES then skip_chunk(length)
+        else yield read_chunk(length, type)
+        end
+      end
+    end
+
+    def read_ihdr
+      length, type = read_header
+      raise ChunkyPNG::ExpectationFailed, 'IHDR must be the first PNG chunk' unless type == 'IHDR'
+
+      read_chunk(length, type)
+    end
 
     def read_header
       ChunkyPNG::Chunk.read_bytes(@io, 8).unpack('Na4')

@@ -23,10 +23,9 @@ RSpec.describe 'ANSI PNG downsampling' do
   it 'checks source dimensions before inflating PNG scanlines' do
     stream = image.to_datastream
     stream.header_chunk.width = stream.header_chunk.height = 8000
-    bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(stream.to_blob))
     expect(Zlib::Inflate).not_to receive(:new)
 
-    expect { bounded_stream.imagedata }
+    expect { TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(stream.to_blob)) }
       .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
   end
 
