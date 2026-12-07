@@ -32,6 +32,16 @@ RSpec.describe 'bounded previews' do
       .to output("#{TerminalImage::AnsiEncoder.encode(png(8, 2))}\n").to_stdout
   end
 
+  it 'fits a PNG with pixel density metadata using its raster dimensions' do
+    image = ChunkyPNG::Image.new(80, 20, ChunkyPNG::Color::WHITE)
+    stream = image.to_datastream
+    stream.physical_chunk = ChunkyPNG::Chunk::Physical.new(3780, 7560, :meters)
+
+    output = TerminalImage.encode(StringIO.new(stream.to_blob), size: [8, 2], sixel: false)
+
+    expect(output).to eq("\e[38;2;255;255;255m\e[48;2;255;255;255m#{'▀' * 8}\e[0m")
+  end
+
   it 'keeps small previews at their original size' do
     expect(TerminalImage.encode(png(2, 1), size: [10, 10], sixel: false))
       .to eq(TerminalImage.encode(png(2, 1), sixel: false))
