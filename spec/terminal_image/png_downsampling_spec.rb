@@ -85,11 +85,11 @@ RSpec.describe 'ANSI PNG downsampling' do
       expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(1, 1)
 
       unfiltered_rows = []
-      expect(TerminalImage::PngDownsampler).to receive(:new).and_wrap_original do |build, *args|
+      expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
         sampler = build.call(*args)
-        allow(sampler).to receive(:unfilter).and_wrap_original do |unfilter, buffer, data, offset, row, size|
+        allow(sampler).to receive(:unfilter).and_wrap_original do |unfilter, data, offset, row|
           unfiltered_rows << row
-          unfilter.call(buffer, data, offset, row, size)
+          unfilter.call(data, offset, row)
         end
         sampler
       end
@@ -99,6 +99,16 @@ RSpec.describe 'ANSI PNG downsampling' do
       expect(actual.pixels).to eq(expected.pixels)
       expect(unfiltered_rows).to eq((0...rows).to_a)
     end
+  end
+
+  it 'samples filter-0 rows without copying scanlines into the reconstruction buffer' do
+    blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    sampler = TerminalImage::PngDownsampler.new(stream, 7, 5)
+    expect_any_instance_of(TerminalImage.const_get(:PngScanline)).not_to receive(:unfilter)
+    expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
+
+    expect(sampler.decode.pixels).to eq(expected.pixels)
   end
 
   it 'rejects an unknown filter after the last sampled row' do
@@ -120,20 +130,25 @@ RSpec.describe 'ANSI PNG downsampling' do
   end
 
   it 'matches full decode and resize across scanline filter changes' do
+    # A scanline is 6005 bytes, so the first Up row crosses an inflate block boundary.
+    source = image.resample_nearest_neighbor(1501, image.height)
     mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
-    stream = image.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
+    stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
     data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-    filters = %i[paeth none up average sub paeth average none paeth sub up]
-    line_size = (image.width * 4) + 1
+    filters = %i[paeth none up average sub none none paeth none up average]
+    line_size = (source.width * 4) + 1
 
     filters.each_with_index.reverse_each do |filter, y|
       offset = y * line_size
       previous = y.zero? ? nil : offset - line_size
-      image.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+      source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
     end
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
-    expect_reference_output(stream.to_blob)
+    blob = stream.to_blob
+    bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 6)
+    expect(TerminalImage::PngDownsampler.new(bounded_stream, 7, 6).decode.pixels).to eq(expected.pixels)
   end
 
   it 'matches full decode and resize for 16-bit RGBA PNGs' do

@@ -23,7 +23,11 @@ module TerminalImage
       pending = scanline_passes
       buffer = ''.b
       row = 0
-      each_inflated_block(pending) { |output| row = consume_scanlines(buffer << output, pending, row, &block) }
+      each_inflated_block(pending) do |output|
+        # A decoder can retain the previous row after this block is consumed.
+        source = buffer.empty? ? output : buffer + output
+        row, buffer = consume_scanlines(source, pending, row, &block)
+      end
       raise ChunkyPNG::ExpectationFailed, 'Invalid stream length!' unless pending.empty?
     end
 
@@ -77,18 +81,22 @@ module TerminalImage
       end
     end
 
-    def consume_scanlines(buffer, pending, row)
+    def consume_scanlines(buffer, pending, row, offset: 0, &)
       while (entry = pending.first)
-        pass, line_size, height = entry
-        count = [buffer.bytesize / line_size, height - row].min
-        count.times { |index| yield pass, buffer, index * line_size, line_size, row + index }
-        buffer.slice!(0, count * line_size)
-        return row + count if row + count < height
+        _, line_size, height = entry
+        count = [(buffer.bytesize - offset) / line_size, height - row].min
+        yield_scanlines(buffer, offset, entry, row, count, &)
+        offset += count * line_size
+        return [row + count, buffer.byteslice(offset..)] if row + count < height
 
         pending.shift
         row = 0
       end
-      row
+      [row, ''.b]
+    end
+
+    def yield_scanlines(buffer, offset, (pass, line_size), row, count)
+      count.times { |index| yield pass, buffer, offset + (index * line_size), line_size, row + index }
     end
 
     def inflate_chunks(&append)
