@@ -25,6 +25,7 @@ RSpec.describe 'bounded previews' do
 
     output = TerminalImage.encode(png(20, 80), sixel: true, size: [20, 4])
     expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+    expect { TerminalImage.show(png(20, 80), sixel: true, size: [20, 4]) }.to output("#{output}\n").to_stdout
   end
 
   it 'limits a wide PNG to the requested columns' do
@@ -119,6 +120,23 @@ RSpec.describe 'bounded previews' do
         image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(payload))
         expect([image.width, image.height]).to eq([24, 8])
         expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
+      end
+
+      it 'sends the original Kitty payload when it already fits' do
+        original = TerminalImage.encode(png(8, 4))
+
+        expect(TerminalImage.encode(png(8, 4), size: [1, 1])).to eq(original)
+        expect { TerminalImage.show(png(8, 4), size: [1, 1]) }.to output("#{original}\n").to_stdout
+      end
+
+      it 'rejects a PNG without usable dimensions before writing Kitty output' do
+        source = png(8, 4)
+        allow(FastImage).to receive(:size).with(source).and_return(nil)
+
+        expect do
+          expect { TerminalImage.show(source, size: [1, 1]) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end.not_to output.to_stdout
       end
 
       it 'rejects oversized PNGs before decoding when fitting them to the requested size' do

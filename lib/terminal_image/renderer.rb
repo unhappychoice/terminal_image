@@ -1,114 +1,56 @@
 # frozen_string_literal: true
 
-require 'terminal_image/raster_limit'
-
 module TerminalImage
   module Renderer
+    class << self
+      def which(cmd)
+        exts = ENV['PATHEXT'] ? ENV['PATHEXT'].split(';') : ['']
+        candidates = path_entries.lazy.flat_map { |path| exts.lazy.map { |ext| File.join(path, "#{cmd}#{ext}") } }
+        candidates.find { |exe| executable_file?(exe) && (!block_given? || yield(exe)) }
+      end
+
+      private
+
+      def path_entries
+        path = ENV['PATH'] || (return [])
+        return [Dir.pwd] if path.empty?
+
+        path.split(File::PATH_SEPARATOR, -1).map { |entry| entry.empty? ? Dir.pwd : entry }
+      end
+
+      def executable_file?(path)
+        File.executable?(path) && !File.directory?(path)
+      end
+    end
+
     private
 
+    # Backends prepare the source and render arguments, or return nil to use ANSI.
     def with_preview(file, sixel:, size:)
       PreviewSize.validate(size)
-      with_image_encoder(file, sixel: sixel) do |encoder, *arguments|
-        next yield(file, encoder, *arguments) unless size
-
-        yield(*PreviewSize.prepare(file, encoder, arguments, size))
+      backend = select_backend(file, sixel: sixel)
+      prepared = backend.prepare(file, size)
+      unless prepared
+        backend = AnsiBackend
+        prepared = backend.prepare(file, size)
       end
+
+      yield backend, *prepared
     end
 
-    def with_image_encoder(file, sixel:)
-      return yield :encode_for_ansi if sixel == false
-      return yield :encode_for_kitty if sixel.nil? && kitty_png?(file)
-      return yield :encode_for_iterm2 if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
+    def select_backend(file, sixel:)
+      return AnsiBackend if sixel == false
+      return KittyEncoder if sixel.nil? && kitty_png?(file)
+      return Iterm2Encoder if sixel.nil? && ENV.fetch('TERM_PROGRAM', nil) == 'iTerm.app'
 
-      converter = which('img2sixel')
-      converter ? yield(:encode_for_libsixel, converter) : yield(:encode_for_ansi)
-    end
-
-    def show_ansi(file, size = nil)
-      width, height = ansi_bounds(size)
-      printed = false
-      AnsiEncoder.each_row(png_source(file, width, height), width: width, height: height) do |row|
-        puts row
-        printed = true
-      end
-      puts unless printed
+      converter = Renderer.which('img2sixel')
+      converter ? SixelEncoder::Backend.new(converter) : AnsiBackend
     end
 
     def kitty_png?(file) = direct_kitty? && FastImage.type(file) == :png
 
     def direct_kitty?
       ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?
-    end
-
-    def encode_for_iterm2(file, *dimensions) = Iterm2Encoder.encode(file, *dimensions)
-
-    def encode_for_kitty(file) = KittyEncoder.encode(file)
-
-    def show_sixel(file, converter, *dimensions) = SixelEncoder.render(file, converter, $stdout, *dimensions)
-
-    def encode_for_libsixel(file, converter, *dimensions) = SixelEncoder.render(file, converter, nil, *dimensions)
-
-    def encode_for_ansi(file, size = nil)
-      width, height = ansi_bounds(size)
-      AnsiEncoder.encode(png_source(file, width, height), width: width, height: height)
-    end
-
-    def ansi_bounds(size)
-      width = AnsiEncoder.terminal_width
-      return [width, nil] unless size
-
-      [[width, size[0]].min, size[1] * 2]
-    end
-
-    def png_source(file, width, height)
-      type = FastImage.type(file)
-      return file if type == :png
-
-      validate_raster(file, type)
-      command, executable = image_magick_command
-      raise UnsupportedFormat, unsupported_format_message(type) unless command
-
-      PngConverter.convert(file, type: type, command: command, executable: executable, bounds: [width, height])
-    end
-
-    def validate_raster(file, type)
-      unless PngConverter::DECODERS.key?(type)
-        raise UnsupportedFormat, 'The ANSI fallback supports only PNG, JPEG, GIF, and WebP images'
-      end
-
-      width, height = FastImage.size(file)
-      raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
-
-      RasterLimit.check(width, height)
-    end
-
-    def image_magick_command
-      PngConverter::COMMANDS.each do |name|
-        executable = which(name) { |candidate| PngConverter.validated_image_magick?(name, candidate) }
-        return [name, executable] if executable
-      end
-      nil
-    end
-
-    def unsupported_format_message(type)
-      "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
-    end
-
-    def which(cmd)
-      exts = ENV['PATHEXT'] ? ENV['PATHEXT'].split(';') : ['']
-      candidates = path_entries.lazy.flat_map { |path| exts.lazy.map { |ext| File.join(path, "#{cmd}#{ext}") } }
-      candidates.find { |exe| executable_file?(exe) && (!block_given? || yield(exe)) }
-    end
-
-    def path_entries
-      path = ENV['PATH'] || (return [])
-      return [Dir.pwd] if path.empty?
-
-      path.split(File::PATH_SEPARATOR, -1).map { |entry| entry.empty? ? Dir.pwd : entry }
-    end
-
-    def executable_file?(path)
-      File.executable?(path) && !File.directory?(path)
     end
   end
 end

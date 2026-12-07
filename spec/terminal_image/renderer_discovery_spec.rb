@@ -18,7 +18,7 @@ RSpec.describe TerminalImage, 'renderer discovery' do
       with_converters do |directory|
         allow(ENV).to receive(:[]).with('PATH').and_return(entries.join(File::PATH_SEPARATOR))
 
-        expect(described_class.send(:which, 'img2sixel')).to eq(File.join(directory, 'img2sixel'))
+        expect(TerminalImage::Renderer.which('img2sixel')).to eq(File.join(directory, 'img2sixel'))
       end
     end
   end
@@ -27,7 +27,7 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     with_converters do
       allow(ENV).to receive(:[]).with('PATH').and_return(nil)
 
-      expect(described_class.send(:which, 'img2sixel')).to be_nil
+      expect(TerminalImage::Renderer.which('img2sixel')).to be_nil
     end
   end
 
@@ -35,7 +35,7 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     with_converters do
       allow(ENV).to receive(:[]).with('PATH').and_return(['bin', ''].join(File::PATH_SEPARATOR))
 
-      expect(described_class.send(:which, 'img2sixel')).to eq(File.join('bin', 'img2sixel'))
+      expect(TerminalImage::Renderer.which('img2sixel')).to eq(File.join('bin', 'img2sixel'))
     end
   end
 
@@ -53,7 +53,7 @@ RSpec.describe TerminalImage, 'renderer discovery' do
       expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with('convert', later)
         .ordered.and_return(true)
 
-      expect(described_class.send(:image_magick_command)).to eq(['convert', later])
+      expect(TerminalImage::AnsiBackend.send(:image_magick_command)).to eq(['convert', later])
     end
   end
 
