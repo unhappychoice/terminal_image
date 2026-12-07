@@ -20,9 +20,11 @@ Run the same test, lint, and build commands used by CI:
 
 ```sh
 bundle exec rspec
-bundle exec rubocop lib exe/terminal_image
+bundle exec rubocop lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec
 bundle exec rake build
 ```
+
+RuboCop checks lint and formatting for the library, CLI, and Ruby development and packaging files.
 
 Run `COVERAGE=true bundle exec rspec` with both image tools installed to apply
 the same 98% minimum line coverage as CI and generate the report in `coverage/`.
