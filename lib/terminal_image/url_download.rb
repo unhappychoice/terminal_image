@@ -41,6 +41,14 @@ module TerminalImage
 
       private
 
+      def connect
+        remaining = @download_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise Timeout::Error, 'execution expired' unless remaining.positive?
+
+        self.open_timeout = self.read_timeout = self.write_timeout = remaining
+        super
+      end
+
       def on_connect
         super
         @socket.extend(DeadlineRead)
