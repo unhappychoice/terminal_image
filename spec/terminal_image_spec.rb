@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'io/wait'
+require 'open3'
 require 'socket'
 require 'terminal_image'
 require 'stringio'
@@ -32,6 +33,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       expect(described_class.encode(source, size: size)).to eq('encoded image')
       expect { described_class.show(source, size: size) }.to output('streamed image').to_stdout
+    end
+  end
+
+  shared_context 'with an img2sixel reference' do
+    let(:sixel_output) do
+      output, status = Open3.capture2('img2sixel', '-S', stdin_data: File.binread(file.path), binmode: true)
+      expect(status).to be_success
+      expect(output).to match(/\A\ePq"1;1;150;150[^\e]+\e\\\z/)
+      output
     end
   end
 
@@ -582,9 +592,10 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     context 'with sixel' do
-      let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\\n" }
+      include_context 'with an img2sixel reference'
+
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      it { expect { TerminalImage.show(file) }.to output(expected).to_stdout }
+      it { expect { TerminalImage.show(file) }.to output("#{sixel_output}\n").to_stdout }
 
       it 'streams explicitly selected sized sixel before the converter exits and bounds each write' do
         allow(ENV).to receive(:fetch) { 'iTerm.app' }
@@ -990,19 +1001,20 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     context 'with sixel' do
-      let(:expected) { "\eP#{File.read('spec/files/sample_encoded_sixel')}\e\\" }
+      include_context 'with an img2sixel reference'
+
       before { allow(ENV).to receive(:fetch) { 'Not a iTerm' } }
-      it { expect(TerminalImage.encode(file)).to eq(expected) }
-      it { expect(TerminalImage.encode(file, sixel: true)).to eq(expected) }
+      it { expect(TerminalImage.encode(file)).to eq(sixel_output) }
+      it { expect(TerminalImage.encode(file, sixel: true)).to eq(sixel_output) }
 
       it 'encodes and streams StringIO from the beginning while preserving its position' do
         image = StringIO.new(File.binread(file.path))
         image.pos = 16
 
-        expect(TerminalImage.encode(image, sixel: true)).to eq(expected)
+        expect(TerminalImage.encode(image, sixel: true)).to eq(sixel_output)
         expect(image.pos).to eq(16)
 
-        expect { TerminalImage.show(image, sixel: true) }.to output("#{expected}\n").to_stdout
+        expect { TerminalImage.show(image, sixel: true) }.to output("#{sixel_output}\n").to_stdout
         expect(image.pos).to eq(16)
       end
 

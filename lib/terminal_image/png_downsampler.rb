@@ -45,13 +45,14 @@ module TerminalImage
     end
 
     def decode_pass(pixels, columns, rows, line_size)
-      buffer = "\x00".b * (2 * line_size)
+      scanline = PngScanline.new(line_size, @pixel_size)
       last_sampled_row = rows.keys.max
       lambda do |source, source_offset, y|
         next validate_filter(source, source_offset, y) if y > last_sampled_row
 
-        offset = unfilter(buffer, source, source_offset, y, line_size)
-        write_row(pixels, rows[y], buffer, offset, columns) if rows.key?(y)
+        scanline.decode(source, source_offset, y) do |data, offset|
+          write_row(pixels, rows[y], data, offset, columns) if rows.key?(y)
+        end
       end
     end
 
@@ -69,14 +70,6 @@ module TerminalImage
     def pass_samples(samples, shift, offset)
       mask = (1 << shift) - 1
       samples.filter_map.with_index { |source, target| [source >> shift, target] if (source & mask) == offset }
-    end
-
-    def unfilter(buffer, source, source_offset, row, line_size)
-      # Alternate slots so ChunkyPNG can read the previous row in place.
-      offset = row.even? ? 0 : line_size
-      buffer.bytesplice(offset, line_size, source, source_offset, line_size)
-      decode_png_str_scanline(buffer, offset, row.zero? ? nil : line_size - offset, line_size - 1, @pixel_size)
-      offset
     end
 
     def decode_sample(buffer, offset, columns)
@@ -127,6 +120,46 @@ module TerminalImage
     end
   end
 
+  class PngScanline
+    include ChunkyPNG::Canvas::PNGDecoding
+
+    def initialize(line_size, pixel_size)
+      @line_size = line_size
+      @pixel_size = pixel_size
+      @buffer = "\x00".b * (2 * line_size)
+    end
+
+    def decode(source, source_offset, row, &)
+      filter = source.getbyte(source_offset)
+      return sample_raw(source, source_offset, &) if filter.zero?
+
+      restore_previous_row(row) if @previous_source && filter > ChunkyPNG::FILTER_SUB
+      @previous_source = nil
+      yield @buffer, unfilter(source, source_offset, row)
+    end
+
+    private
+
+    def sample_raw(source, offset)
+      @previous_source = source
+      @previous_offset = offset
+      yield source, offset
+    end
+
+    def restore_previous_row(row)
+      offset = row.even? ? @line_size : 0
+      @buffer.bytesplice(offset, @line_size, @previous_source, @previous_offset, @line_size)
+    end
+
+    def unfilter(source, source_offset, row)
+      # Alternate slots so ChunkyPNG can read the previous row in place.
+      offset = row.even? ? 0 : @line_size
+      @buffer.bytesplice(offset, @line_size, source, source_offset, @line_size)
+      decode_png_str_scanline(@buffer, offset, row.zero? ? nil : @line_size - offset, @line_size - 1, @pixel_size)
+      offset
+    end
+  end
+
   class PngTransparencyKey16
     def self.read(stream)
       header = stream.header_chunk
@@ -157,5 +190,5 @@ module TerminalImage
     end
   end
 
-  private_constant :PngTransparencyKey16
+  private_constant :PngScanline, :PngTransparencyKey16
 end

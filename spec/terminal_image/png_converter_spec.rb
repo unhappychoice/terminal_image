@@ -222,6 +222,27 @@ RSpec.describe TerminalImage::PngConverter do
     end
   end
 
+  it 'reports a conversion failure when ImageMagick closes stdin before reading the image' do
+    Dir.mktmpdir do |directory|
+      executable = write_converter(directory, <<~RUBY)
+        if ARGV == ['-list', 'policy']
+          puts 'Path: ' + File.join(ENV.fetch('XDG_CONFIG_HOME'), 'ImageMagick', 'policy.xml')
+          puts 'Policy: Delegate rights: None pattern: *'
+          puts 'Policy: Path rights: None pattern: @*'
+        else
+          STDIN.close
+          exit 1
+        end
+      RUBY
+      allow(TerminalImage::AnsiBackend).to receive(:image_magick_command).and_return(['magick', executable])
+      # The payload exceeds the pipe buffer, so closing stdin interrupts the write.
+      image = StringIO.new(File.binread('spec/files/sample.gif').ljust(2 * 1024 * 1024, "\x00".b))
+
+      expect { TerminalImage.encode(image, sixel: false) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'magick could not convert the image to PNG')
+    end
+  end
+
   describe 'subprocess deadlines' do
     it 'reaps a stalled version probe and releases another validation waiting on the lock' do
       stub_const('TerminalImage::PngConverter::PROBE_TIMEOUT', 1)
