@@ -10,7 +10,7 @@ RSpec.describe TerminalImage::PngConverter do
     path
   end
 
-  let(:image_magick) { TerminalImage.send(:image_magick_command) }
+  let(:image_magick) { TerminalImage::AnsiBackend.send(:image_magick_command) }
   let(:command) { image_magick.first }
   let(:executable) { image_magick.last }
 
@@ -120,8 +120,8 @@ RSpec.describe TerminalImage::PngConverter do
     { jpg: 'jpeg', gif: 'gif', webp: 'webp' }.each do |extension, decoder|
       it "renders a #{decoder.upcase} fixture through the ANSI fallback with the conversion policy" do
         allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
-        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
-        allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
+        allow(TerminalImage::AnsiBackend).to receive(:image_magick_command).and_return(image_magick)
         allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(4)
         allow(Open3).to receive(:popen2).and_call_original
         canvas = extension == :gif ? %w[-background #ffffff -coalesce] : []
@@ -141,8 +141,8 @@ RSpec.describe TerminalImage::PngConverter do
       jpeg = image_input('-size', '4000x4000', 'xc:red', 'jpeg:-')
       allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
-      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
-      allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
+      allow(TerminalImage::AnsiBackend).to receive(:image_magick_command).and_return(image_magick)
       allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
       expect(ChunkyPNG::Image).to receive(:from_datastream).and_wrap_original do |decode, stream|
         header = stream.header_chunk
@@ -234,7 +234,7 @@ RSpec.describe TerminalImage::PngConverter do
           exit 1
         end
       RUBY
-      allow(TerminalImage).to receive(:image_magick_command).and_return(['magick', executable])
+      allow(TerminalImage::AnsiBackend).to receive(:image_magick_command).and_return(['magick', executable])
       # The payload exceeds the pipe buffer, so closing stdin interrupts the write.
       image = StringIO.new(File.binread('spec/files/sample.gif').ljust(2 * 1024 * 1024, "\x00".b))
 

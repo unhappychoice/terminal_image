@@ -1,11 +1,14 @@
 # frozen_string_literal: true
 
 require 'chunky_png'
+require 'fastimage'
 require 'io/console'
 require 'terminal_image/bounded_png_datastream'
+require 'terminal_image/png_converter'
 require 'terminal_image/png_downsampler'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
+require 'terminal_image/renderer'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -93,6 +96,71 @@ module TerminalImage
 
       def color_sequence(code, color)
         "\e[#{code};2;#{ChunkyPNG::Color.to_truecolor_bytes(color).join(';')}m"
+      end
+    end
+  end
+
+  module AnsiBackend
+    class << self
+      def prepare(file, size)
+        width, height = ansi_bounds(size)
+        [png_source(file, width, height), width, height]
+      end
+
+      def encode(file, width, height)
+        AnsiEncoder.encode(file, width: width, height: height)
+      end
+
+      def show(file, output, width, height)
+        printed = false
+        AnsiEncoder.each_row(file, width: width, height: height) do |row|
+          output.puts row
+          printed = true
+        end
+        output.puts unless printed
+      end
+
+      private
+
+      def ansi_bounds(size)
+        width = AnsiEncoder.terminal_width
+        return [width, nil] unless size
+
+        [[width, size[0]].min, size[1] * 2]
+      end
+
+      def png_source(file, width, height)
+        type = FastImage.type(file)
+        return file if type == :png
+
+        validate_raster(file, type)
+        command, executable = image_magick_command
+        raise UnsupportedFormat, unsupported_format_message(type) unless command
+
+        PngConverter.convert(file, type: type, command: command, executable: executable, bounds: [width, height])
+      end
+
+      def validate_raster(file, type)
+        unless PngConverter::DECODERS.key?(type)
+          raise UnsupportedFormat, 'The ANSI fallback supports only PNG, JPEG, GIF, and WebP images'
+        end
+
+        width, height = FastImage.size(file)
+        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+        RasterLimit.check(width, height)
+      end
+
+      def image_magick_command
+        PngConverter::COMMANDS.each do |name|
+          executable = Renderer.which(name) { |candidate| PngConverter.validated_image_magick?(name, candidate) }
+          return [name, executable] if executable
+        end
+        nil
+      end
+
+      def unsupported_format_message(type)
+        "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
       end
     end
   end
