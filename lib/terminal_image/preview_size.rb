@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'io/console'
-require 'stringio'
 
 module TerminalImage
   module PreviewSize
@@ -11,18 +10,9 @@ module TerminalImage
                       when /darwin|bsd/ then 0x40087468
                       end
 
-    def self.prepare(file, encoder, arguments, size)
-      cells = cell_pixels unless encoder == :encode_for_ansi
-      return [file, :encode_for_ansi, size] unless cells
-
-      dimensions = native_dimensions(file, encoder)
-      bounds = size.zip(cells).map { |count, pixels| count * pixels }
-      return prepare_kitty(file, dimensions, bounds) if encoder == :encode_for_kitty
-
-      fitted = fit(*dimensions, *bounds)
-      return [file, encoder, *arguments] if fitted == dimensions && encoder != :encode_for_iterm2
-
-      [file, encoder, *arguments, fitted]
+    def self.pixel_bounds(size)
+      cells = cell_pixels
+      size.zip(cells).map { |count, pixels| count * pixels } if cells
     end
 
     def self.validate(size)
@@ -65,34 +55,5 @@ module TerminalImage
       nil
     end
     private_class_method :window_size
-
-    def self.native_dimensions(file, encoder)
-      return Iterm2Encoder.image_dimensions(file) if encoder == :encode_for_iterm2
-
-      width, height = encoder == :encode_for_libsixel ? sixel_dimensions(file) : FastImage.size(file)
-      return [width, height] if width&.positive? && height&.positive?
-
-      raise UnsupportedFormat, 'Could not determine image dimensions'
-    end
-    private_class_method :native_dimensions
-
-    def self.sixel_dimensions(file)
-      position = file.pos
-      SixelEncoder.ppm_dimensions(file) || FastImage.size(file)
-    ensure
-      file.pos = position if position
-    end
-    private_class_method :sixel_dimensions
-
-    def self.prepare_kitty(file, dimensions, bounds)
-      return [file, :encode_for_kitty] if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
-
-      file.rewind
-      stream = BoundedPngDatastream.from_io(file)
-      header = stream.header_chunk
-      fitted = fit(header.width, header.height, *bounds)
-      [StringIO.new(resize_png(stream, *fitted).to_blob), :encode_for_kitty]
-    end
-    private_class_method :prepare_kitty
   end
 end

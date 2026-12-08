@@ -10,7 +10,7 @@ RSpec.describe TerminalImage::PngConverter do
     path
   end
 
-  let(:image_magick) { TerminalImage.send(:image_magick_command) }
+  let(:image_magick) { TerminalImage::AnsiBackend.send(:image_magick_command) }
   let(:command) { image_magick.first }
   let(:executable) { image_magick.last }
 
@@ -120,8 +120,8 @@ RSpec.describe TerminalImage::PngConverter do
     { jpg: 'jpeg', gif: 'gif', webp: 'webp' }.each do |extension, decoder|
       it "renders a #{decoder.upcase} fixture through the ANSI fallback with the conversion policy" do
         allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
-        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
-        allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
+        allow(TerminalImage::AnsiBackend).to receive(:image_magick_command).and_return(image_magick)
         allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(4)
         allow(Open3).to receive(:popen2).and_call_original
         canvas = extension == :gif ? %w[-background #ffffff -coalesce] : []
@@ -141,8 +141,8 @@ RSpec.describe TerminalImage::PngConverter do
       jpeg = image_input('-size', '4000x4000', 'xc:red', 'jpeg:-')
       allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
-      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
-      allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
+      allow(TerminalImage::AnsiBackend).to receive(:image_magick_command).and_return(image_magick)
       allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
       expect(ChunkyPNG::Image).to receive(:from_datastream).and_wrap_original do |decode, stream|
         header = stream.header_chunk
@@ -222,8 +222,29 @@ RSpec.describe TerminalImage::PngConverter do
     end
   end
 
+  it 'reports a conversion failure when ImageMagick closes stdin before reading the image' do
+    Dir.mktmpdir do |directory|
+      executable = write_converter(directory, <<~RUBY)
+        if ARGV == ['-list', 'policy']
+          puts 'Path: ' + File.join(ENV.fetch('XDG_CONFIG_HOME'), 'ImageMagick', 'policy.xml')
+          puts 'Policy: Delegate rights: None pattern: *'
+          puts 'Policy: Path rights: None pattern: @*'
+        else
+          STDIN.close
+          exit 1
+        end
+      RUBY
+      allow(TerminalImage::AnsiBackend).to receive(:image_magick_command).and_return(['magick', executable])
+      # The payload exceeds the pipe buffer, so closing stdin interrupts the write.
+      image = StringIO.new(File.binread('spec/files/sample.gif').ljust(2 * 1024 * 1024, "\x00".b))
+
+      expect { TerminalImage.encode(image, sixel: false) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'magick could not convert the image to PNG')
+    end
+  end
+
   describe 'subprocess deadlines' do
-    it 'reaps a stalled version probe and releases another validation waiting on the lock' do
+    it 'reaps a stalled version probe while another executable is validated' do
       stub_const('TerminalImage::PngConverter::PROBE_TIMEOUT', 1)
       Dir.mktmpdir do |directory|
         pid_path = File.join(directory, 'probe.pid')
@@ -294,6 +315,74 @@ RSpec.describe TerminalImage::PngConverter do
   end
 
   describe '.validated_image_magick?' do
+    it 'shares a pending probe and serves a cached executable while it is pending' do
+      Dir.mktmpdir do |directory|
+        stalled = write_converter(directory, '')
+        healthy = write_converter(directory, "warn 'Version: ImageMagick'\n", name: 'convert')
+        started = Queue.new
+        release = Queue.new
+        successful = instance_double(Process::Status, success?: true)
+        allow(described_class).to receive(:pipe).and_call_original
+        expect(described_class).to receive(:pipe).with([stalled, '-version'], anything, err: %i[child out]).once do
+          started << true
+          release.pop
+          ['Another tool', successful]
+        end
+        expect(described_class.validated_image_magick?('convert', healthy)).to be(true)
+
+        first = Thread.new { described_class.validated_image_magick?('magick', stalled) }
+        Timeout.timeout(3) { started.pop }
+        second = Thread.new { described_class.validated_image_magick?('magick', stalled) }
+        Timeout.timeout(3) { Thread.pass until second.status == 'sleep' || !second.alive? }
+
+        cached = Thread.new { described_class.validated_image_magick?('convert', healthy) }
+        expect(cached.join(3)&.value).to be(true)
+        release.close
+        expect(first.value).to be(false)
+        expect(second.value).to be(false)
+      ensure
+        release&.close
+        [first, second, cached].compact.each(&:join)
+      end
+    end
+
+    it 'probes an executable in the child while its parent is still probing it' do
+      skip 'fork is unavailable' unless Process.respond_to?(:fork)
+
+      Dir.mktmpdir do |directory|
+        executable = write_converter(directory, "puts 'Version: ImageMagick'\n")
+        parent_pid = Process.pid
+        started = Queue.new
+        release = Queue.new
+        allow(described_class).to receive(:probe_version).and_wrap_original do |probe, path|
+          if Process.pid == parent_pid
+            started << true
+            release.pop
+          end
+          probe.call(path)
+        end
+
+        parent_probe = Thread.new { described_class.validated_image_magick?('magick', executable) }
+        Timeout.timeout(3) { started.pop }
+        child_pid = Process.fork do
+          exit! Timeout.timeout(3) { described_class.validated_image_magick?('magick', executable) }
+        rescue Timeout::Error
+          exit! false
+        end
+
+        _, status = Timeout.timeout(5) { Process.wait2(child_pid) }
+        child_pid = nil
+        expect(status).to be_success
+      ensure
+        if child_pid
+          Process.kill('KILL', child_pid)
+          Process.wait(child_pid)
+        end
+        release&.close
+        parent_probe&.join
+      end
+    end
+
     it 'rejects an executable that disappears before its identity is checked' do
       Dir.mktmpdir do |directory|
         path = File.join(directory, 'magick')

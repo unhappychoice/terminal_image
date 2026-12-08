@@ -6,7 +6,9 @@ require 'zlib'
 module TerminalImage
   class PngChunkReader
     TEXT_CHUNK_TYPES = %w[tEXt zTXt iTXt].freeze
-    IDAT_BLOCK_SIZE = 16_384
+    BLOCK_SIZE = 16_384
+    METADATA_MAX_LENGTHS = { 'IHDR' => 13, 'PLTE' => 768, 'tRNS' => 256, 'IEND' => 0 }.freeze
+    METADATA_CHUNK_TYPES = METADATA_MAX_LENGTHS.keys.freeze
 
     def initialize(io)
       @io = io
@@ -25,23 +27,28 @@ module TerminalImage
       @io.seek(@first_idat)
       while @io.pos < @end_of_idat
         length, type = read_header
-        type == 'IDAT' ? read_idat(length, &) : skip_chunk(length)
+        type == 'IDAT' ? read_blocks(length, type, &) : skip_chunk(length)
       end
       @io.seek(position)
     end
 
     private
 
-    def each_remaining_chunk
+    def each_remaining_chunk(&)
       loop do
         length, type = read_header
-        case type
-        when 'IHDR' then raise ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk'
-        when 'IDAT' then skip_idat(length)
-        when 'IEND' then return yield read_chunk(length, type)
-        when *TEXT_CHUNK_TYPES then skip_chunk(length)
-        else yield read_chunk(length, type)
-        end
+        process_chunk(length, type, &)
+        break if type == 'IEND'
+      end
+    end
+
+    def process_chunk(length, type)
+      case type
+      when 'IHDR' then raise ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk'
+      when 'IDAT' then skip_idat(length)
+      when *TEXT_CHUNK_TYPES then skip_chunk(length)
+      when *METADATA_CHUNK_TYPES then yield read_chunk(length, type)
+      else discard_ancillary_chunk(length, type)
       end
     end
 
@@ -67,24 +74,34 @@ module TerminalImage
     end
 
     def read_chunk(length, type)
+      if length > METADATA_MAX_LENGTHS.fetch(type)
+        raise ChunkyPNG::ExpectationFailed, "Invalid PNG chunk length for #{type}"
+      end
+
       content = ChunkyPNG::Chunk.read_bytes(@io, length)
       crc = ChunkyPNG::Chunk.read_bytes(@io, 4).unpack1('N')
       ChunkyPNG::Chunk.verify_crc!(type, content, crc)
-      ChunkyPNG::Chunk::CHUNK_TYPES.fetch(type, ChunkyPNG::Chunk::Generic).read(type, content)
+      ChunkyPNG::Chunk::CHUNK_TYPES.fetch(type).read(type, content)
     rescue ChunkyPNG::ExpectationFailed
       raise ChunkyPNG::ExpectationFailed, "Couldn't read #{length + 4} bytes from PNG chunk #{type}."
     end
 
-    def read_idat(remaining)
-      crc = Zlib.crc32('IDAT')
+    def discard_ancillary_chunk(length, type)
+      raise ChunkyPNG::NotSupported, "Unknown critical PNG chunk #{type}" if type.getbyte(0).nobits?(0x20)
+
+      read_blocks(length, type)
+    end
+
+    def read_blocks(remaining, type)
+      crc = Zlib.crc32(type)
       while remaining.positive?
-        block = ChunkyPNG::Chunk.read_bytes(@io, [remaining, IDAT_BLOCK_SIZE].min)
+        block = ChunkyPNG::Chunk.read_bytes(@io, [remaining, BLOCK_SIZE].min)
         remaining -= block.bytesize
         crc = Zlib.crc32(block, crc)
-        yield block
+        yield block if block_given?
       end
       expected = ChunkyPNG::Chunk.read_bytes(@io, 4).unpack1('N')
-      raise ChunkyPNG::CRCMismatch, 'CRC mismatch for IDAT chunk' unless crc == expected
+      raise ChunkyPNG::CRCMismatch, "CRC mismatch for #{type} chunk" unless crc == expected
     end
   end
 
