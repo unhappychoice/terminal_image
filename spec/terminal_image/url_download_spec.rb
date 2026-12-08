@@ -73,12 +73,12 @@ RSpec.describe 'URL downloads' do
     expect(body.string.b).to eq(image)
   end
 
-  it 'requests both same-origin URLs on one connection' do
+  it 'requests different queries on one connection' do
     image = File.binread('spec/files/sample.png')
     TCPServer.open('127.0.0.1', 0) do |server|
       worker = Thread.new do
         respond(server) do |socket, first_request|
-          socket.write("HTTP/1.1 302 Found\r\nLocation: /final.png\r\nContent-Length: 4\r\n" \
+          socket.write("HTTP/1.1 302 Found\r\nLocation: /sample.png?size=small\r\nContent-Length: 4\r\n" \
                        "Connection: keep-alive\r\n\r\nskip")
           final_request = read_request(socket)
           send_image(socket, image) if final_request
@@ -88,7 +88,7 @@ RSpec.describe 'URL downloads' do
 
       begin
         expect_image_download(server, image)
-        expect(worker.value).to eq(["GET /sample.png HTTP/1.1\r\n", "GET /final.png HTTP/1.1\r\n"])
+        expect(worker.value).to eq(["GET /sample.png HTTP/1.1\r\n", "GET /sample.png?size=small HTTP/1.1\r\n"])
       ensure
         worker.kill.join
       end
@@ -101,7 +101,8 @@ RSpec.describe 'URL downloads' do
       TCPServer.open('127.0.0.1', 0) do |server|
         TCPServer.open('127.0.0.1', 0) do |other_server|
           destination = scenario == :different_origin ? other_server : server
-          location = "http://127.0.0.1:#{destination.addr[1]}/final.png"
+          path = destination == server ? '/final.png' : '/sample.png'
+          location = "http://127.0.0.1:#{destination.addr[1]}#{path}"
           connection = destination == server ? 'close' : 'keep-alive'
           worker = Thread.new do
             respond(server) do |socket|
@@ -117,7 +118,7 @@ RSpec.describe 'URL downloads' do
 
           begin
             expect_image_download(server, image)
-            expect(worker.value).to eq("GET /final.png HTTP/1.1\r\n")
+            expect(worker.value).to eq("GET #{path} HTTP/1.1\r\n")
           ensure
             worker.kill.join
           end
