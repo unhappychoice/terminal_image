@@ -244,7 +244,7 @@ RSpec.describe TerminalImage::PngConverter do
   end
 
   describe 'subprocess deadlines' do
-    it 'reaps a stalled version probe and releases another validation waiting on the lock' do
+    it 'reaps a stalled version probe while another executable is validated' do
       stub_const('TerminalImage::PngConverter::PROBE_TIMEOUT', 1)
       Dir.mktmpdir do |directory|
         pid_path = File.join(directory, 'probe.pid')
@@ -315,6 +315,74 @@ RSpec.describe TerminalImage::PngConverter do
   end
 
   describe '.validated_image_magick?' do
+    it 'shares a pending probe and serves a cached executable while it is pending' do
+      Dir.mktmpdir do |directory|
+        stalled = write_converter(directory, '')
+        healthy = write_converter(directory, "warn 'Version: ImageMagick'\n", name: 'convert')
+        started = Queue.new
+        release = Queue.new
+        successful = instance_double(Process::Status, success?: true)
+        allow(described_class).to receive(:pipe).and_call_original
+        expect(described_class).to receive(:pipe).with([stalled, '-version'], anything, err: %i[child out]).once do
+          started << true
+          release.pop
+          ['Another tool', successful]
+        end
+        expect(described_class.validated_image_magick?('convert', healthy)).to be(true)
+
+        first = Thread.new { described_class.validated_image_magick?('magick', stalled) }
+        Timeout.timeout(3) { started.pop }
+        second = Thread.new { described_class.validated_image_magick?('magick', stalled) }
+        Timeout.timeout(3) { Thread.pass until second.status == 'sleep' || !second.alive? }
+
+        cached = Thread.new { described_class.validated_image_magick?('convert', healthy) }
+        expect(cached.join(3)&.value).to be(true)
+        release.close
+        expect(first.value).to be(false)
+        expect(second.value).to be(false)
+      ensure
+        release&.close
+        [first, second, cached].compact.each(&:join)
+      end
+    end
+
+    it 'probes an executable in the child while its parent is still probing it' do
+      skip 'fork is unavailable' unless Process.respond_to?(:fork)
+
+      Dir.mktmpdir do |directory|
+        executable = write_converter(directory, "puts 'Version: ImageMagick'\n")
+        parent_pid = Process.pid
+        started = Queue.new
+        release = Queue.new
+        allow(described_class).to receive(:probe_version).and_wrap_original do |probe, path|
+          if Process.pid == parent_pid
+            started << true
+            release.pop
+          end
+          probe.call(path)
+        end
+
+        parent_probe = Thread.new { described_class.validated_image_magick?('magick', executable) }
+        Timeout.timeout(3) { started.pop }
+        child_pid = Process.fork do
+          exit! Timeout.timeout(3) { described_class.validated_image_magick?('magick', executable) }
+        rescue Timeout::Error
+          exit! false
+        end
+
+        _, status = Timeout.timeout(5) { Process.wait2(child_pid) }
+        child_pid = nil
+        expect(status).to be_success
+      ensure
+        if child_pid
+          Process.kill('KILL', child_pid)
+          Process.wait(child_pid)
+        end
+        release&.close
+        parent_probe&.join
+      end
+    end
+
     it 'rejects an executable that disappears before its identity is checked' do
       Dir.mktmpdir do |directory|
         path = File.join(directory, 'magick')

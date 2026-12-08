@@ -1280,7 +1280,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
             .to raise_error(TerminalImage::UnsupportedFormat, /Install ImageMagick/)
         end
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([convert, '-version'], probe_timeout, err: %i[child out]).exactly(3).times
+          .with([convert, '-version'], probe_timeout, err: %i[child out]).twice
         expect(TerminalImage::PngConverter).to have_received(:pipe)
           .with(anything, conversion_timeout, input: gif, env: policy_env).once
       end
@@ -1308,10 +1308,23 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           stub_command(later_convert)
           expected = TerminalImage::AnsiEncoder.encode(file, width: 30)
 
-          expect(TerminalImage.encode(gif)).to eq(expected)
+          2.times { expect(TerminalImage.encode(gif)).to eq(expected) }
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([convert, '-version'], probe_timeout, err: %i[child out]).once
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([later_convert, '-version'], probe_timeout, err: %i[child out]).once
           expect(TerminalImage::PngConverter).to have_received(:pipe)
             .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options],
-                  conversion_timeout, input: gif, env: policy_env).once
+                  conversion_timeout, input: gif, env: policy_env).twice
+        end
+
+        it 'selects the earlier convert after it is replaced with ImageMagick' do
+          stub_command(later_convert)
+          expect(TerminalImage.send(:image_magick_command)).to eq(['convert', later_convert])
+
+          File.unlink(convert)
+          stub_command(convert)
+          expect(TerminalImage.send(:image_magick_command)).to eq(['convert', convert])
         end
 
         it 'raises UnsupportedFormat when both candidates fail validation' do
