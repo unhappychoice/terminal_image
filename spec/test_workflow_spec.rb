@@ -19,10 +19,17 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(lint_job.fetch('steps')).to include(a_hash_including('run' => "bundle exec rubocop #{targets.join(' ')}"))
   end
 
+  it 'pins every action to a full commit SHA' do
+    actions = jobs.values.flat_map { |job| job.fetch('steps').filter_map { |step| step['uses'] } }
+
+    expect(actions).not_to be_empty
+    expect(actions).to all(match(/@[0-9a-f]{40}\z/))
+  end
+
   it 'uses the locked Bundler version and caches gems for lint and test jobs' do
     jobs.values_at('lint', 'test').each do |job|
       expect(job.fetch('steps')).to include(a_hash_including(
-        'uses' => 'ruby/setup-ruby@v1',
+        'uses' => a_string_starting_with('ruby/setup-ruby@'),
         'with' => a_hash_including('bundler' => 'Gemfile.lock', 'bundler-cache' => true)
       ))
       expect(job.fetch('steps')).not_to include(a_hash_including('run' => 'gem install bundler'))
