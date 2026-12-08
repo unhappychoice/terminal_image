@@ -259,22 +259,57 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect { encoder.encode(StringIO.new(blob), width: 7) }.to raise_error(ChunkyPNG::CRCMismatch)
   end
 
-  it 'preserves decoding when an ancillary chunk appears between IDAT chunks' do
-    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
-    expected = encoder.encode(StringIO.new(stream.to_blob), width: 7)
+  it 'discards large and numerous unused chunks while decoding split indexed IDAT data with transparency' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_INDEXED)
+    expected = encoder.encode(StringIO.new(stream.to_blob), width: 1)
     first, rest = stream.data_chunks.first.content.unpack('a3a*')
+    large_chunk = ChunkyPNG::Chunk::Generic.new('vpAg', 'a' * 50_000)
+    small_chunk = ChunkyPNG::Chunk::Generic.new('vpAg', 'a')
+    physical_chunk = ChunkyPNG::Chunk::Generic.new('pHYs', [1000, 2000, 1].pack('NNC'))
     chunks = [
-      stream.header_chunk,
+      stream.header_chunk, stream.palette_chunk, stream.transparency_chunk, physical_chunk,
       ChunkyPNG::Chunk::ImageData.new('IDAT', first),
       ChunkyPNG::Chunk::Text.new('Title', 'Sample'),
+      large_chunk,
       ChunkyPNG::Chunk::ImageData.new('IDAT', rest),
+      *Array.new(1_000, small_chunk),
       stream.end_chunk
     ]
     input = StringIO.new(''.b)
     input << ChunkyPNG::Datastream::SIGNATURE
     chunks.each { |chunk| chunk.write(input) }
 
-    expect(encoder.encode(input, width: 7)).to eq(expected)
+    allow(input).to receive(:read).and_wrap_original do |read, size|
+      expect(size).to be <= 16_384
+      read.call(size)
+    end
+    allow(ChunkyPNG::Chunk::Generic).to receive(:read).and_call_original
+    expect(ChunkyPNG::Chunk::Generic).not_to receive(:read).with('vpAg', anything)
+    expect(ChunkyPNG::Chunk::Physical).not_to receive(:read)
+
+    expect(encoder.encode(input, width: 1)).to eq(expected)
+  end
+
+  it 'validates the CRC of an unused ancillary chunk' do
+    chunk = [50_000, 'vpAg'].pack('Na4') + ('a' * 50_000) + [0].pack('N')
+    blob = image.to_blob.insert(33, chunk)
+
+    expect { encoder.encode(StringIO.new(blob), width: 1) }
+      .to raise_error(ChunkyPNG::CRCMismatch, 'CRC mismatch for vpAg chunk')
+  end
+
+  it 'rejects an unknown critical chunk before reading its payload' do
+    blob = image.to_blob.insert(33, [50_000, 'VPAg'].pack('Na4'))
+
+    expect { encoder.encode(StringIO.new(blob), width: 1) }
+      .to raise_error(ChunkyPNG::NotSupported, 'Unknown critical PNG chunk VPAg')
+  end
+
+  it 'rejects oversized decoding metadata before reading its payload' do
+    blob = image.to_blob.insert(33, [50_000, 'PLTE'].pack('Na4'))
+
+    expect { encoder.encode(StringIO.new(blob), width: 1) }
+      .to raise_error(ChunkyPNG::ExpectationFailed, /PNG chunk PLTE/)
   end
 
   it 'rejects an Adam7 stream truncated within the unsampled final pass' do

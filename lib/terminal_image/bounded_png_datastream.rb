@@ -58,9 +58,7 @@ module TerminalImage
       when 'IHDR' then self.header_chunk = chunk
       when 'PLTE' then self.palette_chunk = chunk
       when 'tRNS' then self.transparency_chunk = chunk
-      when 'pHYs' then self.physical_chunk = chunk
       when 'IEND' then self.end_chunk = chunk
-      else other_chunks << chunk
       end
     end
 
