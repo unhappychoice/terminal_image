@@ -25,11 +25,22 @@ RSpec.describe 'bounded previews' do
 
     output = TerminalImage.encode(png(20, 80), sixel: true, size: [20, 4])
     expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+    expect { TerminalImage.show(png(20, 80), sixel: true, size: [20, 4]) }.to output("#{output}\n").to_stdout
   end
 
   it 'limits a wide PNG to the requested columns' do
     expect { TerminalImage.show(png(80, 20), size: [8, 20], sixel: false) }
       .to output("#{TerminalImage::AnsiEncoder.encode(png(8, 2))}\n").to_stdout
+  end
+
+  it 'fits a PNG with pixel density metadata using its raster dimensions' do
+    image = ChunkyPNG::Image.new(80, 20, ChunkyPNG::Color::WHITE)
+    stream = image.to_datastream
+    stream.physical_chunk = ChunkyPNG::Chunk::Physical.new(3780, 7560, :meters)
+
+    output = TerminalImage.encode(StringIO.new(stream.to_blob), size: [8, 2], sixel: false)
+
+    expect(output).to eq("\e[38;2;255;255;255m\e[48;2;255;255;255m#{'▀' * 8}\e[0m")
   end
 
   it 'keeps small previews at their original size' do
@@ -119,6 +130,23 @@ RSpec.describe 'bounded previews' do
         image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(payload))
         expect([image.width, image.height]).to eq([24, 8])
         expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
+      end
+
+      it 'sends the original Kitty payload when it already fits' do
+        original = TerminalImage.encode(png(8, 4))
+
+        expect(TerminalImage.encode(png(8, 4), size: [1, 1])).to eq(original)
+        expect { TerminalImage.show(png(8, 4), size: [1, 1]) }.to output("#{original}\n").to_stdout
+      end
+
+      it 'rejects a PNG without usable dimensions before writing Kitty output' do
+        source = png(8, 4)
+        allow(FastImage).to receive(:size).with(source).and_return(nil)
+
+        expect do
+          expect { TerminalImage.show(source, size: [1, 1]) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end.not_to output.to_stdout
       end
 
       it 'rejects oversized PNGs before decoding when fitting them to the requested size' do
