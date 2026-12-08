@@ -28,7 +28,7 @@ module TerminalImage
       file.rewind
       return false unless file.read(prefix.bytesize)&.b == prefix
 
-      nil while (byte = file.getbyte) && (byte == 59 || (48..57).cover?(byte))
+      nil while (byte = file.getbyte) && ([10, 13, 59].include?(byte) || (48..57).cover?(byte))
       byte == 113
     end
     private_class_method :sixel_header?
