@@ -145,6 +145,15 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
+    ["\n", "\r\n"].each do |line_break|
+      it "preserves the aspect ratio when a Sixel repeat contains #{line_break.inspect}" do
+        source = StringIO.new("\eP0;0;0q#0;2;100;0;0!8~!12#{line_break}~\e\\")
+
+        expect(TerminalImage.encode(source, sixel: true)).to include('"1;1;20;6#')
+        expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;2#')
+      end
+    end
+
     context 'with a binary PPM' do
       let(:source) { StringIO.new("P6\n# Red image\n32 8\n255\n".b + ("\xff\0\0".b * 256)) }
 
