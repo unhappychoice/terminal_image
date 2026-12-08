@@ -205,6 +205,25 @@ RSpec.describe 'bounded previews' do
       end
     end
 
+    context 'with raster attributes after the painted Sixel data' do
+      let(:raster) { "\eP0;0;0q#0;2;100;0;0!8~\"1;1;20;9" }
+
+      it 'keeps the painted dimensions when the attributes end at the escape terminator' do
+        source = StringIO.new(raster + "\e\\")
+        original = TerminalImage.encode(source, sixel: true)
+
+        expect(original).to include('"1;1;8;6#')
+        expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to eq(original)
+        expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{original}\n").to_stdout
+      end
+
+      it 'uses the declared dimensions when another command follows the attributes' do
+        source = StringIO.new(raster + "$\e\\")
+
+        expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;4#')
+      end
+    end
+
     { [20, 10] => [150, 150], [10, 5] => [80, 80] }.each do |size, (width, height)|
       it "encodes and shows a #{width}x#{height} Sixel preview while preserving the file position" do
         File.open('spec/files/sample.png', 'rb') do |source|
