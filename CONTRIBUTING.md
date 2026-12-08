@@ -6,7 +6,9 @@ Fork and clone the repository, then use the Ruby version in [.ruby-version](.rub
 and the Bundler version under `BUNDLED WITH` in [Gemfile.lock](Gemfile.lock).
 Install libsixel and make sure `img2sixel` is on your `PATH` for the sixel specs.
 ImageMagick is also required to run the GIF conversion spec against a real
-`magick` or `convert` executable. On Ubuntu, install `libsixel-bin` and `imagemagick`.
+`magick` or `convert` executable. On Ubuntu, install `imagemagick` and follow the
+[`img2sixel` build step](.github/workflows/test.yaml) to use the same upstream
+libsixel release as CI.
 
 From the root of your clone, install the gem dependencies:
 
