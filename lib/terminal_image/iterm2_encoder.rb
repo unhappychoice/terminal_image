@@ -34,6 +34,7 @@ module TerminalImage
       private
 
       def each_encoded_chunk(file)
+        file.rewind
         # A length-limited read returns raw bytes even when IO transcoding is enabled.
         while (chunk = file.read(READ_SIZE))
           yield Base64.strict_encode64(chunk)
