@@ -192,7 +192,7 @@ RSpec.describe 'terminal_image command' do
 
       expect(status.exitstatus).to eq(1)
       expect(stdout).to be_empty
-      expect(stderr).to eq("terminal_image: Couldn't read 4 bytes from PNG chunk \\x1B\\x0A\\x7F\\x9B.\n")
+      expect(stderr).to eq("terminal_image: Unknown critical PNG chunk \\x1B\\x0A\\x7F\\x9B\n")
     end
   end
 

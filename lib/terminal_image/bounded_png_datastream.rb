@@ -24,9 +24,13 @@ module TerminalImage
       buffer = ''.b
       row = 0
       each_inflated_block(pending) do |output|
-        # A decoder can retain the previous row after this block is consumed.
-        source = buffer.empty? ? output : buffer + output
-        row, buffer = consume_scanlines(source, pending, row, &block)
+        next if pending.empty?
+
+        buffer = buffer.empty? ? output : buffer << output
+        next if buffer.bytesize < pending.first[1]
+
+        # Replace the buffer after yielding rows that a decoder can retain.
+        row, buffer = consume_scanlines(buffer, pending, row, &block)
       end
       raise ChunkyPNG::ExpectationFailed, 'Invalid stream length!' unless pending.empty?
     end
@@ -54,9 +58,7 @@ module TerminalImage
       when 'IHDR' then self.header_chunk = chunk
       when 'PLTE' then self.palette_chunk = chunk
       when 'tRNS' then self.transparency_chunk = chunk
-      when 'pHYs' then self.physical_chunk = chunk
       when 'IEND' then self.end_chunk = chunk
-      else other_chunks << chunk
       end
     end
 

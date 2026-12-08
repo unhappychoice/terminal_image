@@ -26,8 +26,12 @@ conversion timeouts, or convert the image to PNG separately and preview that fil
 
 ## Why does a URL fail when a local image works?
 
-Use a trusted URL that serves the image directly over HTTP or HTTPS and has no
-embedded credentials. If the download exceeds 10 MiB, use a smaller copy or
-preview a local file. If the download times out, the unreleased Ruby API accepts
-`download_timeout:` on `show_url` and `encode_url`. See the
-[Ruby API reference](usage.md#ruby-api) for the default and accepted values.
+Use a trusted HTTP or HTTPS URL. In the current source, the downloader follows
+redirects but rejects embedded credentials, redirect loops, and redirects from
+HTTPS to HTTP. If a redirect fails, try the final trusted image URL directly.
+If the server returns `206 Partial Content`, use a URL that serves the full image.
+
+If the download exceeds 10 MiB, use a smaller copy or preview a local file.
+If the download times out, pass `download_timeout:` to the unreleased Ruby
+API's `show_url` or `encode_url`. See the [Ruby API reference](usage.md#ruby-api)
+for the default and accepted values.

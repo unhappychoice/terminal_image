@@ -13,9 +13,9 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         with:
           ruby-version: .ruby-version
           bundler: Gemfile.lock
@@ -28,15 +28,35 @@ jobs:
       matrix: &ruby_matrix
         ruby: ['4.0.10', '3.4.13', '3.3.14']
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler: Gemfile.lock
           bundler-cache: true
       - name: Install image tools
-        run: sudo apt-get install libsixel-bin imagemagick
+        run: sudo apt-get install imagemagick libjpeg-dev libpng-dev
+      - name: Build img2sixel from the maintained upstream release
+        env:
+          LIBSIXEL_VERSION: 1.8.7-r2
+          LIBSIXEL_SHA256: 9088475e5a1332f84b92ad46fd3c199ac56500c67f8a4054efccbc0db644bdba
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive="sixel-${LIBSIXEL_VERSION}.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" \
+            "https://github.com/saitoha/libsixel/releases/download/v${LIBSIXEL_VERSION}/$archive"
+          printf '%s  %s\n' "$LIBSIXEL_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive"
+          cd "sixel-${LIBSIXEL_VERSION}"
+          prefix="$RUNNER_TEMP/libsixel"
+          ./configure --prefix="$prefix" --with-png --with-jpeg --without-libcurl --disable-python
+          make -j2
+          make install
+          img2sixel_version=$("$prefix/bin/img2sixel" --version)
+          printf '%s\n' "$img2sixel_version"
+          [[ "$img2sixel_version" == "img2sixel $LIBSIXEL_VERSION"$'\n'* ]]
+          printf '%s\n' "$prefix/bin" >> "$GITHUB_PATH"
       - name: Run test
         env:
           COVERAGE: true
@@ -46,7 +66,7 @@ jobs:
         run: bundle exec rake build
       - name: Save coverage report
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-ruby-${{ matrix.ruby }}
           path: coverage/coverage.xml
@@ -60,16 +80,16 @@ jobs:
     strategy:
       matrix: *ruby_matrix
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Download coverage report
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-ruby-${{ matrix.ruby }}
           path: coverage
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage/coverage.xml

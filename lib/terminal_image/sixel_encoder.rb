@@ -1,13 +1,54 @@
 # frozen_string_literal: true
 
 require 'English'
+require 'fastimage'
 require 'tempfile'
+require 'terminal_image/preview_size'
+require 'terminal_image/sixel_input_size'
 
 module TerminalImage
   module SixelEncoder
     PPM_WHITESPACE = /[ \t\r\n\v\f]/
     PPM_TOKEN_END = /[ \t\r\n\v\f#]/
     PPM_MAX_DIMENSION = (2**31) - 1
+
+    class Backend
+      def initialize(executable)
+        @executable = executable
+      end
+
+      def prepare(file, size)
+        return [file] unless size
+
+        bounds = PreviewSize.pixel_bounds(size)
+        return unless bounds
+
+        dimensions = image_dimensions(file)
+        fitted = PreviewSize.fit(*dimensions, *bounds)
+        fitted == dimensions ? [file] : [file, fitted]
+      end
+
+      def encode(file, *dimensions) = SixelEncoder.render(file, @executable, nil, *dimensions)
+
+      def show(file, output, *dimensions) = SixelEncoder.render(file, @executable, output, *dimensions)
+
+      private
+
+      def image_dimensions(file)
+        width, height = probe_dimensions(file)
+        return [width, height] if width&.positive? && height&.positive?
+
+        raise UnsupportedFormat, 'Could not determine image dimensions'
+      end
+
+      def probe_dimensions(file)
+        position = file.pos
+        SixelEncoder.ppm_dimensions(file) || FastImage.size(file) ||
+          SixelInputSize.sixel_dimensions(file) || SixelInputSize.tga_dimensions(file)
+      ensure
+        file.pos = position if position
+      end
+    end
 
     class << self
       def ppm_dimensions(file)
