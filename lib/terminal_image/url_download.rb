@@ -41,6 +41,14 @@ module TerminalImage
 
       private
 
+      def connect
+        remaining = @download_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise Timeout::Error, 'execution expired' unless remaining.positive?
+
+        self.open_timeout = self.read_timeout = self.write_timeout = remaining
+        super
+      end
+
       def on_connect
         super
         @socket.extend(DeadlineRead)
@@ -119,9 +127,12 @@ module TerminalImage
       def redirect_connection(uri, visited)
         raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
           uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
-        raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
 
-        [uri.hostname.downcase, uri.port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
+        host = uri.hostname.downcase
+        port = uri.port
+        raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
+
+        [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
       end
 
       def receive(uri, file, http, reused:)

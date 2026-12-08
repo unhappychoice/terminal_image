@@ -36,6 +36,16 @@ gem 'terminal_image', github: 'unhappychoice/terminal_image', branch: 'master'
 
 For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
 
+## Quick start
+
+With Ruby 3.3 or later, install the published gem and display a local PNG.
+Replace `path/to/image.png` with the path to your image.
+
+```sh
+gem install terminal_image
+ruby -r terminal_image -e 'File.open(ARGV.fetch(0), "rb") { |image| TerminalImage.show(image) }' path/to/image.png
+```
+
 ## Usage
 
 See the [getting started guide](docs/getting-started.md) for a first walkthrough.

@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
+require 'fastimage'
 require 'tempfile'
 require 'timeout'
+require 'terminal_image/preview_size'
 
 module TerminalImage
   module SixelEncoder
@@ -9,6 +11,39 @@ module TerminalImage
     PPM_WHITESPACE = /[ \t\r\n\v\f]/
     PPM_TOKEN_END = /[ \t\r\n\v\f#]/
     PPM_MAX_DIMENSION = (2**31) - 1
+
+    class Backend
+      def initialize(executable)
+        @executable = executable
+      end
+
+      def prepare(file, size)
+        return [file] unless size
+
+        bounds = PreviewSize.pixel_bounds(size)
+        return unless bounds
+
+        dimensions = image_dimensions(file)
+        fitted = PreviewSize.fit(*dimensions, *bounds)
+        fitted == dimensions ? [file] : [file, fitted]
+      end
+
+      def encode(file, *dimensions) = SixelEncoder.render(file, @executable, nil, *dimensions)
+
+      def show(file, output, *dimensions) = SixelEncoder.render(file, @executable, output, *dimensions)
+
+      private
+
+      def image_dimensions(file)
+        position = file.pos
+        width, height = SixelEncoder.ppm_dimensions(file) || FastImage.size(file)
+        return [width, height] if width&.positive? && height&.positive?
+
+        raise UnsupportedFormat, 'Could not determine image dimensions'
+      ensure
+        file.pos = position if position
+      end
+    end
 
     class << self
       def ppm_dimensions(file)
@@ -112,7 +147,6 @@ module TerminalImage
 
       def write_sixel(output, destination)
         chunk = String.new
-        ends_with_newline = nil
         until output.eof?
           output.readpartial(16 * 1024, chunk)
           destination.write(chunk)

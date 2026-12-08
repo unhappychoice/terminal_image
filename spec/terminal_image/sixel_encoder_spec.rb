@@ -16,7 +16,7 @@ RSpec.describe TerminalImage::SixelEncoder do
 
     before do
       stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 1)
-      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(@converter)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
     end
 
     {
