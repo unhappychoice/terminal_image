@@ -46,10 +46,11 @@ module TerminalImage
         @column = @row = 0
         @width = @height = 1
         @declared_width = @declared_height = 0
+        @repeat_count = 1
       end
 
       def dimensions(data)
-        data.scan(/\e|\x9c|"[0-9;]*|#[0-9;]*|![0-9]*\s*[?-~]|[?-~$-]/n) do |command|
+        data.scan(/\e|\x9c|"[0-9;]*|#[0-9;]*|![0-9]*|[?-~$-]/n) do |command|
           break if command == "\e" || command == "\x9c".b
           # libsixel discards pending raster attributes at ESC or end of input.
           break if command.start_with?('"') && [nil, 0x1b].include?(data.getbyte(Regexp.last_match.end(0)))
@@ -65,6 +66,8 @@ module TerminalImage
         case command[0]
         when '"' then measure_attributes(command)
         when '#' then nil
+        # Only the digits immediately after ! set the count for the next raster character.
+        when '!' then @repeat_count = [command.delete_prefix('!').to_i, 1].max
         when '$' then @column = 0
         when '-' then next_band
         else measure_run(command)
@@ -85,7 +88,8 @@ module TerminalImage
       end
 
       def measure_run(command)
-        @column += [command.delete_prefix('!').to_i, 1].max
+        @column += @repeat_count
+        @repeat_count = 1
         pixels = command.getbyte(-1) - '?'.ord
         # Blank columns advance the cursor without extending the painted bounds.
         return if pixels.zero?

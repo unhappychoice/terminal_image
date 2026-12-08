@@ -154,6 +154,13 @@ RSpec.describe 'bounded previews' do
       end
     end
 
+    it 'fits a Sixel whose repeat count is interrupted by a newline' do
+      source = StringIO.new("\eP0;0;0q#0;2;100;0;0!8~$!8\n2?~\e\\")
+
+      expect(TerminalImage.encode(source, sixel: true)).to include('"1;1;9;6#')
+      expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;5#')
+    end
+
     context 'with a binary PPM' do
       let(:source) { StringIO.new("P6\n# Red image\n32 8\n255\n".b + ("\xff\0\0".b * 256)) }
 
