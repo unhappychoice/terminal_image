@@ -172,6 +172,39 @@ RSpec.describe 'bounded previews' do
       end
     end
 
+    {
+      'true-color TGA' => -> {
+        [0, 0, 2, 0, 0, 0, 0, 0, 17, 11, 24, 0].pack('CCCvvCvvvvCC') + ("\x00\x00\xff".b * 187)
+      },
+      'indexed, run-length encoded TGA' => -> {
+        [0, 1, 9, 0, 1, 24, 0, 0, 17, 11, 8, 0].pack('CCCvvCvvvvCC') + "\x00\x00\xff\xff\x00\xba\x00".b
+      },
+      'Sixel with raster attributes' => -> { "\eP0;0;0q\"1;1;17;11#0;2;100;0;0!10~\e\\".b },
+      '8-bit Sixel without raster attributes' => -> { "\x900;0;0q#0;2;100;0;0!17~$?!16~-!17^\x9c".b }
+    }.each do |format, fixture|
+      context "with #{format} input" do
+        let(:source) { StringIO.new(fixture.call) }
+
+        it 'encodes and shows an 8x5 preview within one cell' do
+          source.pos = 4
+          output = TerminalImage.encode(source, sixel: true, size: [1, 1])
+
+          expect(output).to include('"1;1;8;5#')
+          expect(source.pos).to eq(4)
+          expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{output}\n").to_stdout
+          expect(source.pos).to eq(4)
+        end
+
+        it 'encodes and shows the original dimensions when the image fits' do
+          original = TerminalImage.encode(source, sixel: true)
+
+          expect(original).to include('"1;1;17;11#')
+          expect(TerminalImage.encode(source, sixel: true, size: [3, 1])).to eq(original)
+          expect { TerminalImage.show(source, sixel: true, size: [3, 1]) }.to output("#{original}\n").to_stdout
+        end
+      end
+    end
+
     { [20, 10] => [150, 150], [10, 5] => [80, 80] }.each do |size, (width, height)|
       it "encodes and shows a #{width}x#{height} Sixel preview while preserving the file position" do
         File.open('spec/files/sample.png', 'rb') do |source|

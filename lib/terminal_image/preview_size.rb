@@ -3,6 +3,7 @@
 require 'io/console'
 require 'stringio'
 require 'terminal_image/raster_limit'
+require 'terminal_image/sixel_input_size'
 
 module TerminalImage
   module PreviewSize
@@ -78,7 +79,8 @@ module TerminalImage
 
     def self.sixel_dimensions(file)
       position = file.pos
-      SixelEncoder.ppm_dimensions(file) || FastImage.size(file)
+      SixelEncoder.ppm_dimensions(file) || FastImage.size(file) ||
+        SixelInputSize.sixel_dimensions(file) || SixelInputSize.tga_dimensions(file)
     ensure
       file.pos = position if position
     end

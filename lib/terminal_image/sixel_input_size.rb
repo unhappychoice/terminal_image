@@ -1,0 +1,97 @@
+# frozen_string_literal: true
+
+module TerminalImage
+  module SixelInputSize
+    def self.sixel_dimensions(file)
+      return unless ["\eP".b, "\x90".b].any? { |prefix| sixel_header?(file, prefix) }
+
+      data = ''.b
+      while (chunk = file.read(16 * 1024))
+        data << chunk
+      end
+      SixelRaster.new.dimensions(data)
+    end
+
+    def self.tga_dimensions(file)
+      file.rewind
+      header = file.read(18)
+      return unless header&.bytesize == 18
+
+      color_map, type, palette_depth, width, height, depth = header.unpack('xCCx4Cx4vvC')
+      return unless width.positive? && height.positive?
+      return unless tga_pixel_format?(color_map, type, palette_depth, depth)
+
+      [width, height]
+    end
+
+    def self.sixel_header?(file, prefix)
+      file.rewind
+      return false unless file.read(prefix.bytesize)&.b == prefix
+
+      nil while (byte = file.getbyte) && (byte == 59 || (48..57).cover?(byte))
+      byte == 113
+    end
+    private_class_method :sixel_header?
+
+    def self.tga_pixel_format?(color_map, type, palette_depth, depth)
+      case color_map
+      when 0 then [2, 3, 10, 11].include?(type) && [8, 15, 16, 24, 32].include?(depth)
+      when 1 then [1, 9].include?(type) && [8, 15, 16, 24, 32].include?(palette_depth) && [8, 16].include?(depth)
+      end
+    end
+    private_class_method :tga_pixel_format?
+
+    class SixelRaster
+      def initialize
+        @column = @row = 0
+        @width = @height = 1
+        @declared_width = @declared_height = 0
+      end
+
+      def dimensions(data)
+        data.scan(/\e|\x9c|"[0-9;]*|#[0-9;]*|![0-9]*[?-~]|[?-~$-]/n) do |command|
+          break if command == "\e" || command == "\x9c".b
+
+          measure(command)
+        end
+        [[@width, @declared_width].max, [@height, @declared_height].max]
+      end
+
+      private
+
+      def measure(command)
+        case command[0]
+        when '"' then measure_attributes(command)
+        when '#' then nil
+        when '$' then @column = 0
+        when '-' then next_band
+        else measure_run(command)
+        end
+      end
+
+      def measure_attributes(command)
+        fields = command.delete_prefix('"').split(';', 5)
+        width = fields[2].to_i
+        height = fields[3].to_i
+        @declared_width = width if width.positive?
+        @declared_height = height if height.positive?
+      end
+
+      def next_band
+        @column = 0
+        @row += 6
+      end
+
+      def measure_run(command)
+        @column += [command.delete_prefix('!').to_i, 1].max
+        pixels = command.getbyte(-1) - '?'.ord
+        # Blank columns advance the cursor without extending the painted bounds.
+        return if pixels.zero?
+
+        @width = [@width, @column].max
+        @height = [@height, @row + pixels.bit_length].max
+      end
+    end
+    private_constant :SixelRaster
+  end
+end
