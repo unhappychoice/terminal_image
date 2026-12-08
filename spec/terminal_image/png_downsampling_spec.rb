@@ -121,8 +121,9 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(ChunkyPNG::NotSupported, 'Unknown filter type: 5!')
   end
 
-  it 'rejects a scanline truncated after the last sampled row' do
-    stream = image.to_datastream
+  it 'rejects a split scanline truncated after the last sampled row' do
+    source = image.resample_nearest_neighbor(10_001, 3)
+    stream = source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(stream.imagedata.byteslice(0...-1))
 
     expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
@@ -130,8 +131,8 @@ RSpec.describe 'ANSI PNG downsampling' do
   end
 
   it 'matches full decode and resize across scanline filter changes' do
-    # A scanline is 6005 bytes, so the first Up row crosses an inflate block boundary.
-    source = image.resample_nearest_neighbor(1501, image.height)
+    # Each 40,005-byte row spans several inflate blocks, including the None row before the first Up row.
+    source = image.resample_nearest_neighbor(10_001, image.height)
     mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
     stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
     data = Zlib.inflate(stream.data_chunks.map(&:content).join)
@@ -149,6 +150,18 @@ RSpec.describe 'ANSI PNG downsampling' do
     bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
     expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 6)
     expect(TerminalImage::PngDownsampler.new(bounded_stream, 7, 6).decode.pixels).to eq(expected.pixels)
+  end
+
+  it 'renders a million-pixel-wide 16-bit RGBA scanline at 80 columns' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    stream.header_chunk.width = 1_000_000
+    stream.header_chunk.height = 1
+    stream.header_chunk.depth = 16
+    pixel = [0xffff, 0, 0, 0xffff].pack('n*')
+    data = "\x00".b + pixel * stream.header_chunk.width
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+    expect(encoder.encode(StringIO.new(stream.to_blob), width: 80)).to eq("\e[38;2;255;0;0m\e[49m#{'▀' * 80}\e[0m")
   end
 
   it 'matches full decode and resize for 16-bit RGBA PNGs' do
