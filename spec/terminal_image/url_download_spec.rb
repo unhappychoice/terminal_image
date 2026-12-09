@@ -104,10 +104,12 @@ RSpec.describe 'URL downloads' do
           path = destination == server ? '/final.png' : '/sample.png'
           location = "http://127.0.0.1:#{destination.addr[1]}#{path}"
           connection = destination == server ? 'close' : 'keep-alive'
+          body = destination == server ? '' : 'x'
+          length = destination == server ? 0 : 1024 * 1024
           worker = Thread.new do
             respond(server) do |socket|
-              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: 0\r\n" \
-                           "Connection: #{connection}\r\n\r\n")
+              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: #{length}\r\n" \
+                           "Connection: #{connection}\r\n\r\n#{body}")
               socket.eof? if destination != server
             end
             respond(destination) do |socket, request|
@@ -123,6 +125,17 @@ RSpec.describe 'URL downloads' do
             worker.kill.join
           end
         end
+      end
+    end
+  end
+
+  it 'rejects an oversized declared body before switching connections' do
+    with_responses('') do |destination|
+      length = TerminalImage::URLDownload::MAX_BYTES + 1
+      redirect = "HTTP/1.1 302 Found\r\nLocation: #{destination}\r\nContent-Length: #{length}\r\n\r\n"
+      with_responses(redirect) do |url|
+        expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 2) }
+          .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
       end
     end
   end
