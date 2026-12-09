@@ -13,6 +13,12 @@ RSpec.describe TerminalImage::SixelEncoder do
         allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([8, 16])
       end
 
+      it 'encodes a PNG within the source raster limit' do
+        output = File.open('spec/files/sample.png', 'rb') { |png| TerminalImage.encode(png, **options) }
+
+        expect(output).to match(/\A\eP[^\e]+\e\\\n?\z/)
+      end
+
       it 'encodes a single frame from an infinitely looping GIF' do
         output = Timeout.timeout(5) do
           File.open(gif_path, 'rb') { |gif| TerminalImage.encode(gif, **options) }
