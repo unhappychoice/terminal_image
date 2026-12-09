@@ -1333,11 +1333,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         it 'selects the earlier convert after it is replaced with ImageMagick' do
           stub_command(later_convert)
-          expect(TerminalImage.send(:image_magick_command)).to eq(['convert', later_convert])
+          expect(TerminalImage::AnsiBackend.send(:image_magick_command)).to eq(['convert', later_convert])
 
           File.unlink(convert)
           stub_command(convert)
-          expect(TerminalImage.send(:image_magick_command)).to eq(['convert', convert])
+          expect(TerminalImage::AnsiBackend.send(:image_magick_command)).to eq(['convert', convert])
         end
 
         it 'raises UnsupportedFormat when both candidates fail validation' do
