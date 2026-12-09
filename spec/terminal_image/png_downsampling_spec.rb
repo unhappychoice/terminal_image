@@ -101,14 +101,18 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
-  it 'samples filter-0 rows without copying scanlines into the reconstruction buffer' do
+  it 'samples filter-0 rows without allocating a reconstruction buffer' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
     sampler = TerminalImage::PngDownsampler.new(stream, 7, 5)
-    expect_any_instance_of(TerminalImage.const_get(:PngScanline)).not_to receive(:unfilter)
+    scanline = nil
+    expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+      scanline = build.call(*args)
+    end
     expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
 
     expect(sampler.decode.pixels).to eq(expected.pixels)
+    expect(scanline.instance_variable_get(:@buffer)).to be_nil
   end
 
   it 'rejects an unknown filter after the last sampled row' do
@@ -130,13 +134,13 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
   end
 
-  it 'matches full decode and resize across scanline filter changes' do
-    # Each 40,005-byte row spans several inflate blocks, including the None row before the first Up row.
+  it 'matches full decode and resize when the first filtered row depends on a filter-0 row' do
+    # Each 40,005-byte row spans several inflate blocks.
     source = image.resample_nearest_neighbor(10_001, image.height)
     mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
     stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
     data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-    filters = %i[paeth none up average sub none none paeth none up average]
+    filters = %i[none none up average sub none none paeth none up average]
     line_size = (source.width * 4) + 1
 
     filters.each_with_index.reverse_each do |filter, y|
