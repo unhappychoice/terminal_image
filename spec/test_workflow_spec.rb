@@ -58,6 +58,18 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(test_job.fetch('services', {})).not_to have_key('redis')
   end
 
+  it 'installs the verified ImageMagick 7 release before running conversion specs' do
+    steps = test_job.fetch('steps')
+    install = steps.find { |step| step['name'] == 'Install ImageMagick 7' }
+
+    expect(install.fetch('env')).to include(
+      'IMAGEMAGICK_VERSION' => a_string_matching(/\A7\.\d+\.\d+-\d+\z/),
+      'IMAGEMAGICK_SHA256' => a_string_matching(/\A[0-9a-f]{64}\z/)
+    )
+    expect(install.fetch('run')).to include('sha256sum --check', 'magick" -version', '>> "$GITHUB_PATH"')
+    expect(steps.index(install)).to be < steps.index { |step| step['run'] == 'bundle exec rspec' }
+  end
+
   it 'builds the gem in the Ruby test matrix' do
     build_step = test_job.fetch('steps').find { |step| step['run'] == 'bundle exec rake build' }
 
