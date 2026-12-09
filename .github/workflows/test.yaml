@@ -79,6 +79,14 @@ jobs:
           COVERAGE: true
           AWS_REGION: ap-northeast-1
         run: bundle exec rspec
+      - name: Report line coverage
+        run: |
+          bundle exec ruby -r rexml/document -e '
+            coverage = REXML::Document.new(File.read("coverage/coverage.xml")).root
+            covered = Integer(coverage.attributes.fetch("lines-covered").value)
+            total = Integer(coverage.attributes.fetch("lines-valid").value)
+            printf "Line coverage: %.2f%% (%d/%d lines)\n", 100.0 * covered / total, covered, total
+          ' >> "$GITHUB_STEP_SUMMARY"
       - name: Build gem
         run: bundle exec rake build
       - name: Save coverage report

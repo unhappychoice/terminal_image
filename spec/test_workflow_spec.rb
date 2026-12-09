@@ -77,6 +77,17 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(build_step).not_to have_key('if')
   end
 
+  it 'reports line coverage from the RSpec report on pull requests and master pushes' do
+    steps = test_job.fetch('steps')
+    report = steps.find { |step| step['name'] == 'Report line coverage' }
+    rspec = steps.find { |step| step['run'] == 'bundle exec rspec' }
+
+    expect(report).to be_a(Hash)
+    expect(report).not_to have_key('if')
+    expect(steps.index(report)).to be > steps.index(rspec)
+    expect(report.fetch('run')).to include('coverage/coverage.xml', '>> "$GITHUB_STEP_SUMMARY"')
+  end
+
   it 'covers each supported Ruby release line with a pinned patch version' do
     %w[3.3 3.4 4.0].each do |release_line|
       expect(ruby_matrix).to include(a_string_matching(/\A#{Regexp.escape(release_line)}\.\d+\z/))
