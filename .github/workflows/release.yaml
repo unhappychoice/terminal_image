@@ -26,12 +26,16 @@ jobs:
           ruby-version: .ruby-version
       - name: Verify release version and record notes
         run: |
-          ruby -r./lib/terminal_image/version <<'RUBY'
+          ruby -rbundler -r./lib/terminal_image/version <<'RUBY'
           version = TerminalImage::VERSION
           unless version.match?(/\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/) &&
                  ENV.fetch('GITHUB_REF_NAME') == "v#{version}"
             abort "Release tag must match the stable gem version v#{version}."
           end
+
+          lockfile = Bundler::LockfileParser.new(File.read('Gemfile.lock'))
+          locked_gem = lockfile.specs.find { |spec| spec.name == 'terminal_image' }
+          abort "Gemfile.lock must record terminal_image #{version}." unless locked_gem&.version.to_s == version
 
           sections = File.read('CHANGELOG.md').split(/^## /)
           notes = sections.find { |section| section.lines.first&.chomp == "[#{version}]" }
