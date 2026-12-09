@@ -35,8 +35,25 @@ jobs:
           ruby-version: ${{ matrix.ruby }}
           bundler: Gemfile.lock
           bundler-cache: true
-      - name: Install image tools
-        run: sudo apt-get install imagemagick libjpeg-dev libpng-dev
+      - name: Install libsixel build dependencies
+        run: sudo apt-get install libjpeg-dev libpng-dev
+      - name: Install ImageMagick 7
+        env:
+          IMAGEMAGICK_VERSION: 7.1.2-37
+          IMAGEMAGICK_SHA256: 177989988faf438d0b0f111ade3ebba1365ff9b72ea96d76d2cfae4a1b8b17e8
+        working-directory: ${{ runner.temp }}
+        run: |
+          package="ImageMagick-${IMAGEMAGICK_VERSION}-portable-Q16-linux-x64"
+          archive="${package}.tar.xz"
+          curl --fail --silent --show-error --location --output "$archive" \
+            "https://github.com/ImageMagick/ImageMagick/releases/download/${IMAGEMAGICK_VERSION}/$archive"
+          printf '%s  %s\n' "$IMAGEMAGICK_SHA256" "$archive" | sha256sum --check
+          tar -xf "$archive"
+          bin="$RUNNER_TEMP/$package/bin"
+          version=$("$bin/magick" -version)
+          printf '%s\n' "$version"
+          [[ "$version" == "Version: ImageMagick $IMAGEMAGICK_VERSION "* ]]
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
       - name: Build img2sixel from the maintained upstream release
         env:
           LIBSIXEL_VERSION: 1.8.7-r2
