@@ -52,15 +52,24 @@ the fitted dimensions differently:
   requested terminal row. It passes those bounds to the converter for
   supported non-PNG inputs and hands the PNG and bounds to the encoder.
   [`AnsiEncoder.decode`](../lib/terminal_image/ansi_encoder.rb#L51) uses
-  `PreviewSize.fit` and `PreviewSize.resize_png` to fit oversized PNGs.
+  `PreviewSize.fit` to fit PNGs, including when only the terminal width sets
+  the bounds.
 
 The Sixel encoder checks the converter's exit status after reading its output.
 If the converter emits partial output and then exits unsuccessfully, `show`
 and `show_url` can raise `TerminalImage::ConversionError` after they have already
 written bytes to stdout.
 
-The ANSI path uses [`BoundedPngDatastream`](../lib/terminal_image/bounded_png_datastream.rb)
-to limit the inflated scanline data before ChunkyPNG builds the raster.
+## PNG decoding and resizing
+
+ANSI PNG decoding and Kitty PNG resizing both use
+[`BoundedPngDatastream`](../lib/terminal_image/bounded_png_datastream.rb) to
+limit inflated scanline data. For resized non-interlaced and Adam7 PNGs,
+`PreviewSize.resize_png` uses
+[`PngDownsampler`](../lib/terminal_image/png_downsampler.rb) to sample scanlines
+into an output-sized raster. ANSI decodes a PNG that already fits directly
+with ChunkyPNG, except when a 16-bit grayscale or truecolor transparency key
+requires the scanline decoder to compare the original samples.
 
 ## Where to look for tests
 
