@@ -140,6 +140,16 @@ RSpec.describe 'URL downloads' do
   end
 
   { show_url: :show, encode_url: :encode }.each do |method, renderer|
+    it "rejects out-of-range timeouts before starting a timer or connecting from #{method}" do
+      expect(Timeout).not_to receive(:timeout)
+      expect(TerminalImage::URLDownload.const_get(:HTTP)).not_to receive(:start)
+
+      [10**400, Float::MAX, 2**31].each do |seconds|
+        expect { TerminalImage.public_send(method, 'http://example.com/sample.png', download_timeout: seconds) }
+          .to raise_error(ArgumentError, /download_timeout/)
+      end
+    end
+
     it "renders from #{method} after the HTTP client's default read timeout" do
       http_class = TerminalImage::URLDownload.const_get(:HTTP)
       allow(http_class).to receive(:new).and_wrap_original do |build, *args|
@@ -191,7 +201,7 @@ RSpec.describe 'URL downloads' do
       expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
 
       with_responses(redirect, response) do |url|
-        TerminalImage.public_send(method, url, download_timeout: 5)
+        TerminalImage.public_send(method, url, download_timeout: 5.5)
       end
     end
 

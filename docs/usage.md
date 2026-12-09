@@ -27,7 +27,8 @@ to fit the preview within the specified dimensions.
 Open local images in binary mode (`'rb'`). When using either URL method, pass
 a trusted URL without embedded credentials. Downloads are limited to 10 MiB.
 The entire download, including redirects, has a 30-second deadline by default.
-Pass a finite positive number of seconds as `download_timeout:` to change it.
+Pass a finite positive number of seconds up to 2,147,483,647 as `download_timeout:` to change it.
+Fractional seconds are supported. Values outside this range raise `ArgumentError` before a connection is opened.
 An expired deadline raises `Timeout::Error` before rendering.
 
 Pass `size: [columns, rows]` to any Ruby method to fit the preview within the
