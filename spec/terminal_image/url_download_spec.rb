@@ -104,10 +104,12 @@ RSpec.describe 'URL downloads' do
           path = destination == server ? '/final.png' : '/sample.png'
           location = "http://127.0.0.1:#{destination.addr[1]}#{path}"
           connection = destination == server ? 'close' : 'keep-alive'
+          body = destination == server ? '' : 'x'
+          length = destination == server ? 0 : 1024 * 1024
           worker = Thread.new do
             respond(server) do |socket|
-              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: 0\r\n" \
-                           "Connection: #{connection}\r\n\r\n")
+              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: #{length}\r\n" \
+                           "Connection: #{connection}\r\n\r\n#{body}")
               socket.eof? if destination != server
             end
             respond(destination) do |socket, request|
@@ -127,6 +129,17 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  it 'rejects an oversized declared body before switching connections' do
+    with_responses('') do |destination|
+      length = TerminalImage::URLDownload::MAX_BYTES + 1
+      redirect = "HTTP/1.1 302 Found\r\nLocation: #{destination}\r\nContent-Length: #{length}\r\n\r\n"
+      with_responses(redirect) do |url|
+        expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 2) }
+          .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+      end
+    end
+  end
+
   def send_chunks(socket)
     socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
     40.times do
@@ -140,6 +153,16 @@ RSpec.describe 'URL downloads' do
   end
 
   { show_url: :show, encode_url: :encode }.each do |method, renderer|
+    it "rejects out-of-range timeouts before starting a timer or connecting from #{method}" do
+      expect(Timeout).not_to receive(:timeout)
+      expect(TerminalImage::URLDownload.const_get(:HTTP)).not_to receive(:start)
+
+      [10**400, Float::MAX, 2**31].each do |seconds|
+        expect { TerminalImage.public_send(method, 'http://example.com/sample.png', download_timeout: seconds) }
+          .to raise_error(ArgumentError, /download_timeout/)
+      end
+    end
+
     it "renders from #{method} after the HTTP client's default read timeout" do
       http_class = TerminalImage::URLDownload.const_get(:HTTP)
       allow(http_class).to receive(:new).and_wrap_original do |build, *args|
@@ -191,7 +214,7 @@ RSpec.describe 'URL downloads' do
       expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
 
       with_responses(redirect, response) do |url|
-        TerminalImage.public_send(method, url, download_timeout: 5)
+        TerminalImage.public_send(method, url, download_timeout: 5.5)
       end
     end
 

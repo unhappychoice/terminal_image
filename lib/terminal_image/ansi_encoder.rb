@@ -8,7 +8,6 @@ require 'terminal_image/png_converter'
 require 'terminal_image/png_preview_decoder'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
-require 'terminal_image/renderer'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -31,7 +30,6 @@ module TerminalImage
       end
 
       def each_row(file, width: terminal_width, height: nil)
-        RasterLimit.check(*png_dimensions(file))
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
         image = decode(stream, width, height)
@@ -52,11 +50,6 @@ module TerminalImage
         header = stream.header_chunk
         fitted = PreviewSize.fit(header.width, header.height, width, height)
         PngPreviewDecoder.decode(stream, *fitted)
-      end
-
-      def png_dimensions(file)
-        file.rewind
-        file.read(24).to_s.b.unpack('@16N2').map(&:to_i)
       end
 
       def console_width
@@ -130,34 +123,7 @@ module TerminalImage
         type = FastImage.type(file)
         return file if type == :png
 
-        validate_raster(file, type)
-        command, executable = image_magick_command
-        raise UnsupportedFormat, unsupported_format_message(type) unless command
-
-        PngConverter.convert(file, type: type, command: command, executable: executable, bounds: [width, height])
-      end
-
-      def validate_raster(file, type)
-        unless PngConverter::DECODERS.key?(type)
-          raise UnsupportedFormat, 'The ANSI fallback supports only PNG, JPEG, GIF, and WebP images'
-        end
-
-        width, height = FastImage.size(file)
-        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
-
-        RasterLimit.check(width, height)
-      end
-
-      def image_magick_command
-        PngConverter::COMMANDS.each do |name|
-          executable = Renderer.which(name) { |candidate| PngConverter.validated_image_magick?(name, candidate) }
-          return [name, executable] if executable
-        end
-        nil
-      end
-
-      def unsupported_format_message(type)
-        "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
+        PngConverter.prepare(file, type: type, bounds: [width, height])
       end
     end
   end

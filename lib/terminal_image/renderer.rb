@@ -4,12 +4,17 @@ module TerminalImage
   module Renderer
     class << self
       def which(cmd)
-        exts = ENV['PATHEXT'] ? ENV['PATHEXT'].split(';') : ['']
+        exts = executable_extensions
         candidates = path_entries.lazy.flat_map { |path| exts.lazy.map { |ext| File.join(path, "#{cmd}#{ext}") } }
         candidates.find { |exe| executable_file?(exe) && (!block_given? || yield(exe)) }
       end
 
       private
+
+      def executable_extensions
+        pathext = ENV.fetch('PATHEXT', nil) if Gem.win_platform?
+        pathext ? pathext.split(';') : ['']
+      end
 
       def path_entries
         path = ENV['PATH'] || (return [])
