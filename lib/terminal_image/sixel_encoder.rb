@@ -2,15 +2,12 @@
 
 require 'English'
 require 'fastimage'
+require 'strscan'
 require 'tempfile'
 require 'terminal_image/preview_size'
 
 module TerminalImage
   module SixelEncoder
-    PNM_WHITESPACE = /[ \t\r\n\v\f]/
-    PNM_TOKEN_END = /[ \t\r\n\v\f#]/
-    PNM_MAX_DIMENSION = (2**31) - 1
-
     class Backend
       def initialize(executable)
         @executable = executable
@@ -48,14 +45,7 @@ module TerminalImage
       def pnm_dimensions(file)
         position = file.pos
         file.rewind
-        format = file.read(2)
-        return unless /\AP[1-6]\z/.match?(format) && PNM_WHITESPACE.match?(file.read(1))
-
-        dimensions = Array.new(2) { pnm_number(file) }
-        return unless dimensions.all?
-        return dimensions if %w[P1 P4].include?(format)
-
-        dimensions if (1..65_535).cover?(pnm_number(file))
+        PNMHeader.new(file).dimensions
       ensure
         file.pos = position
       end
@@ -71,31 +61,6 @@ module TerminalImage
       end
 
       private
-
-      def pnm_number(file)
-        character = pnm_token_start(file)
-        value = 0
-        while /[0-9]/.match?(character)
-          value = (value * 10) + character.to_i
-          return if value > PNM_MAX_DIMENSION
-
-          character = file.read(1)
-        end
-        return unless value.positive? && PNM_TOKEN_END.match?(character)
-
-        file.pos -= 1 if character == '#'
-        value
-      end
-
-      def pnm_token_start(file)
-        while (character = file.read(1))
-          next if PNM_WHITESPACE.match?(character)
-          return character unless character == '#'
-
-          nil until (character = file.read(1)).nil? || character == "\n" || character == "\r"
-        end
-        nil
-      end
 
       def with_converter_input(file)
         input = IO.try_convert(file)
@@ -135,5 +100,70 @@ module TerminalImage
         ends_with_newline
       end
     end
+
+    class PNMHeader
+      BLOCK_SIZE = 4096
+      WHITESPACE = /[ \t\r\n\v\f]+/
+      TOKEN_END = /[ \t\r\n\v\f#]/
+      MAX_DIMENSION = (2**31) - 1
+
+      def initialize(file)
+        @file = file
+        @buffer = StringScanner.new(''.b)
+      end
+
+      def dimensions
+        return unless buffered? && @buffer.scan(/P([1-6])[ \t\r\n\v\f]/)
+
+        bitmap = %w[1 4].include?(@buffer[1])
+        dimensions = Array.new(2) { number }
+        return unless dimensions.all?
+
+        dimensions if bitmap || (1..65_535).cover?(number)
+      end
+
+      private
+
+      def number
+        skip_separators
+        value = 0
+        while buffered? && (digit = @buffer.scan(/[0-9]/))
+          value = (value * 10) + digit.to_i
+          return if value > MAX_DIMENSION
+        end
+        value if value.positive? && @buffer.match?(TOKEN_END)
+      end
+
+      def skip_separators
+        while buffered?
+          if @buffer.skip(WHITESPACE)
+            next
+          elsif @buffer.skip(/#/)
+            skip_comment
+          else
+            break
+          end
+        end
+      end
+
+      def skip_comment
+        while buffered?
+          return if @buffer.skip_until(/[\r\n]/)
+
+          @buffer.terminate
+        end
+      end
+
+      def buffered?
+        return true unless @buffer.eos?
+
+        block = @file.read(BLOCK_SIZE)
+        return false if block.nil? || block.empty?
+
+        @buffer.string = block.b
+        true
+      end
+    end
+    private_constant :PNMHeader
   end
 end
