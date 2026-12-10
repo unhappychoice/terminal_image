@@ -372,6 +372,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  it 'rejects an invalid PNG interlace method before writing a reduced ANSI preview' do
+    stream = ChunkyPNG::Image.new(2, 2).to_datastream
+    stream.header_chunk.interlace = 2
+    input = StringIO.new(stream.to_blob)
+
+    expect do
+      expect { TerminalImage.show(input, sixel: false, size: [1, 1]) }
+        .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
+    end.not_to output.to_stdout
+  end
+
   context 'when the ANSI fallback receives an unsupported image' do
     let(:svg) { '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>' }
 
