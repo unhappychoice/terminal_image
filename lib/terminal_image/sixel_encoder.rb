@@ -1,13 +1,15 @@
 # frozen_string_literal: true
 
-require 'English'
 require 'fastimage'
 require 'strscan'
 require 'tempfile'
+require 'timeout'
 require 'terminal_image/preview_size'
 
 module TerminalImage
   module SixelEncoder
+    CONVERSION_TIMEOUT = 10
+
     class Backend
       def initialize(executable)
         @executable = executable
@@ -121,10 +123,8 @@ module TerminalImage
 
       def convert(file, command, destination)
         Tempfile.create do |error|
-          result = IO.popen(command, 'rb', in: file, err: error) do |output|
-            destination ? write_sixel(output, destination) : (output.read unless output.eof?)
-          end
-          unless (status = $CHILD_STATUS).success? && !result.nil?
+          result, status = run_converter(file, command, destination, error)
+          unless status.success? && !result.nil?
             raise ConversionError,
                   "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
           end
@@ -133,9 +133,34 @@ module TerminalImage
         end
       end
 
+      def run_converter(file, command, destination, error)
+        IO.pipe(binmode: true) do |output, writer|
+          wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+          writer.close
+          read_conversion(output, destination, wait)
+        ensure
+          terminate(wait) if wait&.alive?
+        end
+      end
+
+      def read_conversion(output, destination, wait)
+        Timeout.timeout(CONVERSION_TIMEOUT) do
+          [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+        end
+      rescue Timeout::Error
+        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+      end
+
+      def terminate(wait)
+        Process.kill('KILL', wait.pid)
+      rescue Errno::ESRCH
+        nil
+      ensure
+        wait.join
+      end
+
       def write_sixel(output, destination)
         chunk = String.new
-        ends_with_newline = nil
         until output.eof?
           output.readpartial(16 * 1024, chunk)
           destination.write(chunk)

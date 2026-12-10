@@ -144,6 +144,8 @@ or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the
 When omitted or set to `nil`, the library tries Kitty for PNG images under the conditions above, then iTerm2
 when `TERM_PROGRAM` is `iTerm.app`, then sixel if `img2sixel` is available, then ANSI.
 
+Sixel conversions have a 10-second deadline and raise `TerminalImage::ConversionError` if it expires.
+
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
 uses the top pixel as its foreground color and the bottom pixel as its background color if the bottom pixel is visible.
