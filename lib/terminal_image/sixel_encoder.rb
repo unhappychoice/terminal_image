@@ -2,15 +2,12 @@
 
 require 'English'
 require 'fastimage'
+require 'strscan'
 require 'tempfile'
 require 'terminal_image/preview_size'
 
 module TerminalImage
   module SixelEncoder
-    PPM_WHITESPACE = /[ \t\r\n\v\f]/
-    PPM_TOKEN_END = /[ \t\r\n\v\f#]/
-    PPM_MAX_DIMENSION = (2**31) - 1
-
     class Backend
       def initialize(executable)
         @executable = executable
@@ -48,11 +45,7 @@ module TerminalImage
       def ppm_dimensions(file)
         position = file.pos
         file.rewind
-        return unless file.read(2) == 'P6' && PPM_WHITESPACE.match?(file.read(1))
-
-        dimensions = Array.new(2) { ppm_number(file) }
-        max_value = ppm_number(file)
-        dimensions if dimensions.all? && (1..65_535).cover?(max_value)
+        PPMHeader.new(file).dimensions
       ensure
         file.pos = position
       end
@@ -68,31 +61,6 @@ module TerminalImage
       end
 
       private
-
-      def ppm_number(file)
-        character = ppm_token_start(file)
-        value = 0
-        while /[0-9]/.match?(character)
-          value = (value * 10) + character.to_i
-          return if value > PPM_MAX_DIMENSION
-
-          character = file.read(1)
-        end
-        return unless value.positive? && PPM_TOKEN_END.match?(character)
-
-        file.pos -= 1 if character == '#'
-        value
-      end
-
-      def ppm_token_start(file)
-        while (character = file.read(1))
-          next if PPM_WHITESPACE.match?(character)
-          return character unless character == '#'
-
-          nil until (character = file.read(1)).nil? || character == "\n" || character == "\r"
-        end
-        nil
-      end
 
       def with_converter_input(file)
         input = IO.try_convert(file)
@@ -132,5 +100,69 @@ module TerminalImage
         ends_with_newline
       end
     end
+
+    class PPMHeader
+      BLOCK_SIZE = 4096
+      WHITESPACE = /[ \t\r\n\v\f]+/
+      TOKEN_END = /[ \t\r\n\v\f#]/
+      MAX_DIMENSION = (2**31) - 1
+
+      def initialize(file)
+        @file = file
+        @buffer = StringScanner.new(''.b)
+      end
+
+      def dimensions
+        return unless buffered? && @buffer.skip(/P6[ \t\r\n\v\f]/)
+
+        dimensions = Array.new(2) { number }
+        return unless dimensions.all? && (1..65_535).cover?(number)
+
+        dimensions
+      end
+
+      private
+
+      def number
+        skip_separators
+        value = 0
+        while buffered? && (digit = @buffer.scan(/[0-9]/))
+          value = (value * 10) + digit.to_i
+          return if value > MAX_DIMENSION
+        end
+        value if value.positive? && @buffer.match?(TOKEN_END)
+      end
+
+      def skip_separators
+        while buffered?
+          if @buffer.skip(WHITESPACE)
+            next
+          elsif @buffer.skip(/#/)
+            skip_comment
+          else
+            break
+          end
+        end
+      end
+
+      def skip_comment
+        while buffered?
+          return if @buffer.skip_until(/[\r\n]/)
+
+          @buffer.terminate
+        end
+      end
+
+      def buffered?
+        return true unless @buffer.eos?
+
+        block = @file.read(BLOCK_SIZE)
+        return false if block.nil? || block.empty?
+
+        @buffer.string = block.b
+        true
+      end
+    end
+    private_constant :PPMHeader
   end
 end
