@@ -49,6 +49,18 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  { nil => [8, 6], [1, 1] => [4, 3] }.each do |size, dimensions|
+    it "renders a JPEG within the source limit with size #{size.inspect}" do
+      allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([4, 4])
+
+      output = File.open('spec/files/sample.jpg', 'rb') do |file|
+        TerminalImage.encode(file, sixel: true, size: size)
+      end
+
+      expect(output).to include(%("1;1;#{dimensions.join(';')}))
+    end
+  end
+
   [nil, [2, 1]].each do |size|
     context "with preview size #{size.inspect}" do
       let(:options) { size ? { sixel: true, size: size } : { sixel: true } }

@@ -5,6 +5,7 @@ require 'fastimage'
 require 'strscan'
 require 'tempfile'
 require 'terminal_image/preview_size'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelEncoder
@@ -53,6 +54,7 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         file.rewind
+        validate_jpeg_source(file)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
         with_converter_input(file) { |input| convert(input, command, destination) }
@@ -61,6 +63,15 @@ module TerminalImage
       end
 
       private
+
+      def validate_jpeg_source(file)
+        return unless FastImage.type(file) == :jpeg
+
+        width, height = FastImage.size(file)
+        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+        RasterLimit.check(width, height)
+      end
 
       def with_converter_input(file)
         input = IO.try_convert(file)
