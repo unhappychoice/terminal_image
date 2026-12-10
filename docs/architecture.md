@@ -23,24 +23,59 @@ as its initial choice:
 | Sixel | `img2sixel` is executable on `PATH` | [`SixelEncoder`](../lib/terminal_image/sixel_encoder.rb) passes the image to `img2sixel` on stdin. `show` and `show_url` write and flush chunks to stdout as the converter runs. `encode` and `encode_url` collect the converter's output and return it as a string on success. |
 | ANSI | None of the preceding checks match | [`AnsiEncoder`](../lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](../lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
 
-For a sized preview, [`PreviewSize.prepare`](../lib/terminal_image/preview_size.rb)
-runs after initial backend selection. If terminal cell pixel dimensions are
-unavailable, it switches Kitty, iTerm2, or Sixel to ANSI and passes the requested
-cell bounds to the ANSI renderer. This also applies when `sixel: true` selects
-Sixel explicitly. Unsized previews use the initially selected backend.
+[`Renderer#with_preview`](../lib/terminal_image/renderer.rb#L29) validates
+`size`, selects a backend, and calls its `prepare(file, size)` method. For
+sized previews, Kitty, iTerm2, and Sixel use
+[`PreviewSize.pixel_bounds`](../lib/terminal_image/preview_size.rb#L13) to
+convert columns and rows to pixel bounds using the terminal's cell dimensions.
+If those dimensions are unavailable, the backend returns `nil` and the
+renderer retries preparation with ANSI using the original file and requested
+size. This also applies when `sixel: true` selects Sixel explicitly. Unsized
+previews use the initially selected backend.
+
+[`PreviewSize.fit`](../lib/terminal_image/preview_size.rb#L25) preserves the
+image's aspect ratio when shrinking it to fit the bounds. Each backend uses
+the fitted dimensions differently:
+
+- [`KittyEncoder.prepare`](../lib/terminal_image/kitty_encoder.rb#L16) keeps
+  the original PNG if it fits and uses
+  [`PreviewSize.resize_png`](../lib/terminal_image/preview_size.rb#L32) to
+  resample it when it needs to shrink.
+- [`Iterm2Encoder.prepare`](../lib/terminal_image/iterm2_encoder.rb#L13) keeps
+  the original image data and supplies the fitted dimensions for the inline
+  image header.
+- [`SixelEncoder::Backend#prepare`](../lib/terminal_image/sixel_encoder.rb#L19)
+  keeps the original image data and supplies dimensions for `img2sixel`'s
+  `-w` and `-h` options when the image needs to shrink.
+- [`AnsiBackend.prepare`](../lib/terminal_image/ansi_encoder.rb#L105) caps
+  the requested columns at the terminal width and allows two pixel rows per
+  requested terminal row. It passes those bounds to the converter for
+  supported non-PNG inputs and hands the PNG and bounds to the encoder.
+  [`AnsiEncoder.decode`](../lib/terminal_image/ansi_encoder.rb#L51) uses
+  `PreviewSize.fit` to fit PNGs, including when only the terminal width sets
+  the bounds.
 
 The Sixel encoder checks the converter's exit status after reading its output.
 If the converter emits partial output and then exits unsuccessfully, `show`
 and `show_url` can raise `TerminalImage::ConversionError` after they have already
 written bytes to stdout.
 
-The ANSI path uses [`BoundedPngDatastream`](../lib/terminal_image/bounded_png_datastream.rb)
-to limit the inflated scanline data before ChunkyPNG builds the raster.
+## PNG decoding and resizing
+
+ANSI PNG decoding and Kitty PNG resizing both use
+[`BoundedPngDatastream`](../lib/terminal_image/bounded_png_datastream.rb) to
+limit inflated scanline data. For resized non-interlaced and Adam7 PNGs,
+`PreviewSize.resize_png` uses
+[`PngDownsampler`](../lib/terminal_image/png_downsampler.rb) to sample scanlines
+into an output-sized raster. ANSI decodes a PNG that already fits directly
+with ChunkyPNG, except when a 16-bit grayscale or truecolor transparency key
+requires the scanline decoder to compare the original samples.
 
 ## Where to look for tests
 
 - [`spec/terminal_image_spec.rb`](../spec/terminal_image_spec.rb) covers the Ruby API, backend selection, and URL downloads.
 - [`spec/cli_spec.rb`](../spec/cli_spec.rb) exercises the executable in a subprocess.
+- [`spec/terminal_image/preview_size_spec.rb`](../spec/terminal_image/preview_size_spec.rb) covers sized previews and ANSI fallback.
 - [`spec/terminal_image/`](../spec/terminal_image/) contains the encoder and converter specs.
 
 See [Contributing](../CONTRIBUTING.md) for setup and check commands.

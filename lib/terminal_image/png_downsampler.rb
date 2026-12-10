@@ -126,13 +126,13 @@ module TerminalImage
     def initialize(line_size, pixel_size)
       @line_size = line_size
       @pixel_size = pixel_size
-      @buffer = "\x00".b * (2 * line_size)
     end
 
     def decode(source, source_offset, row, &)
       filter = source.getbyte(source_offset)
       return sample_raw(source, source_offset, &) if filter.zero?
 
+      @buffer ||= "\x00".b * (2 * @line_size)
       restore_previous_row(row) if @previous_source && filter > ChunkyPNG::FILTER_SUB
       @previous_source = nil
       yield @buffer, unfilter(source, source_offset, row)
