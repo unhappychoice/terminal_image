@@ -92,9 +92,8 @@ module TerminalImage
 
       private
 
-      def validate_timeout(seconds)
-        return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive? &&
-                  seconds <= MAX_TIMEOUT
+      def validate_timeout(value)
+        return if value.is_a?(Numeric) && value.real? && value.finite? && value.positive? && value <= MAX_TIMEOUT
 
         raise ArgumentError, "download_timeout must be a finite positive number of seconds up to #{MAX_TIMEOUT}"
       end
