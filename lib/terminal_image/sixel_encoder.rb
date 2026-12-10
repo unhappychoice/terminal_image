@@ -45,7 +45,7 @@ module TerminalImage
       def ppm_dimensions(file)
         position = file.pos
         file.rewind
-        PPMHeader.new(file).dimensions
+        PPMHeader.new(file).read&.first(2)
       ensure
         file.pos = position
       end
@@ -62,7 +62,16 @@ module TerminalImage
 
       private
 
-      def with_converter_input(file)
+      def with_converter_input(file, &)
+        header = PPMHeader.new(file)
+        width, height, maximum = header.read
+        return normalize_ppm(file, header.raster_position, width, height, maximum, &) if maximum && maximum > 255
+
+        file.rewind
+        with_file_input(file, &)
+      end
+
+      def with_file_input(file)
         input = IO.try_convert(file)
         return yield input if input
 
@@ -72,6 +81,33 @@ module TerminalImage
           buffer.rewind
           yield buffer
         end
+      end
+
+      def normalize_ppm(file, raster_position, width, height, maximum)
+        file.pos = raster_position
+        Tempfile.create do |buffer|
+          buffer.binmode
+          buffer.write("P6\n#{width} #{height}\n255\n")
+          write_ppm_samples(file, buffer, width * height * 3, maximum)
+          buffer.rewind
+          yield buffer
+        end
+      end
+
+      def write_ppm_samples(file, buffer, remaining, maximum)
+        while remaining.positive?
+          count = [remaining, 8192].min
+          samples = file.read(count * 2)
+          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
+
+          buffer.write(scale_ppm_samples(samples, maximum))
+          remaining -= count
+        end
+      end
+
+      def scale_ppm_samples(samples, maximum)
+        half = maximum / 2
+        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
 
       def convert(file, command, destination)
@@ -112,13 +148,19 @@ module TerminalImage
         @buffer = StringScanner.new(''.b)
       end
 
-      def dimensions
+      def read
         return unless buffered? && @buffer.skip(/P6[ \t\r\n\v\f]/)
 
         dimensions = Array.new(2) { number }
-        return unless dimensions.all? && (1..65_535).cover?(number)
+        maximum = number if dimensions.all?
+        return unless (1..65_535).cover?(maximum)
 
-        dimensions
+        [*dimensions, maximum]
+      end
+
+      def raster_position
+        skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
+        @file.pos - @buffer.rest_size
       end
 
       private

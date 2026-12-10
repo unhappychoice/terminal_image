@@ -49,6 +49,15 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  it 'reports a truncated 16-bit PPM raster and restores the input position' do
+    source = StringIO.new("P6\n1 1\n65535\n\xff\xff\0\0".b)
+    source.pos = 3
+
+    expect { TerminalImage.encode(source, sixel: true) }
+      .to raise_error(TerminalImage::ConversionError, 'Truncated 16-bit PPM raster')
+    expect(source.pos).to eq(3)
+  end
+
   [nil, [2, 1]].each do |size|
     context "with preview size #{size.inspect}" do
       let(:options) { size ? { sixel: true, size: size } : { sixel: true } }
@@ -56,6 +65,21 @@ RSpec.describe TerminalImage::SixelEncoder do
 
       before do
         allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([8, 16])
+      end
+
+      it 'preserves the red and green regions of 8-bit and 16-bit binary PPM images' do
+        preview = lambda do |maximum, format, separator|
+          row = ([maximum, 0, 0] * 16) + ([0, maximum, 0] * 16)
+          raster = (row * 32).pack(format)
+          header = "P6\n32 32\n#{maximum}#{separator}"
+          TerminalImage.encode(StringIO.new(header.b + raster), **options)
+        end
+
+        eight_bit = preview.call(255, 'C*', "\n")
+        expect(eight_bit).to match(/#\d+;2;(?:9\d|100);0;0(?:\D|\z)/)
+        expect(eight_bit).to match(/#\d+;2;0;(?:9\d|100);0(?:\D|\z)/)
+        expect(preview.call(65_535, 'n*', "\n")).to eq(eight_bit)
+        expect(preview.call(1023, 'n*', "# maximum\n")).to eq(eight_bit)
       end
 
       it 'encodes a single frame from an infinitely looping GIF' do
