@@ -50,8 +50,8 @@ module TerminalImage
       lambda do |source, source_offset, y|
         next validate_filter(source, source_offset, y) if y > last_sampled_row
 
-        scanline.decode(source, source_offset, y) do |data, offset|
-          write_row(pixels, rows[y], data, offset, columns) if rows.key?(y)
+        scanline.decode(source, source_offset, y, rows.key?(y)) do |data, offset|
+          write_row(pixels, rows[y], data, offset, columns)
         end
       end
     end
@@ -128,25 +128,33 @@ module TerminalImage
       @pixel_size = pixel_size
     end
 
-    def decode(source, source_offset, row, &)
+    def decode(source, source_offset, row, sampled)
       filter = source.getbyte(source_offset)
-      return sample_raw(source, source_offset, &) if filter.zero?
+      if filter.zero? || (filter == ChunkyPNG::FILTER_SUB && !sampled)
+        @previous_source = source
+        @previous_offset = source_offset
+        yield source, source_offset if sampled
+        return
+      end
 
-      @buffer ||= "\x00".b * (2 * @line_size)
-      restore_previous_row(row) if @previous_source && filter > ChunkyPNG::FILTER_SUB
-      @previous_source = nil
-      yield @buffer, unfilter(source, source_offset, row)
+      offset = reconstruct(source, source_offset, row, filter)
+      yield @buffer, offset if sampled
     end
 
     private
 
-    def sample_raw(source, offset)
-      @previous_source = source
-      @previous_offset = offset
-      yield source, offset
+    def reconstruct(source, source_offset, row, filter)
+      @buffer ||= "\x00".b * (2 * @line_size)
+      restore_previous_row(row) if @previous_source && filter > ChunkyPNG::FILTER_SUB
+      @previous_source = nil
+      unfilter(source, source_offset, row)
     end
 
     def restore_previous_row(row)
+      unless @previous_source.getbyte(@previous_offset).zero?
+        return unfilter(@previous_source, @previous_offset, row - 1)
+      end
+
       offset = row.even? ? @line_size : 0
       @buffer.bytesplice(offset, @line_size, @previous_source, @previous_offset, @line_size)
     end
