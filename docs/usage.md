@@ -1,7 +1,7 @@
 # Usage reference
 
 This reference describes the current source. For installation and availability
-of the command-line executable, see the [README](../README.md#command-line).
+of the command-line executable, see the [README](https://github.com/unhappychoice/terminal_image/blob/master/README.md#command-line).
 
 ## Command line
 
@@ -53,4 +53,4 @@ then follows the ANSI fallback format requirements below.
 For ANSI output, TerminalImage uses the console
 width if positive, then a positive `COLUMNS` value, then 80 columns. It looks
 for ImageMagick on `PATH` to convert JPEG, GIF, and WebP images. See the
-[ANSI fallback format requirements](../README.md#fallback) for conversion restrictions.
+[ANSI fallback format requirements](https://github.com/unhappychoice/terminal_image/blob/master/README.md#fallback) for conversion restrictions.
