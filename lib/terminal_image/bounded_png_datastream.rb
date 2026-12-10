@@ -55,7 +55,9 @@ module TerminalImage
 
     def store_chunk(chunk)
       case chunk.type
-      when 'IHDR' then self.header_chunk = chunk
+      when 'IHDR'
+        RasterLimit.check(chunk.width, chunk.height)
+        self.header_chunk = chunk
       when 'PLTE' then self.palette_chunk = chunk
       when 'tRNS' then self.transparency_chunk = chunk
       when 'IEND' then self.end_chunk = chunk
@@ -72,7 +74,6 @@ module TerminalImage
 
     def scanline_passes
       header = header_chunk
-      RasterLimit.check(header.width, header.height)
       depth = header.depth
       raise ChunkyPNG::NotSupported, "Unsupported bit depth: #{depth}" unless [1, 2, 4, 8, 16].include?(depth)
 
