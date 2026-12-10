@@ -32,12 +32,21 @@ module TerminalImage
 
       def image_dimensions(file)
         position = file.pos
-        width, height = SixelEncoder.ppm_dimensions(file) || FastImage.size(file)
+        width, height = SixelEncoder.ppm_dimensions(file) || raster_dimensions(file)
         return [width, height] if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
       ensure
         file.pos = position if position
+      end
+
+      def raster_dimensions(file)
+        image = FastImage.new(file)
+        dimensions = image.size
+        # img2sixel renders JPEGs in stored raster order.
+        return dimensions.reverse if dimensions && image.type == :jpeg && image.orientation >= 5
+
+        dimensions
       end
     end
 

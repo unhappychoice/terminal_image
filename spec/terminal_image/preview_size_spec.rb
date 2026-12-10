@@ -182,6 +182,22 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
+    it 'fits an EXIF-rotated JPEG using its stored raster dimensions' do
+      allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([1, 1])
+
+      File.open('spec/files/orientation-6.jpg', 'rb') do |source|
+        source.pos = 4
+        output = TerminalImage.encode(source, sixel: true, size: [2, 1])
+
+        expect(TerminalImage.encode(source, sixel: true, size: [1, 3])).to match(/"1;1;1;1(?!\d)/)
+        expect(output).to match(/"1;1;2;1(?!\d)/)
+        expect(TerminalImage.encode(source, sixel: true, size: [3, 1])).to match(/"1;1;3;1(?!\d)/)
+        expect(source.pos).to eq(4)
+        expect { TerminalImage.show(source, sixel: true, size: [2, 1]) }.to output("#{output}\n").to_stdout
+        expect(source.pos).to eq(4)
+      end
+    end
+
     context 'with a binary PPM' do
       let(:source) { StringIO.new("P6\n# Red image\n32 8\n255\n".b + ("\xff\0\0".b * 256)) }
 
