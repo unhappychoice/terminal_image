@@ -2,14 +2,32 @@
 
 module TerminalImage
   module SixelInputSize
+    DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
+    HEADER_PARAMETER_BYTES = [*(9..13), 32, 59, *(48..57)].freeze
+    private_constant :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
+
     def self.sixel_dimensions(file)
-      return unless ["\eP".b, "\x90".b].any? { |prefix| sixel_header?(file, prefix) }
+      return unless sixel_header(file)
 
       data = ''.b
       while (chunk = file.read(16 * 1024))
         data << chunk
       end
       SixelRaster.new.dimensions(data)
+    end
+
+    def self.sixel_header(file)
+      DCS_PREFIXES.each do |prefix|
+        file.rewind
+        next unless file.read(prefix.bytesize)&.b == prefix
+
+        header = prefix.dup
+        while (byte = file.getbyte) && HEADER_PARAMETER_BYTES.include?(byte)
+          header << byte
+        end
+        return header << byte if byte == 'q'.ord
+      end
+      nil
     end
 
     def self.tga_dimensions(file)
@@ -23,15 +41,6 @@ module TerminalImage
 
       [width, height]
     end
-
-    def self.sixel_header?(file, prefix)
-      file.rewind
-      return false unless file.read(prefix.bytesize)&.b == prefix
-
-      nil while (byte = file.getbyte) && ((9..13).cover?(byte) || byte == 59 || (48..57).cover?(byte))
-      byte == 113
-    end
-    private_class_method :sixel_header?
 
     def self.tga_pixel_format?(color_map, type, palette_depth, depth)
       case color_map

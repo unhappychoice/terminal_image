@@ -84,8 +84,22 @@ module TerminalImage
         width, height, maximum = header.read
         return header.normalize(width, height, maximum, &) if maximum && maximum > 255
 
+        sixel_header = SixelInputSize.sixel_header(file) unless maximum
+        return with_normalized_sixel(file, sixel_header, &) if sixel_header&.include?(' ')
+
         file.rewind
         with_file_input(file, &)
+      end
+
+      def with_normalized_sixel(file, header)
+        Tempfile.create do |buffer|
+          buffer.binmode
+          # Older img2sixel versions reject spaces in the DCS parameters.
+          buffer.write(header.delete(' '))
+          IO.copy_stream(file, buffer)
+          buffer.rewind
+          yield buffer
+        end
       end
 
       def with_file_input(file)
