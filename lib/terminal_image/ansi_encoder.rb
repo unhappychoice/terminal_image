@@ -19,13 +19,18 @@ module TerminalImage
     RESET = "\e[0m"
     DEFAULT_WIDTH = 80
     MIN_VISIBLE_ALPHA = 128
+    MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 
     class << self
       def encode(file, width: terminal_width, height: nil)
         output = +''
         each_row(file, width: width, height: height) do |row|
-          output << "\n" unless output.empty?
-          output << row
+          separator = output.empty? ? '' : "\n"
+          if output.bytesize + separator.bytesize + row.bytesize > MAX_OUTPUT_BYTES
+            raise ImageTooLarge, "ANSI output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
+          end
+
+          output << separator << row
         end
         output
       end
