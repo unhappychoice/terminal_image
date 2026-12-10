@@ -59,8 +59,9 @@ module TerminalImage
       end
 
       def dimensions(data)
-        data.scan(/\e|\x9c|"[0-9;]*|#[0-9;]*|![0-9]*|[?-~$-]/n) do |command|
-          break if command == "\e" || command == "\x9c".b
+        # libsixel skips bare 0x9c bytes while decoding the raster.
+        data.scan(/\e|"[0-9;]*|#[0-9;]*|![0-9]*|[?-~$-]/n) do |command|
+          break if command == "\e"
           # libsixel discards pending raster attributes at ESC or end of input.
           break if command.start_with?('"') && [nil, 0x1b].include?(data.getbyte(Regexp.last_match.end(0)))
 

@@ -276,6 +276,7 @@ RSpec.describe 'bounded previews' do
       'Sixel with a space before q' => -> { "\eP0;0;0 q#0;2;100;0;0!17~-!17^\e\\".b },
       'Sixel with a vertical tab before q' => -> { "\eP0;0;0\vq#0;2;100;0;0!17~-!17^\e\\".b },
       'Sixel with a form feed before q' => -> { "\eP0;0;0\fq#0;2;100;0;0!17~-!17^\e\\".b },
+      'Sixel with 0x9c inside the raster' => -> { "\eP0;0;0q#0;2;100;0;0!8~\x9c!9~-!17^\e\\".b },
       '8-bit Sixel without raster attributes' => -> { "\x900;0;0q#0;2;100;0;0!17~$?!16~-!17^\x9c".b }
     }.each do |format, fixture|
       context "with #{format} input" do
