@@ -4,7 +4,7 @@ require 'base64'
 require 'fastimage'
 require 'stringio'
 require 'terminal_image/bounded_png_datastream'
-require 'terminal_image/png_downsampler'
+require 'terminal_image/png_preview_decoder'
 require 'terminal_image/preview_size'
 
 module TerminalImage
@@ -59,7 +59,7 @@ module TerminalImage
       stream = BoundedPngDatastream.from_io(file)
       header = stream.header_chunk
       fitted = PreviewSize.fit(header.width, header.height, *bounds)
-      StringIO.new(PreviewSize.resize_png(stream, *fitted).to_blob)
+      StringIO.new(PngPreviewDecoder.decode(stream, *fitted).to_blob)
     end
     private_class_method :resized_png
   end

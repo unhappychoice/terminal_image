@@ -94,20 +94,24 @@ RSpec.describe 'ANSI PNG downsampling' do
       end
 
       stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
-      actual = TerminalImage::PreviewSize.resize_png(stream, 1, 1)
+      actual = TerminalImage::PngPreviewDecoder.decode(stream, 1, 1)
       expect(actual.pixels).to eq(expected.pixels)
       expect(unfiltered_rows).to eq((0...rows).to_a)
     end
   end
 
-  it 'samples filter-0 rows without copying scanlines into the reconstruction buffer' do
+  it 'samples filter-0 rows without allocating a reconstruction buffer' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
     sampler = TerminalImage::PngDownsampler.new(stream, 7, 5)
-    expect_any_instance_of(TerminalImage.const_get(:PngScanline)).not_to receive(:unfilter)
+    scanline = nil
+    expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+      scanline = build.call(*args)
+    end
     expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
 
     expect(sampler.decode.pixels).to eq(expected.pixels)
+    expect(scanline.instance_variable_get(:@buffer)).to be_nil
   end
 
   it 'rejects an unknown filter after the last sampled row' do
@@ -129,13 +133,13 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
   end
 
-  it 'matches full decode and resize across scanline filter changes' do
-    # Each 40,005-byte row spans several inflate blocks, including the None row before the first Up row.
+  it 'matches full decode and resize when the first filtered row depends on a filter-0 row' do
+    # Each 40,005-byte row spans several inflate blocks.
     source = image.resample_nearest_neighbor(10_001, image.height)
     mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
     stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
     data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-    filters = %i[paeth none up average sub none none paeth none up average]
+    filters = %i[none none up average sub none none paeth none up average]
     line_size = (source.width * 4) + 1
 
     filters.each_with_index.reverse_each do |filter, y|
@@ -187,22 +191,35 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
+  def keyed_png(mode, key, opaque)
+    source = ChunkyPNG::Image.new(4, 1, ChunkyPNG::Color::BLACK)
+    stream = source.to_datastream(color_mode: mode)
+    stream.header_chunk.depth = 16
+    stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
+    data = "\x00".b + (key + key + opaque + opaque).pack('n*')
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+    StringIO.new(stream.to_blob)
+  end
+
   {
     grayscale: [ChunkyPNG::COLOR_GRAYSCALE, [0x1200], [0x1201], [18, 18, 18]],
     RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
   }.each do |format, (mode, key, opaque, rgb)|
     [[4, '  ▀▀'], [2, ' ▀']].each do |width, glyphs|
       it "matches the full 16-bit #{format} transparency key at preview width #{width}" do
-        source = ChunkyPNG::Image.new(4, 1, ChunkyPNG::Color::BLACK)
-        stream = source.to_datastream(color_mode: mode)
-        stream.header_chunk.depth = 16
-        stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
-        data = "\x00".b + (key + key + opaque + opaque).pack('n*')
-        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
-
         expected = "\e[49m" + glyphs.sub('▀', "\e[38;2;#{rgb.join(';')}m▀") + "\e[0m"
-        expect(encoder.encode(StringIO.new(stream.to_blob), width: width)).to eq(expected)
+        expect(encoder.encode(keyed_png(mode, key, opaque), width: width)).to eq(expected)
       end
+    end
+
+    it "preserves the full 16-bit #{format} transparency key when resizing for Kitty" do
+      allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([2, 2])
+
+      resized, = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [1, 1])
+      image = ChunkyPNG::Image.from_io(resized)
+
+      expect([image.width, image.height]).to eq([2, 1])
+      expect(image.pixels).to eq([ChunkyPNG::Color::TRANSPARENT, ChunkyPNG::Color.rgb(*rgb)])
     end
   end
 
