@@ -66,11 +66,56 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
     it 'encodes and resets every line of a tall odd-height image with transparency' do
       rows = ([[transparent, red], [blue, transparent]] * 500) + [[red, transparent]]
+      image = ChunkyPNG::Image.new(2, rows.size, rows.flatten)
+      blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
       paired_line = "#{fg(0, 0, 255)}\e[49m▄#{fg(255, 0, 0)}▀\e[0m\n"
       last_line = "#{fg(255, 0, 0)}\e[49m▀ \e[0m"
+      stream_class = TerminalImage.const_get(:BoundedPngDatastream)
+      stream = stream_class.from_io(StringIO.new(blob))
+      allow(stream_class).to receive(:from_io).and_return(stream)
+      expect(stream).not_to receive(:imagedata)
 
       expected = (paired_line * 500) + last_line
-      expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
+      expect(described_class.encode(StringIO.new(blob), width: 80)).to eq(expected)
+    end
+
+    {
+      truecolor: [ChunkyPNG::COLOR_TRUECOLOR, 8, [255, 0, 0]],
+      truecolor_alpha: [ChunkyPNG::COLOR_TRUECOLOR_ALPHA, 8, nil],
+      indexed: [ChunkyPNG::COLOR_INDEXED, 2, nil],
+      grayscale: [ChunkyPNG::COLOR_GRAYSCALE, 4, [0]],
+      grayscale_alpha: [ChunkyPNG::COLOR_GRAYSCALE_ALPHA, 8, nil]
+    }.each do |format, (mode, depth, key)|
+      it "matches full decoding for unscaled #{format} PNGs with every filter" do
+        gray = ChunkyPNG::Color.grayscale(85)
+        image = ChunkyPNG::Image.new(5, 3, [red, gray, blue, transparent, gray] * 3)
+
+        (ChunkyPNG::FILTER_NONE..ChunkyPNG::FILTER_PAETH).each do |filter|
+          stream = image.to_datastream(color_mode: mode, bit_depth: depth, filtering: filter)
+          stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*')) if key
+          blob = stream.to_blob
+          reference = ChunkyPNG::Image.from_blob(blob)
+          expected = (0...reference.height).step(2).map do |y|
+            bottom = y + 1 < reference.height ? reference.row(y + 1) : []
+            described_class.send(:encode_line, reference.row(y), bottom)
+          end.join("\n")
+
+          expect(described_class.encode(StringIO.new(blob), width: 80)).to eq(expected)
+        end
+      end
+    end
+
+    it 'emits no rows when a trailing IDAT CRC fails after all scanlines have decoded' do
+      stream = ChunkyPNG::Image.new(2, 4, red).to_datastream
+      stream.data_chunks << ChunkyPNG::Chunk::ImageData.new('IDAT', ''.b)
+      blob = stream.to_blob
+      crc_byte = blob.rindex('IEND') - 5
+      blob.setbyte(crc_byte, blob.getbyte(crc_byte) ^ 1)
+      rows = []
+
+      expect { described_class.each_row(StringIO.new(blob), width: 80) { |row| rows << row } }
+        .to raise_error(ChunkyPNG::CRCMismatch)
+      expect(rows).to be_empty
     end
 
     it 'scales wide images down to the given width, keeping the aspect ratio' do
