@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
+require 'fileutils'
 require 'open3'
 require 'tempfile'
+require 'tmpdir'
 require 'yaml'
 
 RSpec.describe 'Release workflow' do
@@ -45,8 +47,29 @@ RSpec.describe 'Release workflow' do
     end
   end
 
-  def verify_release(tag, summary_path)
+  it 'rejects a lockfile version that does not match the release tag' do
+    Dir.mktmpdir do |checkout|
+      FileUtils.mkdir_p(File.join(checkout, 'lib/terminal_image'))
+      %w[Gemfile CHANGELOG.md lib/terminal_image/version.rb].each do |path|
+        FileUtils.cp(File.join(root, path), File.join(checkout, path))
+      end
+      lockfile = File.read(File.join(root, 'Gemfile.lock'))
+      mismatched_version = Gem::Version.new(version).bump
+      lockfile = lockfile.sub("terminal_image (#{version})", "terminal_image (#{mismatched_version})")
+      File.write(File.join(checkout, 'Gemfile.lock'), lockfile)
+
+      Tempfile.create do |summary|
+        output, status = verify_release("v#{version}", summary.path, checkout: checkout)
+
+        expect(status).not_to be_success
+        expect(output).to include("Gemfile.lock must record terminal_image #{version}.")
+        expect(summary.read).to be_empty
+      end
+    end
+  end
+
+  def verify_release(tag, summary_path, checkout: root)
     env = { 'GITHUB_REF_NAME' => tag, 'GITHUB_STEP_SUMMARY' => summary_path }
-    Open3.capture2e(env, 'bash', '-e', '-c', script, chdir: root)
+    Open3.capture2e(env, 'bash', '-e', '-c', script, chdir: checkout)
   end
 end
