@@ -64,7 +64,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       let(:gif_path) { 'spec/files/looping.gif' }
 
       before do
-        allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([8, 16])
+        allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
       end
 
       it 'preserves the red and green regions of 8-bit and 16-bit binary PPM images' do

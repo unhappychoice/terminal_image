@@ -215,7 +215,7 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
 
     it "preserves the full 16-bit #{format} transparency key when resizing for Kitty" do
-      allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([2, 2])
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
 
       resized, = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [1, 1])
       image = ChunkyPNG::Image.from_io(resized)

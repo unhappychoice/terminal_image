@@ -623,7 +623,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'streams explicitly selected sized sixel before the converter exits and bounds each write' do
         allow(ENV).to receive(:fetch) { 'iTerm.app' }
-        allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([8, 16])
+        allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
         Dir.mktmpdir do |directory|
           signal = File.join(directory, 'continue')
           converter = File.join(directory, 'test converter')

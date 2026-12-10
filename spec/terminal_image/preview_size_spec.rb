@@ -80,6 +80,25 @@ RSpec.describe 'bounded previews' do
     expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
   end
 
+  context 'with fractional native cell dimensions' do
+    before do
+      stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
+      console = instance_double(IO)
+      allow(IO).to receive(:console).and_return(console)
+      allow(console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
+        buffer.replace([24, 80, 639, 383].pack('S4'))
+      end
+    end
+
+    it 'preserves the reported pixel dimensions for the full grid' do
+      expect(TerminalImage::PreviewSize.pixel_bounds([80, 24])).to eq([639, 383])
+    end
+
+    it 'rounds down proportional pixel bounds for part of the grid' do
+      expect(TerminalImage::PreviewSize.pixel_bounds([40, 12])).to eq([319, 191])
+    end
+  end
+
   context 'with native cell metrics' do
     before do
       stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
