@@ -95,7 +95,7 @@ RSpec.describe 'ANSI PNG downsampling' do
       end
 
       stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
-      actual = TerminalImage::PreviewSize.resize_png(stream, 1, 1)
+      actual = TerminalImage::PngPreviewDecoder.decode(stream, 1, 1)
       expect(actual.pixels).to eq(expected.pixels)
       expect(unfiltered_rows).to eq((0...rows).to_a)
     end
@@ -192,22 +192,35 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
+  def keyed_png(mode, key, opaque)
+    source = ChunkyPNG::Image.new(4, 1, ChunkyPNG::Color::BLACK)
+    stream = source.to_datastream(color_mode: mode)
+    stream.header_chunk.depth = 16
+    stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
+    data = "\x00".b + (key + key + opaque + opaque).pack('n*')
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+    StringIO.new(stream.to_blob)
+  end
+
   {
     grayscale: [ChunkyPNG::COLOR_GRAYSCALE, [0x1200], [0x1201], [18, 18, 18]],
     RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
   }.each do |format, (mode, key, opaque, rgb)|
     [[4, '  ▀▀'], [2, ' ▀']].each do |width, glyphs|
       it "matches the full 16-bit #{format} transparency key at preview width #{width}" do
-        source = ChunkyPNG::Image.new(4, 1, ChunkyPNG::Color::BLACK)
-        stream = source.to_datastream(color_mode: mode)
-        stream.header_chunk.depth = 16
-        stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
-        data = "\x00".b + (key + key + opaque + opaque).pack('n*')
-        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
-
         expected = "\e[49m" + glyphs.sub('▀', "\e[38;2;#{rgb.join(';')}m▀") + "\e[0m"
-        expect(encoder.encode(StringIO.new(stream.to_blob), width: width)).to eq(expected)
+        expect(encoder.encode(keyed_png(mode, key, opaque), width: width)).to eq(expected)
       end
+    end
+
+    it "preserves the full 16-bit #{format} transparency key when resizing for Kitty" do
+      allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([2, 2])
+
+      resized, = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [1, 1])
+      image = ChunkyPNG::Image.from_io(resized)
+
+      expect([image.width, image.height]).to eq([2, 1])
+      expect(image.pixels).to eq([ChunkyPNG::Color::TRANSPARENT, ChunkyPNG::Color.rgb(*rgb)])
     end
   end
 
