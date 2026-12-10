@@ -33,14 +33,6 @@ module TerminalImage
       [[(width * scale).round, 1].max, [(height * scale).round, 1].max]
     end
 
-    def self.resize_png(stream, width, height)
-      if PngDownsampler.supports?(stream.header_chunk, width)
-        PngDownsampler.new(stream, width, height).decode
-      else
-        ChunkyPNG::Image.from_datastream(stream).resample_nearest_neighbor!(width, height)
-      end
-    end
-
     def self.window_size
       return unless WINSIZE_REQUEST && (console = IO.console)
 
