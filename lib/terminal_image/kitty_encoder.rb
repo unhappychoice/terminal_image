@@ -6,7 +6,6 @@ require 'stringio'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_preview_decoder'
 require 'terminal_image/preview_size'
-require 'terminal_image/raster_limit'
 
 module TerminalImage
   module KittyEncoder
@@ -20,8 +19,9 @@ module TerminalImage
       return unless bounds
 
       dimensions = image_dimensions(file)
-      fitted = PreviewSize.fit(*dimensions, *bounds)
-      [fitted == dimensions ? file : resized_png(file, fitted, dimensions)]
+      return [file] if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
+
+      [resized_png(file, bounds)]
     end
 
     def self.show(file, output)
@@ -54,10 +54,11 @@ module TerminalImage
     end
     private_class_method :image_dimensions
 
-    def self.resized_png(file, fitted, dimensions)
-      RasterLimit.check(*dimensions)
+    def self.resized_png(file, bounds)
       file.rewind
       stream = BoundedPngDatastream.from_io(file)
+      header = stream.header_chunk
+      fitted = PreviewSize.fit(header.width, header.height, *bounds)
       StringIO.new(PngPreviewDecoder.decode(stream, *fitted).to_blob)
     end
     private_class_method :resized_png

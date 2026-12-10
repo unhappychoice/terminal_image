@@ -30,7 +30,6 @@ module TerminalImage
       end
 
       def each_row(file, width: terminal_width, height: nil)
-        RasterLimit.check(*png_dimensions(file))
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
         image = decode(stream, width, height)
@@ -51,11 +50,6 @@ module TerminalImage
         header = stream.header_chunk
         fitted = PreviewSize.fit(header.width, header.height, width, height)
         PngPreviewDecoder.decode(stream, *fitted)
-      end
-
-      def png_dimensions(file)
-        file.rewind
-        file.read(24).to_s.b.unpack('@16N2').map(&:to_i)
       end
 
       def console_width

@@ -132,6 +132,14 @@ RSpec.describe 'bounded previews' do
         expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
       end
 
+      it 'sends the original PNG when it fits the requested size' do
+        source = png(24, 8)
+        expected = TerminalImage::KittyEncoder.encode(source)
+        expect(TerminalImage.const_get(:BoundedPngDatastream)).not_to receive(:from_io)
+
+        expect(TerminalImage.encode(source, size: [3, 10])).to eq(expected)
+      end
+
       it 'sends the original Kitty payload when it already fits' do
         original = TerminalImage.encode(png(8, 4))
 
@@ -149,13 +157,24 @@ RSpec.describe 'bounded previews' do
         end.not_to output.to_stdout
       end
 
-      it 'rejects oversized PNGs before decoding when fitting them to the requested size' do
+      it 'rejects oversized parsed dimensions before fitting a preview' do
         stream = ChunkyPNG::Image.new(1, 1).to_datastream
         stream.header_chunk.width = stream.header_chunk.height = 8000
-        expect(TerminalImage.const_get(:BoundedPngDatastream)).not_to receive(:from_io)
+        expect(TerminalImage::PreviewSize).not_to receive(:fit)
+        expect(TerminalImage::PngDownsampler).not_to receive(:new)
 
         expect { TerminalImage.encode(StringIO.new(stream.to_blob), size: [3, 10]) }
           .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
+      end
+
+      it 'rejects duplicate headers before fitting a preview' do
+        stream = ChunkyPNG::Image.new(120, 40).to_datastream
+        stream.other_chunks << stream.header_chunk.dup
+        expect(TerminalImage::PreviewSize).not_to receive(:fit)
+        expect(TerminalImage::PngDownsampler).not_to receive(:new)
+
+        expect { TerminalImage.encode(StringIO.new(stream.to_blob), size: [3, 10]) }
+          .to raise_error(ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk')
       end
     end
 
