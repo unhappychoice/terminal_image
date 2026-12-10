@@ -29,6 +29,15 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
   end
 
+  it 'decodes every pixel of an unscaled non-interlaced PNG with filtered rows' do
+    blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+
+    decoded = TerminalImage::PngPreviewDecoder.decode(stream, image.width, image.height)
+
+    expect(decoded.pixels).to eq(image.pixels)
+  end
+
   def expect_reference_output(blob, width: 7, height: 5)
     resized = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(width, height)
     expected = encoder.encode(StringIO.new(resized.to_blob), width: width)
