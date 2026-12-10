@@ -1376,17 +1376,16 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         it 'selects the earlier convert after it is replaced with ImageMagick' do
           stub_command(later_convert)
           TerminalImage.encode(gif)
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options],
+                  conversion_timeout, input: gif, env: policy_env).once
 
           File.unlink(convert)
           stub_command(convert)
           TerminalImage.encode(gif)
-
-          expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options],
-                  conversion_timeout, input: gif, env: policy_env).once.ordered
           expect(TerminalImage::PngConverter).to have_received(:pipe)
             .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options],
-                  conversion_timeout, input: gif, env: policy_env).once.ordered
+                  conversion_timeout, input: gif, env: policy_env).once
         end
 
         it 'raises UnsupportedFormat when both candidates fail validation' do

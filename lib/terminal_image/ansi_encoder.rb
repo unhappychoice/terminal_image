@@ -5,7 +5,7 @@ require 'fastimage'
 require 'io/console'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_converter'
-require 'terminal_image/png_downsampler'
+require 'terminal_image/png_preview_decoder'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
 require 'terminal_image/renderer'
@@ -50,11 +50,8 @@ module TerminalImage
 
       def decode(stream, width, height)
         header = stream.header_chunk
-        original = [header.width, header.height]
-        fitted = PreviewSize.fit(*original, width, height)
-        return ChunkyPNG::Image.from_datastream(stream) if fitted == original && !PngTransparencyKey16.read(stream)
-
-        PreviewSize.resize_png(stream, *fitted)
+        fitted = PreviewSize.fit(header.width, header.height, width, height)
+        PngPreviewDecoder.decode(stream, *fitted)
       end
 
       def png_dimensions(file)
