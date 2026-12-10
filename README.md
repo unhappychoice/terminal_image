@@ -108,7 +108,7 @@ cannot be determined. In that case, `show` and `show_url` write nothing to stdou
 
 In the unreleased version, both URL methods allow 30 seconds for the entire download, including redirects.
 Pass `download_timeout: 10` to set a different deadline in seconds. The value must
-be finite and positive. If the deadline expires, the methods raise
+be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
 `show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.

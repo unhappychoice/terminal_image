@@ -9,6 +9,9 @@ module TerminalImage
     MAX_BYTES = 10 * 1024 * 1024
     MAX_REDIRECTS = 64
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
+    # Keep the interval representable even with signed 32-bit timer seconds.
+    MAX_TIMEOUT = (2**31) - 1
+    private_constant :MAX_TIMEOUT
 
     class HTTP < Net::HTTP
       attr_writer :download_deadline
@@ -90,9 +93,10 @@ module TerminalImage
       private
 
       def validate_timeout(seconds)
-        return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive?
+        return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive? &&
+                  seconds <= MAX_TIMEOUT
 
-        raise ArgumentError, 'download_timeout must be a finite positive number of seconds'
+        raise ArgumentError, "download_timeout must be a finite positive number of seconds up to #{MAX_TIMEOUT}"
       end
 
       def download(url, file, deadline)
