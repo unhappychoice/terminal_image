@@ -115,32 +115,34 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(scanline.instance_variable_get(:@buffer)).to be_nil
   end
 
-  it 'rejects an unknown filter after the last sampled row' do
-    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
-    data = stream.imagedata
-    data.setbyte(-((image.width * 4) + 1), 5)
-    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+  { 'before' => 1, 'after' => 10 }.each do |position, row|
+    it "rejects an unknown filter on an unsampled row #{position} the sampled row" do
+      stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_SUB)
+      data = stream.imagedata
+      data.setbyte(row * ((image.width * 4) + 1), 5)
+      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
-    expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
-      .to raise_error(ChunkyPNG::NotSupported, 'Unknown filter type: 5!')
+      expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
+        .to raise_error(ChunkyPNG::NotSupported, 'Unknown filter type: 5!')
+    end
   end
 
   it 'rejects a split scanline truncated after the last sampled row' do
     source = image.resample_nearest_neighbor(10_001, 3)
-    stream = source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    stream = source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_SUB)
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(stream.imagedata.byteslice(0...-1))
 
     expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
   end
 
-  it 'matches full decode and resize when the first filtered row depends on a filter-0 row' do
+  it 'matches full decode and resize when sampled rows depend on unsampled None and Sub rows' do
     # Each 40,005-byte row spans several inflate blocks.
     source = image.resample_nearest_neighbor(10_001, image.height)
     mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
     stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
     data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-    filters = %i[none none up average sub none none paeth none up average]
+    filters = %i[none none up sub average sub paeth sub up sub none]
     line_size = (source.width * 4) + 1
 
     filters.each_with_index.reverse_each do |filter, y|
@@ -373,7 +375,7 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(TerminalImage::ImageTooLarge, 'PNG scanlines exceed 7 bytes')
   end
 
-  { 'non-interlaced' => false, 'Adam7' => true }.each do |format, interlace|
+  { 'non-interlaced Sub-filtered' => false, 'Adam7' => true }.each do |format, interlace|
     it "streams a 4000 × 4000 #{format} PNG into an 80 × 80 raster" do
       stream = ChunkyPNG::Image.new(1, 1, colors.first)
                         .to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, interlace: interlace)
@@ -381,7 +383,11 @@ RSpec.describe 'ANSI PNG downsampling' do
       passes = interlace ? ChunkyPNG::Canvas.adam7_pass_sizes(4_000, 4_000) : [[4_000, 4_000]]
       deflater = Zlib::Deflate.new
       passes.each do |width, height|
-        row = "\x00".b + "\xff\x00\x00".b * width
+        row = if interlace
+                "\x00".b + "\xff\x00\x00".b * width
+              else
+                "\x01\xff\x00\x00".b + "\x00".b * (3 * (width - 1))
+              end
         height.times { deflater << row }
       end
       compressed = deflater.finish
@@ -398,6 +404,13 @@ RSpec.describe 'ANSI PNG downsampling' do
       expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
       expect(ChunkyPNG::Image).not_to receive(:from_datastream)
       expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
+      unless interlace
+        expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+          build.call(*args).tap do |scanline|
+            expect(scanline).to receive(:unfilter).exactly(80).times.and_call_original
+          end
+        end
+      end
 
       lines = encoder.encode(input, width: 80).lines
       expect(lines.size).to eq(40)
