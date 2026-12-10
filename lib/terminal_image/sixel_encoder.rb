@@ -1,13 +1,15 @@
 # frozen_string_literal: true
 
-require 'English'
 require 'fastimage'
 require 'strscan'
 require 'tempfile'
+require 'timeout'
 require 'terminal_image/preview_size'
 
 module TerminalImage
   module SixelEncoder
+    CONVERSION_TIMEOUT = 10
+
     class Backend
       def initialize(executable)
         @executable = executable
@@ -32,12 +34,21 @@ module TerminalImage
 
       def image_dimensions(file)
         position = file.pos
-        width, height = SixelEncoder.pnm_dimensions(file) || FastImage.size(file)
+        width, height = SixelEncoder.pnm_dimensions(file) || raster_dimensions(file)
         return [width, height] if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
       ensure
         file.pos = position if position
+      end
+
+      def raster_dimensions(file)
+        image = FastImage.new(file)
+        dimensions = image.size
+        # img2sixel renders JPEGs in stored raster order.
+        return dimensions.reverse if dimensions && image.type == :jpeg && image.orientation >= 5
+
+        dimensions
       end
     end
 
@@ -45,7 +56,7 @@ module TerminalImage
       def pnm_dimensions(file)
         position = file.pos
         file.rewind
-        PNMHeader.new(file).dimensions
+        PNMHeader.new(file).read&.first(2)
       ensure
         file.pos = position
       end
@@ -62,7 +73,16 @@ module TerminalImage
 
       private
 
-      def with_converter_input(file)
+      def with_converter_input(file, &)
+        header = PNMHeader.new(file)
+        width, height, maximum = header.read(PNMHeader::BINARY_PPM_MAGIC)
+        return normalize_ppm(file, header.raster_position, width, height, maximum, &) if maximum && maximum > 255
+
+        file.rewind
+        with_file_input(file, &)
+      end
+
+      def with_file_input(file)
         input = IO.try_convert(file)
         return yield input if input
 
@@ -74,12 +94,41 @@ module TerminalImage
         end
       end
 
+      def normalize_ppm(file, raster_position, width, height, maximum)
+        file.pos = raster_position
+        Tempfile.create do |buffer|
+          buffer.binmode
+          buffer.write("P6\n#{width} #{height}\n255\n")
+          write_ppm_samples(file, buffer, width * height * 3, maximum)
+          buffer.rewind
+          yield buffer
+        end
+      end
+
+      def write_ppm_samples(file, buffer, remaining, maximum)
+        while remaining.positive?
+          count = [remaining, 8192].min
+          samples = file.read(count * 2)
+          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
+
+          buffer.write(scale_ppm_samples(samples, maximum))
+          remaining -= count
+        end
+      end
+
+      def scale_ppm_samples(samples, maximum)
+        half = maximum / 2
+        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
+      end
+    end
+
+    module Conversion
+      private
+
       def convert(file, command, destination)
         Tempfile.create do |error|
-          result = IO.popen(command, 'rb', in: file, err: error) do |output|
-            destination ? write_sixel(output, destination) : (output.read unless output.eof?)
-          end
-          unless (status = $CHILD_STATUS).success? && !result.nil?
+          result, status = run_converter(file, command, destination, error)
+          unless status.success? && !result.nil?
             raise ConversionError,
                   "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
           end
@@ -88,9 +137,34 @@ module TerminalImage
         end
       end
 
+      def run_converter(file, command, destination, error)
+        IO.pipe(binmode: true) do |output, writer|
+          wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+          writer.close
+          read_conversion(output, destination, wait)
+        ensure
+          terminate(wait) if wait&.alive?
+        end
+      end
+
+      def read_conversion(output, destination, wait)
+        Timeout.timeout(CONVERSION_TIMEOUT) do
+          [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+        end
+      rescue Timeout::Error
+        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+      end
+
+      def terminate(wait)
+        Process.kill('KILL', wait.pid)
+      rescue Errno::ESRCH
+        nil
+      ensure
+        wait.join
+      end
+
       def write_sixel(output, destination)
         chunk = String.new
-        ends_with_newline = nil
         until output.eof?
           output.readpartial(16 * 1024, chunk)
           destination.write(chunk)
@@ -101,7 +175,12 @@ module TerminalImage
       end
     end
 
+    private_constant :Conversion
+    extend Conversion
+
     class PNMHeader
+      MAGIC = /P([1-6])[ \t\r\n\v\f]/
+      BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
@@ -112,14 +191,24 @@ module TerminalImage
         @buffer = StringScanner.new(''.b)
       end
 
-      def dimensions
-        return unless buffered? && @buffer.scan(/P([1-6])[ \t\r\n\v\f]/)
+      def read(magic = MAGIC)
+        return unless buffered? && @buffer.scan(magic)
 
         bitmap = %w[1 4].include?(@buffer[1])
+
         dimensions = Array.new(2) { number }
         return unless dimensions.all?
+        return dimensions if bitmap
 
-        dimensions if bitmap || (1..65_535).cover?(number)
+        maximum = number
+        return unless (1..65_535).cover?(maximum)
+
+        [*dimensions, maximum]
+      end
+
+      def raster_position
+        skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
+        @file.pos - @buffer.rest_size
       end
 
       private
