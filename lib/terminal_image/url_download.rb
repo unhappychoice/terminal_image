@@ -9,6 +9,8 @@ module TerminalImage
     MAX_BYTES = 10 * 1024 * 1024
     MAX_REDIRECTS = 64
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
+    # Keep the interval representable even with signed 32-bit timer seconds.
+    MAX_TIMEOUT = (2**31) - 1
 
     class HTTP < Net::HTTP
       attr_writer :download_deadline
@@ -55,7 +57,6 @@ module TerminalImage
         @socket.download_deadline = @download_deadline
       end
     end
-    private_constant :HTTP
 
     module ImageURI
       private
@@ -67,7 +68,6 @@ module TerminalImage
       end
 
       def redirect_uri(uri, response, redirect_count)
-        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
         raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
 
         target = uri + response['location']
@@ -78,7 +78,7 @@ module TerminalImage
         raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
     end
-    private_constant :ImageURI
+    private_constant :MAX_TIMEOUT, :HTTP, :ImageURI
     extend ImageURI
 
     class << self
@@ -91,9 +91,10 @@ module TerminalImage
       private
 
       def validate_timeout(seconds)
-        return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive?
+        return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive? &&
+                  seconds <= MAX_TIMEOUT
 
-        raise ArgumentError, 'download_timeout must be a finite positive number of seconds'
+        raise ArgumentError, "download_timeout must be a finite positive number of seconds up to #{MAX_TIMEOUT}"
       end
 
       def download(url, file, deadline)
@@ -113,12 +114,13 @@ module TerminalImage
       def follow_redirects(uri, connection, file, visited, http)
         reused = false
         loop do
-          response = receive(uri, file, http, reused: reused)
+          response = receive(uri, file, http, reused: reused) do |redirect|
+            uri = redirect_uri(uri, redirect, visited.size)
+            target_connection = redirect_connection(uri, visited)
+            # Leaving the response block early skips Net::HTTP's automatic body read.
+            return [uri, target_connection] unless target_connection == connection
+          end
           return if response.is_a?(Net::HTTPSuccess)
-
-          uri = redirect_uri(uri, response, visited.size)
-          target_connection = redirect_connection(uri, visited)
-          return [uri, target_connection] unless target_connection == connection
 
           reused = true
         end
@@ -139,7 +141,12 @@ module TerminalImage
         http.get_image(uri.request_uri, reused: reused) do |response|
           raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
 
-          write_body(response, file, http)
+          expected_bytes = response.content_length
+          check_size(expected_bytes.to_i)
+          redirect = REDIRECT_CODES.include?(response.code) && response['location']
+          yield response if redirect
+          write_body(response, file, http, expected_bytes)
+          response.value unless redirect
         end
       end
 
@@ -153,9 +160,7 @@ module TerminalImage
         raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
       end
 
-      def write_body(response, file, http)
-        expected_bytes = response.content_length
-        check_size(expected_bytes.to_i)
+      def write_body(response, file, http, expected_bytes)
         successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|

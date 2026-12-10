@@ -28,6 +28,9 @@ bundle exec rake build
 
 RuboCop checks lint and formatting for the library, CLI, and Ruby development and packaging files.
 
+Install [actionlint](https://github.com/rhysd/actionlint) and run `actionlint`
+from the repository root to check the GitHub Actions workflows.
+
 Run `COVERAGE=true bundle exec rspec` with both image tools installed to apply
 the same 98% minimum line coverage as CI and generate the report in `coverage/`.
 

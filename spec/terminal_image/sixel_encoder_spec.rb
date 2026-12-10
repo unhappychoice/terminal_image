@@ -3,8 +3,56 @@
 require 'terminal_image'
 require 'stringio'
 require 'timeout'
+require 'tmpdir'
 
 RSpec.describe TerminalImage::SixelEncoder do
+  context 'when img2sixel stalls' do
+    around do |example|
+      Dir.mktmpdir do |directory|
+        @converter = File.join(directory, 'img2sixel')
+        @pid_file = File.join(directory, 'pid')
+        example.run
+      end
+    end
+
+    before do
+      stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 1)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
+    end
+
+    {
+      'before writing output' => '',
+      'after writing partial output' => "STDOUT.syswrite('partial')",
+      'after closing stdout' => 'STDOUT.close'
+    }.each do |scenario, action|
+      %i[encode show].each do |method|
+        it "times out and reaps the child for #{method} #{scenario}" do
+          File.write(@converter, <<~RUBY)
+            #!#{RbConfig.ruby}
+            File.write(#{@pid_file.inspect}, Process.pid)
+            #{action}
+            sleep 5
+          RUBY
+          File.chmod(0o755, @converter)
+
+          expected_output = method == :show && action.include?('partial') ? 'partial' : ''
+          expect do
+            File.open('spec/files/sample.png', 'rb') do |file|
+              file.pos = 4
+              expect do
+                Timeout.timeout(3) { TerminalImage.public_send(method, file, sixel: true) }
+              end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+              expect(file.pos).to eq(4)
+            end
+          end.to output(expected_output).to_stdout
+
+          pid = Integer(File.read(@pid_file))
+          expect { Process.kill(0, pid) }.to raise_error(Errno::ESRCH)
+        end
+      end
+    end
+  end
+
   describe '.ppm_dimensions' do
     it 'reads a one-mebibyte comment in blocks and restores the input position' do
       source = StringIO.new("P6\n##{'x' * (1024 * 1024)}\n1 1\n255\n\xff\0\0".b)
@@ -51,7 +99,7 @@ RSpec.describe TerminalImage::SixelEncoder do
 
   { nil => [8, 6], [1, 1] => [4, 3] }.each do |size, dimensions|
     it "renders a JPEG within the source limit with size #{size.inspect}" do
-      allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([4, 4])
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 320, 96])
 
       output = File.open('spec/files/sample.jpg', 'rb') do |file|
         TerminalImage.encode(file, sixel: true, size: size)
@@ -61,13 +109,37 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  it 'reports a truncated 16-bit PPM raster and restores the input position' do
+    source = StringIO.new("P6\n1 1\n65535\n\xff\xff\0\0".b)
+    source.pos = 3
+
+    expect { TerminalImage.encode(source, sixel: true) }
+      .to raise_error(TerminalImage::ConversionError, 'Truncated 16-bit PPM raster')
+    expect(source.pos).to eq(3)
+  end
+
   [nil, [2, 1]].each do |size|
     context "with preview size #{size.inspect}" do
       let(:options) { size ? { sixel: true, size: size } : { sixel: true } }
       let(:gif_path) { 'spec/files/looping.gif' }
 
       before do
-        allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([8, 16])
+        allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      end
+
+      it 'preserves the red and green regions of 8-bit and 16-bit binary PPM images' do
+        preview = lambda do |maximum, format, separator|
+          row = ([maximum, 0, 0] * 16) + ([0, maximum, 0] * 16)
+          raster = (row * 32).pack(format)
+          header = "P6\n32 32\n#{maximum}#{separator}"
+          TerminalImage.encode(StringIO.new(header.b + raster), **options)
+        end
+
+        eight_bit = preview.call(255, 'C*', "\n")
+        expect(eight_bit).to match(/#\d+;2;(?:9\d|100);0;0(?:\D|\z)/)
+        expect(eight_bit).to match(/#\d+;2;0;(?:9\d|100);0(?:\D|\z)/)
+        expect(preview.call(65_535, 'n*', "\n")).to eq(eight_bit)
+        expect(preview.call(1023, 'n*', "# maximum\n")).to eq(eight_bit)
       end
 
       it 'encodes a single frame from an infinitely looping GIF' do
