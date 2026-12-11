@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'strscan'
+
 module TerminalImage
   module SixelInputSize
     DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
@@ -60,17 +62,29 @@ module TerminalImage
 
       def dimensions(data)
         # libsixel skips bare 0x9c bytes while decoding the raster.
-        data.scan(/\e|"[0-9;]*|#[0-9;]*|![0-9]*|[?-~$-]/n) do |command|
-          break if command == "\e"
-          # libsixel discards pending raster attributes at ESC or end of input.
-          break if command.start_with?('"') && [nil, 0x1b].include?(data.getbyte(Regexp.last_match.end(0)))
-
-          measure(command)
+        scanner = StringScanner.new(data)
+        while scanner.skip_until(/\e|"[0-9;]*|#[0-9;]*|![0-9]*|[?-~$-]/n)
+          command = scanner.matched
+          if command == "\e"
+            break unless resume_raster?(scanner)
+          # libsixel discards pending raster attributes and repeats at ESC or end of input.
+          elsif !command.start_with?('"', '!') || ![nil, 0x1b].include?(data.getbyte(scanner.pos))
+            measure(command)
+          end
         end
         [[@width, @declared_width].max, [@height, @declared_height].max]
       end
 
       private
+
+      def resume_raster?(scanner)
+        # A new DCS resumes painting with the existing cursor and bounds.
+        while scanner.skip_until(/[P\\\x9c]/n) && scanner.matched == 'P'
+          return false unless scanner.skip_until(/[q\e]/n)
+          return true if scanner.matched == 'q'
+        end
+        false
+      end
 
       def measure(command)
         case command[0]
