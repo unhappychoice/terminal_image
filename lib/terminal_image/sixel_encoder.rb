@@ -9,6 +9,8 @@ require 'terminal_image/preview_size'
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
+    UNPROBED_HEADER = Object.new.freeze
+    private_constant :UNPROBED_HEADER
 
     class Backend
       def initialize(executable)
@@ -21,20 +23,21 @@ module TerminalImage
         bounds = PreviewSize.pixel_bounds(size)
         return unless bounds
 
-        dimensions = image_dimensions(file)
+        header = PPMHeader.read(file)
+        dimensions = header ? header.dimensions : image_dimensions(file)
         fitted = PreviewSize.fit(*dimensions, *bounds)
-        fitted == dimensions ? [file] : [file, fitted]
+        [file, (fitted unless fitted == dimensions), header]
       end
 
-      def encode(file, *dimensions) = SixelEncoder.render(file, @executable, nil, *dimensions)
+      def encode(file, *) = SixelEncoder.render(file, @executable, nil, *)
 
-      def show(file, output, *dimensions) = SixelEncoder.render(file, @executable, output, *dimensions)
+      def show(file, output, *) = SixelEncoder.render(file, @executable, output, *)
 
       private
 
       def image_dimensions(file)
         position = file.pos
-        width, height = SixelEncoder.ppm_dimensions(file) || raster_dimensions(file)
+        width, height = raster_dimensions(file)
         return [width, height] if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
@@ -53,30 +56,22 @@ module TerminalImage
     end
 
     class << self
-      def ppm_dimensions(file)
-        position = file.pos
-        file.rewind
-        PPMHeader.new(file).read&.first(2)
-      ensure
-        file.pos = position
-      end
+      def ppm_dimensions(file) = PPMHeader.read(file)&.dimensions
 
-      def render(file, executable, destination, dimensions = nil)
+      def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
-        file.rewind
+        header = PPMHeader.read(file) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file) { |input| convert(input, command, destination) }
+        with_converter_input(file, header) { |input| convert(input, command, destination) }
       ensure
         file.pos = position if position
       end
 
       private
 
-      def with_converter_input(file, &)
-        header = PPMHeader.new(file)
-        width, height, maximum = header.read
-        return normalize_ppm(file, header.raster_position, width, height, maximum, &) if maximum && maximum > 255
+      def with_converter_input(file, header, &)
+        return normalize_ppm(file, header, &) if header && header.maximum > 255
 
         file.rewind
         with_file_input(file, &)
@@ -94,12 +89,13 @@ module TerminalImage
         end
       end
 
-      def normalize_ppm(file, raster_position, width, height, maximum)
-        file.pos = raster_position
+      def normalize_ppm(file, header)
+        width, height = header.dimensions
+        file.pos = header.raster_position
         Tempfile.create do |buffer|
           buffer.binmode
           buffer.write("P6\n#{width} #{height}\n255\n")
-          write_ppm_samples(file, buffer, width * height * 3, maximum)
+          write_ppm_samples(file, buffer, width * height * 3, header.maximum)
           buffer.rewind
           yield buffer
         end
@@ -178,10 +174,19 @@ module TerminalImage
     extend Conversion
 
     class PPMHeader
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position)
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
       MAX_DIMENSION = (2**31) - 1
+
+      def self.read(file)
+        position = file.pos
+        file.rewind
+        new(file).read
+      ensure
+        file.pos = position
+      end
 
       def initialize(file)
         @file = file
@@ -195,15 +200,15 @@ module TerminalImage
         maximum = number if dimensions.all?
         return unless (1..65_535).cover?(maximum)
 
-        [*dimensions, maximum]
+        Metadata.new(dimensions, maximum, raster_position)
       end
+
+      private
 
       def raster_position
         skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
         @file.pos - @buffer.rest_size
       end
-
-      private
 
       def number
         skip_separators
