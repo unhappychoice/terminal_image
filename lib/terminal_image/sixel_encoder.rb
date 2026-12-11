@@ -66,7 +66,7 @@ module TerminalImage
         file.rewind
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file) { |input| convert(input, command, destination) }
+        with_converter_input(file) { |input| convert(input, command, destination && SixelStream.new(destination)) }
       ensure
         file.pos = position if position
       end
@@ -121,31 +121,36 @@ module TerminalImage
         samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
 
-      def convert(file, command, destination)
+      def convert(file, command, stream)
         Tempfile.create do |error|
-          result, status = run_converter(file, command, destination, error)
-          unless status.success? && !result.nil?
-            raise ConversionError,
-                  "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
-          end
-
-          destination ? (destination.puts unless result) : result
+          result, status = run_converter(file, command, stream, error)
+          check_conversion(result, status, error)
+          stream ? stream.finish(result) : result
         end
+      rescue ConversionError
+        stream&.close_sequence
+        raise
       end
 
-      def run_converter(file, command, destination, error)
+      def check_conversion(result, status, error)
+        return if status.success? && !result.nil?
+
+        raise ConversionError, "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
+      end
+
+      def run_converter(file, command, stream, error)
         IO.pipe(binmode: true) do |output, writer|
           wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
           writer.close
-          read_conversion(output, destination, wait)
+          read_conversion(output, stream, wait)
         ensure
           terminate(wait) if wait&.alive?
         end
       end
 
-      def read_conversion(output, destination, wait)
+      def read_conversion(output, stream, wait)
         Timeout.timeout(CONVERSION_TIMEOUT) do
-          [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+          [stream ? stream.copy_from(output) : (output.read unless output.eof?), wait.value]
         end
       rescue Timeout::Error
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
@@ -158,16 +163,49 @@ module TerminalImage
       ensure
         wait.join
       end
+    end
 
-      def write_sixel(output, destination)
+    class SixelStream
+      DCS = /\eP|\x90/n
+      CONTROL = /#{DCS}|\e\\|[\x9c\x18\x1a]/n
+
+      def initialize(destination)
+        @destination = destination
+      end
+
+      def copy_from(output)
         chunk = String.new
         until output.eof?
           output.readpartial(16 * 1024, chunk)
-          destination.write(chunk)
-          destination.flush
+          write(chunk)
           ends_with_newline = chunk.end_with?("\n")
         end
         ends_with_newline
+      end
+
+      def write(chunk)
+        @destination.write(chunk)
+        track_sequence(chunk)
+        @destination.flush
+      end
+
+      def close_sequence
+        return unless @sequence_open
+
+        @destination.write(@trailing_escape ? '\\' : "\e\\")
+        @destination.flush
+      end
+
+      def finish(ends_with_newline)
+        @destination.puts unless ends_with_newline
+      end
+
+      private
+
+      def track_sequence(chunk)
+        controls = @trailing_escape ? "\e#{chunk}" : chunk
+        controls.scan(CONTROL) { |control| @sequence_open = DCS.match?(control) }
+        @trailing_escape = chunk.end_with?("\e")
       end
     end
 
@@ -239,6 +277,6 @@ module TerminalImage
         true
       end
     end
-    private_constant :PPMHeader
+    private_constant :SixelStream, :PPMHeader
   end
 end
