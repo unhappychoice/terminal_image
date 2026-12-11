@@ -233,30 +233,47 @@ RSpec.describe 'bounded previews' do
       end
     end
 
-    context 'with a binary PPM' do
-      let(:source) { StringIO.new("P6\n# Red image\n32 8\n255\n".b + ("\xff\0\0".b * 256)) }
+    {
+      'P1' => "0 " * 256,
+      'P2' => "255\n" + ("128 " * 256),
+      'P3' => "255\n" + ("255 0 0 " * 256),
+      'P4' => "\x00".b * 32,
+      'P5' => "255\n".b + ("\x80".b * 256),
+      'P6' => "255\n".b + ("\xff\0\0".b * 256)
+    }.each do |format, raster|
+      context "with a #{format} image" do
+        let(:source) { StringIO.new("#{format}\n# Image header\n32 8\n".b + raster) }
 
-      it 'encodes and shows a proportionally scaled preview' do
-        source.pos = 4
-        output = TerminalImage.encode(source, sixel: true, size: [1, 1])
+        it 'encodes and shows a proportionally scaled preview' do
+          source.pos = 4
+          output = TerminalImage.encode(source, sixel: true, size: [1, 1])
 
-        expect(output).to include('"1;1;8;2')
-        expect(source.pos).to eq(4)
-        expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{output}\n").to_stdout
-        expect(source.pos).to eq(4)
+          expect(output).to include('"1;1;8;2')
+          expect(source.pos).to eq(4)
+          expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{output}\n").to_stdout
+          expect(source.pos).to eq(4)
+        end
+
+        it 'encodes and shows the original dimensions when the image fits' do
+          original = TerminalImage.encode(source, sixel: true)
+
+          expect(original).to include('"1;1;32;8')
+          expect(TerminalImage.encode(source, sixel: true, size: [5, 2])).to eq(original)
+          expect { TerminalImage.show(source, sixel: true, size: [5, 2]) }.to output("#{original}\n").to_stdout
+        end
       end
+    end
 
-      it 'encodes and shows the original dimensions when the image fits' do
-        original = TerminalImage.encode(source, sixel: true)
+    ["P1\n0 8\n", "P2\n32 8\n", "P3\n32 8\n65536\n", "P4\n32x 8\n",
+     "P5\n32 8\n0\n", "P6\n0 8\n255\n"].each do |header|
+      %i[encode show].each do |method|
+        it "rejects #{header.inspect} before conversion in #{method}" do
+          source = StringIO.new(header)
 
-        expect(original).to include('"1;1;32;8')
-        expect(TerminalImage.encode(source, sixel: true, size: [5, 2])).to eq(original)
-        expect { TerminalImage.show(source, sixel: true, size: [5, 2]) }.to output("#{original}\n").to_stdout
-      end
-
-      it 'rejects an invalid PPM header' do
-        expect { TerminalImage.encode(StringIO.new("P6\n0 8\n255\n"), sixel: true, size: [1, 1]) }
-          .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+          expect(TerminalImage::SixelEncoder).not_to receive(:render)
+          expect { TerminalImage.public_send(method, source, sixel: true, size: [1, 1]) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end
       end
     end
 
