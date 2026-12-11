@@ -77,6 +77,16 @@ module TerminalImage
       rescue URI::Error => e
         raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
+
+      def proxy_arguments(uri)
+        return [nil] unless (proxy = uri.find_proxy)
+        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
+
+        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
+        [proxy.hostname, proxy.port, user, password]
+      rescue URI::Error
+        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
+      end
     end
     private_constant :MAX_TIMEOUT, :HTTP, :ImageURI
     extend ImageURI
@@ -148,16 +158,6 @@ module TerminalImage
           write_body(response, file, http, expected_bytes)
           response.value unless redirect
         end
-      end
-
-      def proxy_arguments(uri)
-        return [nil] unless (proxy = uri.find_proxy)
-        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
-
-        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
-        [proxy.hostname, proxy.port, user, password]
-      rescue URI::Error
-        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
       end
 
       def write_body(response, file, http, expected_bytes)
