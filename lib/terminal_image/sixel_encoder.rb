@@ -120,6 +120,10 @@ module TerminalImage
         half = maximum / 2
         samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
+    end
+
+    module Conversion
+      private
 
       def convert(file, command, destination)
         Tempfile.create do |error|
@@ -170,6 +174,8 @@ module TerminalImage
         ends_with_newline
       end
     end
+    private_constant :Conversion
+    extend Conversion
 
     class PPMHeader
       BLOCK_SIZE = 4096
