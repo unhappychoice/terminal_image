@@ -66,7 +66,7 @@ module TerminalImage
         file.rewind
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file) { |input| convert(input, command, destination) }
+        with_converter_input(file) { |input| Converter.convert(input, command, destination) }
       ensure
         file.pos = position if position
       end
@@ -120,56 +120,63 @@ module TerminalImage
         half = maximum / 2
         samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
+    end
 
-      def convert(file, command, destination)
-        Tempfile.create do |error|
-          result, status = run_converter(file, command, destination, error)
-          unless status.success? && !result.nil?
-            raise ConversionError,
-                  "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
+    module Converter
+      class << self
+        def convert(file, command, destination)
+          Tempfile.create do |error|
+            result, status = run_converter(file, command, destination, error)
+            unless status.success? && !result.nil?
+              raise ConversionError,
+                    "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
+            end
+
+            destination ? (destination.puts unless result) : result
           end
-
-          destination ? (destination.puts unless result) : result
         end
-      end
 
-      def run_converter(file, command, destination, error)
-        IO.pipe(binmode: true) do |output, writer|
-          wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
-          writer.close
-          read_conversion(output, destination, wait)
+        private
+
+        def run_converter(file, command, destination, error)
+          IO.pipe(binmode: true) do |output, writer|
+            wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+            writer.close
+            read_conversion(output, destination, wait)
+          ensure
+            terminate(wait) if wait&.alive?
+          end
+        end
+
+        def read_conversion(output, destination, wait)
+          Timeout.timeout(CONVERSION_TIMEOUT) do
+            [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+          end
+        rescue Timeout::Error
+          raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+        end
+
+        def terminate(wait)
+          Process.kill('KILL', wait.pid)
+        rescue Errno::ESRCH
+          nil
         ensure
-          terminate(wait) if wait&.alive?
+          wait.join
         end
-      end
 
-      def read_conversion(output, destination, wait)
-        Timeout.timeout(CONVERSION_TIMEOUT) do
-          [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+        def write_sixel(output, destination)
+          chunk = String.new
+          until output.eof?
+            output.readpartial(16 * 1024, chunk)
+            destination.write(chunk)
+            destination.flush
+            ends_with_newline = chunk.end_with?("\n")
+          end
+          ends_with_newline
         end
-      rescue Timeout::Error
-        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
-      end
-
-      def terminate(wait)
-        Process.kill('KILL', wait.pid)
-      rescue Errno::ESRCH
-        nil
-      ensure
-        wait.join
-      end
-
-      def write_sixel(output, destination)
-        chunk = String.new
-        until output.eof?
-          output.readpartial(16 * 1024, chunk)
-          destination.write(chunk)
-          destination.flush
-          ends_with_newline = chunk.end_with?("\n")
-        end
-        ends_with_newline
       end
     end
+    private_constant :Converter
 
     class PPMHeader
       BLOCK_SIZE = 4096
