@@ -11,6 +11,8 @@ require 'terminal_image/raster_limit'
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
+    UNPROBED_HEADER = Object.new.freeze
+    private_constant :UNPROBED_HEADER
 
     class Backend
       def initialize(executable)
@@ -23,20 +25,21 @@ module TerminalImage
         bounds = PreviewSize.pixel_bounds(size)
         return unless bounds
 
-        dimensions = image_dimensions(file)
+        header = PPMHeader.read(file)
+        dimensions = header ? header.dimensions : image_dimensions(file)
         fitted = PreviewSize.fit(*dimensions, *bounds)
-        fitted == dimensions ? [file] : [file, fitted]
+        [file, (fitted unless fitted == dimensions), header]
       end
 
-      def encode(file, *dimensions) = SixelEncoder.render(file, @executable, nil, *dimensions)
+      def encode(file, *) = SixelEncoder.render(file, @executable, nil, *)
 
-      def show(file, output, *dimensions) = SixelEncoder.render(file, @executable, output, *dimensions)
+      def show(file, output, *) = SixelEncoder.render(file, @executable, output, *)
 
       private
 
       def image_dimensions(file)
         position = file.pos
-        width, height = SixelEncoder.ppm_dimensions(file) || raster_dimensions(file)
+        width, height = raster_dimensions(file)
         return [width, height] if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
@@ -55,22 +58,15 @@ module TerminalImage
     end
 
     class << self
-      def ppm_dimensions(file)
-        position = file.pos
-        file.rewind
-        PPMHeader.new(file).read&.first(2)
-      ensure
-        file.pos = position
-      end
+      def ppm_dimensions(file) = PPMHeader.read(file)&.dimensions
 
-      def render(file, executable, destination, dimensions = nil)
+      def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
-        file.rewind
         check_png_raster(file)
-        file.rewind
+        header = PPMHeader.read(file) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file) { |input| convert(input, command, destination) }
+        with_converter_input(file, header) { |input| convert(input, command, destination) }
       ensure
         file.pos = position if position
       end
@@ -78,6 +74,7 @@ module TerminalImage
       private
 
       def check_png_raster(file)
+        file.rewind
         header = file.read(24)
         return unless header&.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
         return unless header.byteslice(12, 4) == 'IHDR'
@@ -85,10 +82,8 @@ module TerminalImage
         RasterLimit.check(*header.unpack('NN', offset: 16))
       end
 
-      def with_converter_input(file, &)
-        header = PPMHeader.new(file)
-        width, height, maximum = header.read
-        return header.normalize(width, height, maximum, &) if maximum && maximum > 255
+      def with_converter_input(file, header, &)
+        return normalize_ppm(file, header, &) if header && header.maximum > 255
 
         file.rewind
         with_file_input(file, &)
@@ -105,6 +100,38 @@ module TerminalImage
           yield buffer
         end
       end
+
+      def normalize_ppm(file, header)
+        width, height = header.dimensions
+        file.pos = header.raster_position
+        Tempfile.create do |buffer|
+          buffer.binmode
+          buffer.write("P6\n#{width} #{height}\n255\n")
+          write_ppm_samples(file, buffer, width * height * 3, header.maximum)
+          buffer.rewind
+          yield buffer
+        end
+      end
+
+      def write_ppm_samples(file, buffer, remaining, maximum)
+        while remaining.positive?
+          count = [remaining, 8192].min
+          samples = file.read(count * 2)
+          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
+
+          buffer.write(scale_ppm_samples(samples, maximum))
+          remaining -= count
+        end
+      end
+
+      def scale_ppm_samples(samples, maximum)
+        half = maximum / 2
+        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
+      end
+    end
+
+    module Conversion
+      private
 
       def convert(file, command, destination)
         Tempfile.create do |error|
@@ -155,12 +182,23 @@ module TerminalImage
         ends_with_newline
       end
     end
+    private_constant :Conversion
+    extend Conversion
 
     class PPMHeader
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position)
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
       MAX_DIMENSION = (2**31) - 1
+
+      def self.read(file)
+        position = file.pos
+        file.rewind
+        new(file).read
+      ensure
+        file.pos = position
+      end
 
       def initialize(file)
         @file = file
@@ -174,18 +212,7 @@ module TerminalImage
         maximum = number if dimensions.all?
         return unless (1..65_535).cover?(maximum)
 
-        [*dimensions, maximum]
-      end
-
-      def normalize(width, height, maximum)
-        @file.pos = raster_position
-        Tempfile.create do |buffer|
-          buffer.binmode
-          buffer.write("P6\n#{width} #{height}\n255\n")
-          write_ppm_samples(buffer, width * height * 3, maximum)
-          buffer.rewind
-          yield buffer
-        end
+        Metadata.new(dimensions, maximum, raster_position)
       end
 
       private
@@ -193,22 +220,6 @@ module TerminalImage
       def raster_position
         skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
         @file.pos - @buffer.rest_size
-      end
-
-      def write_ppm_samples(buffer, remaining, maximum)
-        while remaining.positive?
-          count = [remaining, 8192].min
-          samples = @file.read(count * 2)
-          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
-
-          buffer.write(scale_ppm_samples(samples, maximum))
-          remaining -= count
-        end
-      end
-
-      def scale_ppm_samples(samples, maximum)
-        half = maximum / 2
-        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
 
       def number
