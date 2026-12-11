@@ -11,7 +11,6 @@ module TerminalImage
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
     # Keep the interval representable even with signed 32-bit timer seconds.
     MAX_TIMEOUT = (2**31) - 1
-    private_constant :MAX_TIMEOUT
 
     class HTTP < Net::HTTP
       attr_writer :download_deadline
@@ -58,7 +57,6 @@ module TerminalImage
         @socket.download_deadline = @download_deadline
       end
     end
-    private_constant :HTTP
 
     module ImageURI
       private
@@ -80,7 +78,7 @@ module TerminalImage
         raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
     end
-    private_constant :ImageURI
+    private_constant :MAX_TIMEOUT, :HTTP, :ImageURI
     extend ImageURI
 
     class << self
