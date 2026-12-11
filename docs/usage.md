@@ -1,19 +1,29 @@
 # Usage reference
 
 This reference describes the current source. For installation and availability
-of the command-line executable, see the [README](../README.md#command-line).
+of the command-line executable, see the [README](https://github.com/unhappychoice/terminal_image/blob/master/README.md#command-line).
 
 ## Command line
 
 ```text
-terminal_image [options] PATH_OR_URL
+terminal_image [options] PATH_OR_URL [PATH_OR_URL ...]
 ```
 
-Pass exactly one local file path or HTTP(S) URL. Use `-h` or `--help` to print
+Pass one or more local file paths or trusted HTTP(S) URLs. Use `-h` or `--help` to print
 usage. If a local path starts with a hyphen, place `--` before it to end option
-parsing. The command selects the renderer automatically, writes the preview to
-stdout, and reports errors on stderr with exit status 1. Pass `--size COLSxROWS`
-to fit the preview within the specified dimensions.
+parsing. The command selects the renderer automatically and writes previews to
+stdout. Pass `--size COLSxROWS` to fit each preview within the specified dimensions.
+
+```sh
+terminal_image --size 40x12 screenshots/*.png
+terminal_image --size 40x12 screenshot.png https://example.com/reference.png
+```
+
+With multiple inputs, the command processes them in argument order and prints a
+source label for each input, with a blank line between entries. URL labels omit
+credentials, query strings, and fragments. With one input, the preview has no
+label. The command reports failed inputs on stderr, continues with the rest of
+the batch, and exits with status 1 if any input failed.
 
 ## Ruby API
 
@@ -27,11 +37,23 @@ to fit the preview within the specified dimensions.
 Open local images in binary mode (`'rb'`). When using either URL method, pass
 a trusted URL without embedded credentials. Downloads are limited to 10 MiB.
 The entire download, including redirects, has a 30-second deadline by default.
-Pass a finite positive number of seconds as `download_timeout:` to change it.
+Pass a finite positive number of seconds up to 2,147,483,647 as `download_timeout:` to change it.
+Fractional seconds are supported. Values outside this range raise `ArgumentError` before a connection is opened.
 An expired deadline raises `Timeout::Error` before rendering.
 
 Pass `size: [columns, rows]` to any Ruby method to fit the preview within the
 specified dimensions. Both values must be positive integers.
+
+## Proxy settings
+
+In the current source, URL downloads use Ruby's proxy settings. Set
+`http_proxy` for HTTP image URLs and `https_proxy` (or `HTTPS_PROXY`) for HTTPS
+image URLs. Both settings take an HTTP proxy URL such as
+`http://proxy.example.com:8080`. Set `no_proxy` (or `NO_PROXY`) to a
+comma-separated list of hosts that should connect directly.
+
+These settings apply to the CLI and both Ruby URL methods. The downloader
+checks the proxy settings again for each redirect target.
 
 ## Renderer selection
 
@@ -53,4 +75,4 @@ then follows the ANSI fallback format requirements below.
 For ANSI output, TerminalImage uses the console
 width if positive, then a positive `COLUMNS` value, then 80 columns. It looks
 for ImageMagick on `PATH` to convert JPEG, GIF, and WebP images. See the
-[ANSI fallback format requirements](../README.md#fallback) for conversion restrictions.
+[ANSI fallback format requirements](https://github.com/unhappychoice/terminal_image/blob/master/README.md#fallback) for conversion restrictions.

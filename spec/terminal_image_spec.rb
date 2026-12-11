@@ -372,6 +372,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  it 'rejects an invalid PNG interlace method before writing a reduced ANSI preview' do
+    stream = ChunkyPNG::Image.new(2, 2).to_datastream
+    stream.header_chunk.interlace = 2
+    input = StringIO.new(stream.to_blob)
+
+    expect do
+      expect { TerminalImage.show(input, sixel: false, size: [1, 1]) }
+        .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
+    end.not_to output.to_stdout
+  end
+
   context 'when the ANSI fallback receives an unsupported image' do
     let(:svg) { '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>' }
 
@@ -379,7 +390,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
-      expect(TerminalImage::AnsiBackend).not_to receive(:image_magick_command)
+      expect(TerminalImage::PngConverter).not_to receive(:image_magick_command)
     end
 
     %i[show encode].each do |method|
@@ -612,7 +623,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'streams explicitly selected sized sixel before the converter exits and bounds each write' do
         allow(ENV).to receive(:fetch) { 'iTerm.app' }
-        allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([8, 16])
+        allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
         Dir.mktmpdir do |directory|
           signal = File.join(directory, 'continue')
           converter = File.join(directory, 'test converter')
@@ -1112,7 +1123,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'with animated GIFs in the ANSI fallback' do
       before do
-        skip 'ImageMagick is not installed' unless TerminalImage::AnsiBackend.send(:image_magick_command)
+        skip 'ImageMagick is not installed' unless TerminalImage::PngConverter.send(:image_magick_command)
 
         allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
         allow(TerminalImage::Renderer).to receive(:which).and_call_original
@@ -1197,11 +1208,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'encodes PNG as ANSI without probing or invoking ImageMagick' do
         stub_command(magick)
-        allow(TerminalImage::PngConverter).to receive(:convert).and_return(StringIO.new(png))
+        allow(TerminalImage::PngConverter).to receive(:prepare).and_call_original
 
         expect(TerminalImage.encode(file)).to eq(TerminalImage::AnsiEncoder.encode(File.open(file.path), width: 30))
         expect(TerminalImage::PngConverter).not_to have_received(:pipe)
-        expect(TerminalImage::PngConverter).not_to have_received(:convert)
+        expect(TerminalImage::PngConverter).not_to have_received(:prepare)
       end
 
       it 'probes magick once and converts the first frame on every render' do
@@ -1334,16 +1345,17 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         it 'selects the earlier convert after it is replaced with ImageMagick' do
           stub_command(later_convert)
           TerminalImage.encode(gif)
-          expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options],
-                  conversion_timeout, input: gif, env: policy_env).once
 
           File.unlink(convert)
           stub_command(convert)
           TerminalImage.encode(gif)
+
+          expect(TerminalImage::PngConverter).to have_received(:pipe)
+            .with([later_convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options],
+                  conversion_timeout, input: gif, env: policy_env).once.ordered
           expect(TerminalImage::PngConverter).to have_received(:pipe)
             .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options],
-                  conversion_timeout, input: gif, env: policy_env).once
+                  conversion_timeout, input: gif, env: policy_env).once.ordered
         end
 
         it 'raises UnsupportedFormat when both candidates fail validation' do

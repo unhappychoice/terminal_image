@@ -3,7 +3,7 @@
 ## Why is `terminal_image` missing after I install the gem?
 
 The RubyGems release `1.1.0` provides the Ruby API. To use the unreleased CLI,
-follow the [source installation instructions](../README.md#command-line).
+follow the [source installation instructions](https://github.com/unhappychoice/terminal_image/blob/master/README.md#command-line).
 If your shell still cannot find the executable, run `gem environment` and
 add the directory listed as `EXECUTABLE DIRECTORY` to `PATH`.
 
@@ -21,7 +21,7 @@ with ANSI in a truecolor terminal.
 The ANSI renderer reads PNG directly. For JPEG, GIF, and WebP, install
 ImageMagick and make sure `magick` or ImageMagick 6's `convert` is on the
 `PATH` of the process running TerminalImage. If conversion still fails, see the
-[ANSI fallback requirements](../README.md#fallback) for policy restrictions and
+[ANSI fallback requirements](https://github.com/unhappychoice/terminal_image/blob/master/README.md#fallback) for policy restrictions and
 conversion timeouts, or convert the image to PNG separately and preview that file.
 
 ## Why does a URL fail when a local image works?
