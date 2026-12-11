@@ -44,6 +44,17 @@ An expired deadline raises `Timeout::Error` before rendering.
 Pass `size: [columns, rows]` to any Ruby method to fit the preview within the
 specified dimensions. Both values must be positive integers.
 
+## Proxy settings
+
+In the current source, URL downloads use Ruby's proxy settings. Set
+`http_proxy` for HTTP image URLs and `https_proxy` (or `HTTPS_PROXY`) for HTTPS
+image URLs. Both settings take an HTTP proxy URL such as
+`http://proxy.example.com:8080`. Set `no_proxy` (or `NO_PROXY`) to a
+comma-separated list of hosts that should connect directly.
+
+These settings apply to the CLI and both Ruby URL methods. The downloader
+checks the proxy settings again for each redirect target.
+
 ## Renderer selection
 
 With `sixel: nil` (the default), TerminalImage selects the initial backend in this order:

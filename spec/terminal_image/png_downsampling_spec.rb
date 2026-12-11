@@ -52,13 +52,23 @@ RSpec.describe 'ANSI PNG downsampling' do
     RGBA: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_PAETH },
     indexed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2, filtering: ChunkyPNG::FILTER_AVERAGE }
   }.each do |format, options|
-    it "matches full decode and resize for odd-sized Adam7 #{format} PNGs" do
+    it "matches full decoding for original and reduced odd-sized Adam7 #{format} PNGs" do
       stream = image.to_datastream(**options, interlace: true)
       if format == :RGB
         stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', [0, 0, 255].pack('n*'))
       end
 
       expect_reference_output(stream.to_blob, width: 12, height: 9)
+      blob = stream.to_blob
+      reference = ChunkyPNG::Image.from_blob(blob)
+      expected = encoder.encode(StringIO.new(reference.to_blob), width: 80)
+      stream_class = TerminalImage.const_get(:BoundedPngDatastream)
+      bounded_stream = stream_class.from_io(StringIO.new(blob))
+      allow(stream_class).to receive(:from_io).and_return(bounded_stream)
+      expect(bounded_stream).not_to receive(:imagedata)
+      expect_any_instance_of(TerminalImage::PngDownsampler).not_to receive(:steps)
+
+      expect(encoder.encode(StringIO.new(blob), width: 80)).to eq(expected)
     end
   end
 
@@ -135,6 +145,18 @@ RSpec.describe 'ANSI PNG downsampling' do
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
   end
 
+  it 'emits no ANSI rows when the final scanline of a full-size Adam7 PNG is malformed' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
+    data = stream.imagedata
+    data.setbyte(-((image.width * 4) + 1), 5)
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+    rows = []
+    expect { encoder.each_row(StringIO.new(stream.to_blob), width: 80) { |row| rows << row } }
+      .to raise_error(ChunkyPNG::NotSupported, 'Unknown filter type: 5!')
+    expect(rows).to be_empty
+  end
+
   it 'matches full decode and resize when sampled rows depend on unsampled None and Sub rows' do
     # Each 40,005-byte row spans several inflate blocks.
     source = image.resample_nearest_neighbor(10_001, image.height)
@@ -207,6 +229,19 @@ RSpec.describe 'ANSI PNG downsampling' do
     grayscale: [ChunkyPNG::COLOR_GRAYSCALE, [0x1200], [0x1201], [18, 18, 18]],
     RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
   }.each do |format, (mode, key, opaque, rgb)|
+    it "preserves the full 16-bit #{format} transparency key in an unscaled Adam7 PNG" do
+      source = ChunkyPNG::Image.new(2, 1, ChunkyPNG::Color::BLACK)
+      stream = source.to_datastream(color_mode: mode, interlace: true)
+      stream.header_chunk.depth = 16
+      stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
+      scanlines = [key, opaque].map { |samples| "\x00".b + samples.pack('n*') }.join
+      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(scanlines)
+
+      expect(ChunkyPNG::Image).not_to receive(:from_datastream)
+      expect(encoder.encode(StringIO.new(stream.to_blob), width: 2))
+        .to eq("\e[49m \e[38;2;#{rgb.join(';')}m▀\e[0m")
+    end
+
     [[4, '  ▀▀'], [2, ' ▀']].each do |width, glyphs|
       it "matches the full 16-bit #{format} transparency key at preview width #{width}" do
         expected = "\e[49m" + glyphs.sub('▀', "\e[38;2;#{rgb.join(';')}m▀") + "\e[0m"
