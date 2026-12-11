@@ -20,22 +20,57 @@ RSpec.describe TerminalImage::SixelEncoder do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
     end
 
-    it 'closes a Sixel string when the timeout interrupts its first write' do
+    def render_with_pipe_watchdog(destination)
+      watchdog = Thread.new do
+        sleep 3
+        destination.close
+      end
+      described_class.render(StringIO.new('image'), @converter, destination)
+    ensure
+      watchdog.kill.join
+    end
+
+    it 'closes a partially written Sixel string when the destination becomes writable after the deadline' do
       File.write(@converter, <<~RUBY)
         #!#{RbConfig.ruby}
-        STDOUT.syswrite("\\ePq")
+        File.write(#{@pid_file.inspect}, Process.pid)
+        STDOUT.write("\\ePq" + '?' * (1024 * 1024))
       RUBY
       File.chmod(0o755, @converter)
 
-      destination = StringIO.new
-      allow(destination).to receive(:write).and_wrap_original do |write, chunk|
-        write.call(chunk).tap { Thread.current.raise(Timeout::Error) if chunk == "\ePq" }
-      end
+      IO.pipe(binmode: true) do |reader, destination|
+        partial_output = nil
+        allow(destination).to receive(:wait_writable).and_wrap_original do |wait|
+          wait.call
+        ensure
+          partial_output = reader.read_nonblock(1024 * 1024)
+        end
 
-      expect do
-        described_class.render(StringIO.new('image'), @converter, destination)
-      end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
-      expect(destination.string).to eq("\ePq\e\\")
+        expect do
+          render_with_pipe_watchdog(destination)
+        end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+        expect(partial_output).to match(/\A\ePq\?*\z/)
+        expect(reader.read_nonblock(16)).to eq("\e\\")
+        expect { Process.kill(0, Integer(File.read(@pid_file))) }.to raise_error(Errno::ESRCH)
+      end
+    end
+
+    it 'raises the conversion timeout when a full destination cannot accept the terminator' do
+      File.write(@converter, <<~RUBY)
+        #!#{RbConfig.ruby}
+        STDOUT.write("\\ePq" + '?' * (1024 * 1024))
+      RUBY
+      File.chmod(0o755, @converter)
+
+      IO.pipe(binmode: true) do |reader, destination|
+        expect do
+          render_with_pipe_watchdog(destination)
+        end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+
+        expect(destination).not_to be_closed
+        destination.close
+        expect(reader.read).to match(/\A\ePq\?+\z/)
+      end
     end
 
     {

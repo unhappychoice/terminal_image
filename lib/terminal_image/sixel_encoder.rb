@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require 'fastimage'
+require 'io/nonblock'
+require 'io/wait'
 require 'strscan'
 require 'tempfile'
 require 'timeout'
@@ -122,14 +124,20 @@ module TerminalImage
       end
 
       def convert(file, command, stream)
-        Tempfile.create do |error|
-          result, status = run_converter(file, command, stream, error)
-          check_conversion(result, status, error)
-          stream ? stream.finish(result) : result
-        end
+        Tempfile.create { |error| run_converter(file, command, stream, error) }
       rescue ConversionError
         stream&.close_sequence
         raise
+      end
+
+      def convert_with_deadline(output, wait, stream, error)
+        Timeout.timeout(CONVERSION_TIMEOUT, Timeout::Error) do
+          result = stream ? stream.copy_from(output) : (output.read unless output.eof?)
+          check_conversion(result, wait.value, error)
+          stream ? stream.finish(result) : result
+        end
+      rescue Timeout::Error
+        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
       def check_conversion(result, status, error)
@@ -142,18 +150,10 @@ module TerminalImage
         IO.pipe(binmode: true) do |output, writer|
           wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
           writer.close
-          read_conversion(output, stream, wait)
+          convert_with_deadline(output, wait, stream, error)
         ensure
           terminate(wait) if wait&.alive?
         end
-      end
-
-      def read_conversion(output, stream, wait)
-        Timeout.timeout(CONVERSION_TIMEOUT, Timeout::Error) do
-          [stream ? stream.copy_from(output) : (output.read unless output.eof?), wait.value]
-        end
-      rescue Timeout::Error
-        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
       def terminate(wait)
@@ -168,6 +168,7 @@ module TerminalImage
     class SixelStream
       DCS = /\eP|\x90/n
       CONTROL = /#{DCS}|\e\\|[\x9c\x18\x1a]/n
+      TERMINATOR_TIMEOUT = 0.1
 
       def initialize(destination)
         @destination = destination
@@ -184,10 +185,10 @@ module TerminalImage
       end
 
       def write(chunk)
-        # Record the framing before delivering a timeout raised during the write.
-        Thread.handle_interrupt(Timeout::Error => :never) do
-          @destination.write(chunk)
-          track_sequence(chunk)
+        @destination.flush if @destination.is_a?(IO)
+        until chunk.empty?
+          written = write_bytes(chunk)
+          chunk = chunk.byteslice(written..)
         end
         @destination.flush
       end
@@ -195,8 +196,9 @@ module TerminalImage
       def close_sequence
         return unless @sequence_open
 
-        @destination.write(@trailing_escape ? '\\' : "\e\\")
-        @destination.flush
+        Timeout.timeout(TERMINATOR_TIMEOUT, Timeout::Error) { write(@trailing_escape ? '\\' : "\e\\") }
+      rescue Timeout::Error, IOError, SystemCallError
+        # A blocked or closed destination may be unable to accept the terminator.
       end
 
       def finish(ends_with_newline)
@@ -204,6 +206,30 @@ module TerminalImage
       end
 
       private
+
+      def write_bytes(chunk)
+        unless @destination.is_a?(IO)
+          written = @destination.write(chunk)
+          track_sequence(chunk.byteslice(0, written)) if written.positive?
+          return written
+        end
+
+        loop do
+          written = write_nonblock(chunk)
+          return written unless written == :wait_writable
+
+          @destination.wait_writable
+        end
+      end
+
+      def write_nonblock(chunk)
+        # Defer the timeout only while recording the bytes accepted by a nonblocking write.
+        Thread.handle_interrupt(Timeout::Error => :never) do
+          written = @destination.nonblock { @destination.write_nonblock(chunk, exception: false) }
+          track_sequence(chunk.byteslice(0, written)) if written.is_a?(Integer) && written.positive?
+          written
+        end
+      end
 
       def track_sequence(chunk)
         controls = @trailing_escape ? "\e#{chunk}" : chunk
