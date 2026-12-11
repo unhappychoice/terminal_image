@@ -79,6 +79,27 @@ module TerminalImage
       rescue URI::Error => e
         raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
+
+      def redirect_connection(uri, visited)
+        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
+          uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
+
+        host = uri.hostname.downcase
+        port = uri.port
+        raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
+
+        [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
+      end
+
+      def proxy_arguments(uri)
+        return [nil] unless (proxy = uri.find_proxy)
+        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
+
+        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
+        [proxy.hostname, proxy.port, user, password]
+      rescue URI::Error
+        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
+      end
     end
     private_constant :ImageURI
     extend ImageURI
@@ -128,17 +149,6 @@ module TerminalImage
         end
       end
 
-      def redirect_connection(uri, visited)
-        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
-          uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
-
-        host = uri.hostname.downcase
-        port = uri.port
-        raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
-
-        [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
-      end
-
       def receive(uri, file, http, reused:)
         http.get_image(uri.request_uri, reused: reused) do |response|
           raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
@@ -150,16 +160,6 @@ module TerminalImage
           write_body(response, file, http, expected_bytes)
           response.value unless redirect
         end
-      end
-
-      def proxy_arguments(uri)
-        return [nil] unless (proxy = uri.find_proxy)
-        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
-
-        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
-        [proxy.hostname, proxy.port, user, password]
-      rescue URI::Error
-        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
       end
 
       def write_body(response, file, http, expected_bytes)
