@@ -53,13 +53,13 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
-  describe '.ppm_dimensions' do
+  describe '.pnm_dimensions' do
     it 'reads a one-mebibyte comment in blocks and restores the input position' do
       source = StringIO.new("P6\n##{'x' * (1024 * 1024)}\n1 1\n255\n\xff\0\0".b)
       source.pos = 5
       allow(source).to receive(:read).and_call_original
 
-      expect(described_class.ppm_dimensions(source)).to eq([1, 1])
+      expect(described_class.pnm_dimensions(source)).to eq([1, 1])
       expect(source).to have_received(:read).at_most(257).times
       expect(source.pos).to eq(5)
     end
@@ -67,6 +67,7 @@ RSpec.describe TerminalImage::SixelEncoder do
     {
       'width' => ["P6\n", '1', "23# comment\n45 255\n"],
       'height' => ["P6\n123 ", '4', "5 255\n"],
+      'bitmap height delimiter' => ["P4\n123 ", '45', "\n"],
       'maximum value' => ["P6\n123 45 ", '2', "55\n"],
       'maximum value delimiter' => ["P6\n123 45 ", '255', "\n"],
       'LF comment terminator' => ["P6\n#", 'comment', "\n123 45 255\n"],
@@ -78,7 +79,7 @@ RSpec.describe TerminalImage::SixelEncoder do
         source = StringIO.new(prefix + padding + before_boundary + after_boundary)
         source.pos = 7
 
-        expect(described_class.ppm_dimensions(source)).to eq([123, 45])
+        expect(described_class.pnm_dimensions(source)).to eq([123, 45])
         expect(source.pos).to eq(7)
       end
     end
@@ -91,7 +92,7 @@ RSpec.describe TerminalImage::SixelEncoder do
         source = StringIO.new(header)
         source.pos = 2
 
-        expect(described_class.ppm_dimensions(source)).to be_nil
+        expect(described_class.pnm_dimensions(source)).to be_nil
         expect(source.pos).to eq(2)
       end
     end
@@ -107,6 +108,30 @@ RSpec.describe TerminalImage::SixelEncoder do
 
       expect(output).to include(%("1;1;#{dimensions.join(';')}))
     end
+  end
+
+  describe '.ppm_dimensions' do
+    it 'reports only binary PPM dimensions' do
+      expect(described_class.ppm_dimensions(StringIO.new("P6\n2 1\n255\n"))).to eq([2, 1])
+      expect(described_class.ppm_dimensions(StringIO.new("P5\n2 1\n255\n"))).to be_nil
+    end
+  end
+
+  it 'passes a sized 16-bit PGM to the converter without changing its raster' do
+    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+    image = "P5\n2 1\n1023\n".b + [1023, 512].pack('n*')
+    source = StringIO.new(image)
+    source.pos = 3
+
+    expect(described_class).to receive(:convert) do |input, command, _|
+      expect(input.read).to eq(image)
+      expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S', '-w', '1', '-h', '1'])
+      'preview'
+    end
+
+    expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to eq('preview')
+    expect(source.pos).to eq(3)
   end
 
   describe 'P6 previews' do
