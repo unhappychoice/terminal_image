@@ -29,7 +29,10 @@ RSpec.describe 'bounded previews' do
   end
 
   it 'limits a wide PNG to the requested columns' do
-    expect { TerminalImage.show(png(80, 20), size: [8, 20], sixel: false) }
+    source = png(80, 20)
+    source.pos = 4
+
+    expect { TerminalImage.show(source, size: [8, 20], sixel: false) }
       .to output("#{TerminalImage::AnsiEncoder.encode(png(8, 2))}\n").to_stdout
   end
 
@@ -122,6 +125,7 @@ RSpec.describe 'bounded previews' do
         end
 
         it 'encodes the original bytes with one dimension probe' do
+          source.pos = 4
           expect(FastImage).to receive(:size).with(source).once.and_call_original
 
           expect(TerminalImage.encode(source, size: size)).to eq(expected)
