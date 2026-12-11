@@ -106,6 +106,29 @@ RSpec.describe TerminalImage::SixelEncoder do
     expect(source.pos).to eq(3)
   end
 
+  it 'removes the normalized tempfile when the conversion deadline expires during a raster read' do
+    stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.5)
+    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+    source = StringIO.new("P6\n1 1\n65535\n".b)
+    source.pos = 3
+    allow(source).to receive(:read).with(4096).and_call_original
+    allow(source).to receive(:read).with(6) { sleep 5 }
+    normalized_path = nil
+    expect(Tempfile).to receive(:create).once.and_wrap_original do |create, &block|
+      create.call do |file|
+        normalized_path = file.path
+        block.call(file)
+      end
+    end
+    expect(Process).not_to receive(:spawn)
+
+    expect { TerminalImage.encode(source, sixel: true) }
+      .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+    expect(source).to have_received(:read).with(6)
+    expect(File.exist?(normalized_path)).to be(false)
+    expect(source.pos).to eq(3)
+  end
+
   [nil, [2, 1]].each do |size|
     context "with preview size #{size.inspect}" do
       let(:options) { size ? { sixel: true, size: size } : { sixel: true } }
@@ -113,6 +136,22 @@ RSpec.describe TerminalImage::SixelEncoder do
 
       before do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      end
+
+      it 'rejects an oversized 16-bit PPM from its header before normalizing' do
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+        prefix = "P6\n#"
+        dimensions = "\n20000 20000\n65535\n"
+        header = prefix + ('x' * (4096 - prefix.bytesize - dimensions.bytesize)) + dimensions
+        source = StringIO.new(header.b + "\xff\xff\0\0\0\0".b)
+        source.pos = 3
+        expect(source).to receive(:read).with(4096).exactly(size ? 2 : 1).times.and_call_original
+        expect(Tempfile).not_to receive(:create)
+        expect(Process).not_to receive(:spawn)
+
+        expect { TerminalImage.encode(source, **options) }
+          .to raise_error(TerminalImage::ImageTooLarge, /20000x20000/)
+        expect(source.pos).to eq(3)
       end
 
       it 'preserves the red and green regions of 8-bit and 16-bit binary PPM images' do

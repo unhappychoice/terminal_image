@@ -5,10 +5,13 @@ require 'strscan'
 require 'tempfile'
 require 'timeout'
 require 'terminal_image/preview_size'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
+    class DeadlineExceeded < Timeout::Error; end
+    private_constant :DeadlineExceeded
 
     class Backend
       def initialize(executable)
@@ -66,17 +69,23 @@ module TerminalImage
         file.rewind
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file) { |input| convert(input, command, destination) }
+        with_conversion_deadline { with_converter_input(file) { |input| convert(input, command, destination) } }
       ensure
         file.pos = position if position
       end
 
       private
 
+      def with_conversion_deadline(&)
+        Timeout.timeout(CONVERSION_TIMEOUT, DeadlineExceeded, &)
+      rescue DeadlineExceeded
+        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+      end
+
       def with_converter_input(file, &)
         header = PPMHeader.new(file)
         width, height, maximum = header.read
-        return normalize_ppm(file, header.raster_position, width, height, maximum, &) if maximum && maximum > 255
+        return normalize_ppm(file, header, width, height, maximum, &) if maximum && maximum > 255
 
         file.rewind
         with_file_input(file, &)
@@ -86,7 +95,7 @@ module TerminalImage
         input = IO.try_convert(file)
         return yield input if input
 
-        Tempfile.create do |buffer|
+        with_conversion_tempfile do |buffer|
           buffer.binmode
           IO.copy_stream(file, buffer)
           buffer.rewind
@@ -94,35 +103,17 @@ module TerminalImage
         end
       end
 
-      def normalize_ppm(file, raster_position, width, height, maximum)
-        file.pos = raster_position
-        Tempfile.create do |buffer|
-          buffer.binmode
-          buffer.write("P6\n#{width} #{height}\n255\n")
-          write_ppm_samples(file, buffer, width * height * 3, maximum)
-          buffer.rewind
+      def normalize_ppm(file, header, width, height, maximum)
+        RasterLimit.check(width, height)
+        file.pos = header.raster_position
+        with_conversion_tempfile do |buffer|
+          PPMNormalizer.write(file, buffer, width, height, maximum)
           yield buffer
         end
       end
 
-      def write_ppm_samples(file, buffer, remaining, maximum)
-        while remaining.positive?
-          count = [remaining, 8192].min
-          samples = file.read(count * 2)
-          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
-
-          buffer.write(scale_ppm_samples(samples, maximum))
-          remaining -= count
-        end
-      end
-
-      def scale_ppm_samples(samples, maximum)
-        half = maximum / 2
-        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
-      end
-
       def convert(file, command, destination)
-        Tempfile.create do |error|
+        with_conversion_tempfile do |error|
           result, status = run_converter(file, command, destination, error)
           unless status.success? && !result.nil?
             raise ConversionError,
@@ -135,20 +126,23 @@ module TerminalImage
 
       def run_converter(file, command, destination, error)
         IO.pipe(binmode: true) do |output, writer|
-          wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+          wait = nil
+          Thread.handle_interrupt(DeadlineExceeded => :never) do
+            wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+          end
           writer.close
-          read_conversion(output, destination, wait)
+          [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
         ensure
           terminate(wait) if wait&.alive?
         end
       end
 
-      def read_conversion(output, destination, wait)
-        Timeout.timeout(CONVERSION_TIMEOUT) do
-          [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+      def with_conversion_tempfile
+        Thread.handle_interrupt(DeadlineExceeded => :never) do
+          Tempfile.create do |file|
+            Thread.handle_interrupt(DeadlineExceeded => :immediate) { yield file }
+          end
         end
-      rescue Timeout::Error
-        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
       def terminate(wait)
@@ -169,6 +163,32 @@ module TerminalImage
         end
         ends_with_newline
       end
+    end
+
+    module PPMNormalizer
+      def self.write(file, buffer, width, height, maximum)
+        buffer.binmode
+        buffer.write("P6\n#{width} #{height}\n255\n")
+        write_samples(file, buffer, width * height * 3, maximum)
+        buffer.rewind
+      end
+
+      def self.write_samples(file, buffer, remaining, maximum)
+        while remaining.positive?
+          count = [remaining, 8192].min
+          samples = file.read(count * 2)
+          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
+
+          buffer.write(scale_samples(samples, maximum))
+          remaining -= count
+        end
+      end
+
+      def self.scale_samples(samples, maximum)
+        half = maximum / 2
+        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
+      end
+      private_class_method :write_samples, :scale_samples
     end
 
     class PPMHeader
@@ -239,6 +259,6 @@ module TerminalImage
         true
       end
     end
-    private_constant :PPMHeader
+    private_constant :PPMHeader, :PPMNormalizer
   end
 end
