@@ -202,7 +202,9 @@ RSpec.describe 'bounded previews' do
     end
 
     it 'fits an EXIF-rotated JPEG using its stored raster dimensions' do
-      allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([1, 1])
+      allow(IO.console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
+        buffer.replace([24, 80, 80, 24].pack('S4'))
+      end
 
       File.open('spec/files/orientation-6.jpg', 'rb') do |source|
         source.pos = 4
