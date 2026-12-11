@@ -76,7 +76,7 @@ module TerminalImage
       def with_converter_input(file, &)
         header = PPMHeader.new(file)
         width, height, maximum = header.read
-        return header.with_normalized_raster(width, height, maximum, &) if maximum && maximum > 255
+        return normalize_ppm(file, header.raster_position, width, height, maximum, &) if maximum && maximum > 255
 
         file.rewind
         with_file_input(file, &)
@@ -92,6 +92,33 @@ module TerminalImage
           buffer.rewind
           yield buffer
         end
+      end
+
+      def normalize_ppm(file, raster_position, width, height, maximum)
+        file.pos = raster_position
+        Tempfile.create do |buffer|
+          buffer.binmode
+          buffer.write("P6\n#{width} #{height}\n255\n")
+          write_ppm_samples(file, buffer, width * height * 3, maximum)
+          buffer.rewind
+          yield buffer
+        end
+      end
+
+      def write_ppm_samples(file, buffer, remaining, maximum)
+        while remaining.positive?
+          count = [remaining, 8192].min
+          samples = file.read(count * 2)
+          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
+
+          buffer.write(scale_ppm_samples(samples, maximum))
+          remaining -= count
+        end
+      end
+
+      def scale_ppm_samples(samples, maximum)
+        half = maximum / 2
+        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
 
       def convert(file, command, destination)
@@ -165,39 +192,12 @@ module TerminalImage
         [*dimensions, maximum]
       end
 
-      def with_normalized_raster(width, height, maximum)
-        @file.pos = raster_position
-        Tempfile.create do |buffer|
-          buffer.binmode
-          buffer.write("P6\n#{width} #{height}\n255\n")
-          write_ppm_samples(buffer, width * height * 3, maximum)
-          buffer.rewind
-          yield buffer
-        end
-      end
-
-      private
-
-      def write_ppm_samples(buffer, remaining, maximum)
-        while remaining.positive?
-          count = [remaining, 8192].min
-          samples = @file.read(count * 2)
-          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
-
-          buffer.write(scale_ppm_samples(samples, maximum))
-          remaining -= count
-        end
-      end
-
-      def scale_ppm_samples(samples, maximum)
-        half = maximum / 2
-        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
-      end
-
       def raster_position
         skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
         @file.pos - @buffer.rest_size
       end
+
+      private
 
       def number
         skip_separators
