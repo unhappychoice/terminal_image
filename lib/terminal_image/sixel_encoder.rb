@@ -88,6 +88,10 @@ module TerminalImage
           yield buffer
         end
       end
+    end
+
+    module PPMNormalization
+      private
 
       def normalize_ppm(file, header)
         width, height = header.dimensions
@@ -117,6 +121,9 @@ module TerminalImage
         samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
     end
+
+    private_constant :PPMNormalization
+    extend PPMNormalization
 
     module Conversion
       private
