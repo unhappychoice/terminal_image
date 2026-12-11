@@ -29,7 +29,10 @@ RSpec.describe 'bounded previews' do
   end
 
   it 'limits a wide PNG to the requested columns' do
-    expect { TerminalImage.show(png(80, 20), size: [8, 20], sixel: false) }
+    source = png(80, 20)
+    source.pos = 4
+
+    expect { TerminalImage.show(source, size: [8, 20], sixel: false) }
       .to output("#{TerminalImage::AnsiEncoder.encode(png(8, 2))}\n").to_stdout
   end
 
@@ -122,6 +125,7 @@ RSpec.describe 'bounded previews' do
         end
 
         it 'encodes the original bytes with one dimension probe' do
+          source.pos = 4
           expect(FastImage).to receive(:size).with(source).once.and_call_original
 
           expect(TerminalImage.encode(source, size: size)).to eq(expected)
@@ -215,21 +219,33 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
-    it 'fits an EXIF-rotated JPEG using its stored raster dimensions' do
-      allow(IO.console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
-        buffer.replace([24, 80, 80, 24].pack('S4'))
+    context 'with one pixel per cell' do
+      before do
+        allow(IO.console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
+          buffer.replace([24, 80, 80, 24].pack('S4'))
+        end
       end
 
-      File.open('spec/files/orientation-6.jpg', 'rb') do |source|
-        source.pos = 4
-        output = TerminalImage.encode(source, sixel: true, size: [2, 1])
+      it 'fits a JPEG without EXIF orientation' do
+        File.open('spec/files/orientation-none.jpg', 'rb') do |source|
+          output = TerminalImage.encode(source, sixel: true, size: [2, 1])
 
-        expect(TerminalImage.encode(source, sixel: true, size: [1, 3])).to match(/"1;1;1;1(?!\d)/)
-        expect(output).to match(/"1;1;2;1(?!\d)/)
-        expect(TerminalImage.encode(source, sixel: true, size: [3, 1])).to match(/"1;1;3;1(?!\d)/)
-        expect(source.pos).to eq(4)
-        expect { TerminalImage.show(source, sixel: true, size: [2, 1]) }.to output("#{output}\n").to_stdout
-        expect(source.pos).to eq(4)
+          expect(output).to match(/"1;1;2;1(?!\d)/)
+        end
+      end
+
+      it 'fits an EXIF-rotated JPEG using its stored raster dimensions' do
+        File.open('spec/files/orientation-6.jpg', 'rb') do |source|
+          source.pos = 4
+          output = TerminalImage.encode(source, sixel: true, size: [2, 1])
+
+          expect(TerminalImage.encode(source, sixel: true, size: [1, 3])).to match(/"1;1;1;1(?!\d)/)
+          expect(output).to match(/"1;1;2;1(?!\d)/)
+          expect(TerminalImage.encode(source, sixel: true, size: [3, 1])).to match(/"1;1;3;1(?!\d)/)
+          expect(source.pos).to eq(4)
+          expect { TerminalImage.show(source, sixel: true, size: [2, 1]) }.to output("#{output}\n").to_stdout
+          expect(source.pos).to eq(4)
+        end
       end
     end
 

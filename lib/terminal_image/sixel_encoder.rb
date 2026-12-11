@@ -46,6 +46,7 @@ module TerminalImage
       end
 
       def raster_dimensions(file)
+        file.rewind
         image = FastImage.new(file)
         dimensions = image.size
         # img2sixel renders JPEGs in stored raster order.
