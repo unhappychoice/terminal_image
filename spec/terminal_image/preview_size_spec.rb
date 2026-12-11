@@ -29,7 +29,10 @@ RSpec.describe 'bounded previews' do
   end
 
   it 'limits a wide PNG to the requested columns' do
-    expect { TerminalImage.show(png(80, 20), size: [8, 20], sixel: false) }
+    source = png(80, 20)
+    source.pos = 4
+
+    expect { TerminalImage.show(source, size: [8, 20], sixel: false) }
       .to output("#{TerminalImage::AnsiEncoder.encode(png(8, 2))}\n").to_stdout
   end
 
@@ -122,6 +125,7 @@ RSpec.describe 'bounded previews' do
         end
 
         it 'encodes the original bytes with one dimension probe' do
+          source.pos = 4
           expect(FastImage).to receive(:size).with(source).once.and_call_original
 
           expect(TerminalImage.encode(source, size: size)).to eq(expected)
@@ -176,6 +180,20 @@ RSpec.describe 'bounded previews' do
         end.not_to output.to_stdout
       end
 
+      it 'rejects truncated Adam7 scanlines before writing a resized Kitty preview' do
+        stream = ChunkyPNG::Image.new(120, 40).to_datastream(interlace: true)
+        data = stream.imagedata.byteslice(0...-1)
+        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+        source = StringIO.new(stream.to_blob)
+
+        expect { TerminalImage.encode(source, size: [3, 10]) }
+          .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+        expect do
+          expect { TerminalImage.show(source, size: [3, 10]) }
+            .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+        end.not_to output.to_stdout
+      end
+
       it 'rejects oversized parsed dimensions before fitting a preview' do
         stream = ChunkyPNG::Image.new(1, 1).to_datastream
         stream.header_chunk.width = stream.header_chunk.height = 8000
@@ -201,46 +219,75 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
-    it 'fits an EXIF-rotated JPEG using its stored raster dimensions' do
-      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+    context 'with one pixel per cell' do
+      before do
+        allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+      end
 
-      File.open('spec/files/orientation-6.jpg', 'rb') do |source|
-        source.pos = 4
-        output = TerminalImage.encode(source, sixel: true, size: [2, 1])
+      it 'fits a JPEG without EXIF orientation' do
+        File.open('spec/files/orientation-none.jpg', 'rb') do |source|
+          output = TerminalImage.encode(source, sixel: true, size: [2, 1])
 
-        expect(TerminalImage.encode(source, sixel: true, size: [1, 3])).to match(/"1;1;1;1(?!\d)/)
-        expect(output).to match(/"1;1;2;1(?!\d)/)
-        expect(TerminalImage.encode(source, sixel: true, size: [3, 1])).to match(/"1;1;3;1(?!\d)/)
-        expect(source.pos).to eq(4)
-        expect { TerminalImage.show(source, sixel: true, size: [2, 1]) }.to output("#{output}\n").to_stdout
-        expect(source.pos).to eq(4)
+          expect(output).to match(/"1;1;2;1(?!\d)/)
+        end
+      end
+
+      it 'fits an EXIF-rotated JPEG using its stored raster dimensions' do
+        File.open('spec/files/orientation-6.jpg', 'rb') do |source|
+          source.pos = 4
+          output = TerminalImage.encode(source, sixel: true, size: [2, 1])
+
+          expect(TerminalImage.encode(source, sixel: true, size: [1, 3])).to match(/"1;1;1;1(?!\d)/)
+          expect(output).to match(/"1;1;2;1(?!\d)/)
+          expect(TerminalImage.encode(source, sixel: true, size: [3, 1])).to match(/"1;1;3;1(?!\d)/)
+          expect(source.pos).to eq(4)
+          expect { TerminalImage.show(source, sixel: true, size: [2, 1]) }.to output("#{output}\n").to_stdout
+          expect(source.pos).to eq(4)
+        end
       end
     end
 
-    context 'with a binary PPM' do
-      let(:source) { StringIO.new("P6\n# Red image\n32 8\n255\n".b + ("\xff\0\0".b * 256)) }
+    {
+      'P1' => "0 " * 256,
+      'P2' => "255\n" + ("128 " * 256),
+      'P3' => "255\n" + ("255 0 0 " * 256),
+      'P4' => "\x00".b * 32,
+      'P5' => "255\n".b + ("\x80".b * 256),
+      'P6' => "255\n".b + ("\xff\0\0".b * 256)
+    }.each do |format, raster|
+      context "with a #{format} image" do
+        let(:source) { StringIO.new("#{format}\n# Image header\n32 8\n".b + raster) }
 
-      it 'encodes and shows a proportionally scaled preview' do
-        source.pos = 4
-        output = TerminalImage.encode(source, sixel: true, size: [1, 1])
+        it 'encodes and shows a proportionally scaled preview' do
+          source.pos = 4
+          output = TerminalImage.encode(source, sixel: true, size: [1, 1])
 
-        expect(output).to include('"1;1;8;2')
-        expect(source.pos).to eq(4)
-        expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{output}\n").to_stdout
-        expect(source.pos).to eq(4)
+          expect(output).to include('"1;1;8;2')
+          expect(source.pos).to eq(4)
+          expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{output}\n").to_stdout
+          expect(source.pos).to eq(4)
+        end
+
+        it 'encodes and shows the original dimensions when the image fits' do
+          original = TerminalImage.encode(source, sixel: true)
+
+          expect(original).to include('"1;1;32;8')
+          expect(TerminalImage.encode(source, sixel: true, size: [5, 2])).to eq(original)
+          expect { TerminalImage.show(source, sixel: true, size: [5, 2]) }.to output("#{original}\n").to_stdout
+        end
       end
+    end
 
-      it 'encodes and shows the original dimensions when the image fits' do
-        original = TerminalImage.encode(source, sixel: true)
+    ["P1\n0 8\n", "P2\n32 8\n", "P3\n32 8\n65536\n", "P4\n32x 8\n",
+     "P5\n32 8\n0\n", "P6\n0 8\n255\n"].each do |header|
+      %i[encode show].each do |method|
+        it "rejects #{header.inspect} before conversion in #{method}" do
+          source = StringIO.new(header)
 
-        expect(original).to include('"1;1;32;8')
-        expect(TerminalImage.encode(source, sixel: true, size: [5, 2])).to eq(original)
-        expect { TerminalImage.show(source, sixel: true, size: [5, 2]) }.to output("#{original}\n").to_stdout
-      end
-
-      it 'rejects an invalid PPM header' do
-        expect { TerminalImage.encode(StringIO.new("P6\n0 8\n255\n"), sixel: true, size: [1, 1]) }
-          .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+          expect(TerminalImage::SixelEncoder).not_to receive(:render)
+          expect { TerminalImage.public_send(method, source, sixel: true, size: [1, 1]) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end
       end
     end
 
