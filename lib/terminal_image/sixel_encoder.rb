@@ -9,6 +9,8 @@ require 'terminal_image/preview_size'
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
+    UNPROBED_HEADER = Object.new.freeze
+    private_constant :UNPROBED_HEADER
 
     class Backend
       def initialize(executable)
@@ -21,20 +23,21 @@ module TerminalImage
         bounds = PreviewSize.pixel_bounds(size)
         return unless bounds
 
-        dimensions = image_dimensions(file)
+        header = PNMHeader.read(file)
+        dimensions = header ? header.dimensions : image_dimensions(file)
         fitted = PreviewSize.fit(*dimensions, *bounds)
-        fitted == dimensions ? [file] : [file, fitted]
+        [file, (fitted unless fitted == dimensions), header]
       end
 
-      def encode(file, *dimensions) = SixelEncoder.render(file, @executable, nil, *dimensions)
+      def encode(file, *) = SixelEncoder.render(file, @executable, nil, *)
 
-      def show(file, output, *dimensions) = SixelEncoder.render(file, @executable, output, *dimensions)
+      def show(file, output, *) = SixelEncoder.render(file, @executable, output, *)
 
       private
 
       def image_dimensions(file)
         position = file.pos
-        width, height = SixelEncoder.pnm_dimensions(file) || raster_dimensions(file)
+        width, height = raster_dimensions(file)
         return [width, height] if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
@@ -53,30 +56,24 @@ module TerminalImage
     end
 
     class << self
-      def pnm_dimensions(file)
-        position = file.pos
-        file.rewind
-        PNMHeader.new(file).read&.first(2)
-      ensure
-        file.pos = position
-      end
+      def pnm_dimensions(file) = PNMHeader.read(file)&.dimensions
 
-      def render(file, executable, destination, dimensions = nil)
+      def ppm_dimensions(file) = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC)&.dimensions
+
+      def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
-        file.rewind
+        header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file) { |input| convert(input, command, destination) }
+        with_converter_input(file, header) { |input| convert(input, command, destination) }
       ensure
         file.pos = position if position
       end
 
       private
 
-      def with_converter_input(file, &)
-        header = PNMHeader.new(file)
-        width, height, maximum = header.read(PNMHeader::BINARY_PPM_MAGIC)
-        return normalize_ppm(file, header.raster_position, width, height, maximum, &) if maximum && maximum > 255
+      def with_converter_input(file, header, &)
+        return normalize_ppm(file, header, &) if header&.raster_position && header.maximum > 255
 
         file.rewind
         with_file_input(file, &)
@@ -94,12 +91,13 @@ module TerminalImage
         end
       end
 
-      def normalize_ppm(file, raster_position, width, height, maximum)
-        file.pos = raster_position
+      def normalize_ppm(file, header)
+        width, height = header.dimensions
+        file.pos = header.raster_position
         Tempfile.create do |buffer|
           buffer.binmode
           buffer.write("P6\n#{width} #{height}\n255\n")
-          write_ppm_samples(file, buffer, width * height * 3, maximum)
+          write_ppm_samples(file, buffer, width * height * 3, header.maximum)
           buffer.rewind
           yield buffer
         end
@@ -174,11 +172,11 @@ module TerminalImage
         ends_with_newline
       end
     end
-
     private_constant :Conversion
     extend Conversion
 
     class PNMHeader
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position)
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
@@ -186,32 +184,39 @@ module TerminalImage
       TOKEN_END = /[ \t\r\n\v\f#]/
       MAX_DIMENSION = (2**31) - 1
 
+      def self.read(file, magic = MAGIC)
+        position = file.pos
+        file.rewind
+        new(file).read(magic)
+      ensure
+        file.pos = position
+      end
+
       def initialize(file)
         @file = file
         @buffer = StringScanner.new(''.b)
       end
 
-      def read(magic = MAGIC)
+      def read(magic)
         return unless buffered? && @buffer.scan(magic)
 
-        bitmap = %w[1 4].include?(@buffer[1])
-
+        format = @buffer[1]
         dimensions = Array.new(2) { number }
         return unless dimensions.all?
-        return dimensions if bitmap
+        return Metadata.new(dimensions) if %w[1 4].include?(format)
 
         maximum = number
         return unless (1..65_535).cover?(maximum)
 
-        [*dimensions, maximum]
+        Metadata.new(dimensions, maximum, (raster_position if format == '6'))
       end
+
+      private
 
       def raster_position
         skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
         @file.pos - @buffer.rest_size
       end
-
-      private
 
       def number
         skip_separators

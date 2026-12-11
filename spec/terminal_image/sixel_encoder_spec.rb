@@ -98,13 +98,75 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
-  it 'reports a truncated 16-bit PPM raster and restores the input position' do
-    source = StringIO.new("P6\n1 1\n65535\n\xff\xff\0\0".b)
+  describe '.ppm_dimensions' do
+    it 'reports only binary PPM dimensions' do
+      expect(described_class.ppm_dimensions(StringIO.new("P6\n2 1\n255\n"))).to eq([2, 1])
+      expect(described_class.ppm_dimensions(StringIO.new("P5\n2 1\n255\n"))).to be_nil
+    end
+  end
+
+  it 'passes a sized 16-bit PGM to the converter without changing its raster' do
+    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+    image = "P5\n2 1\n1023\n".b + [1023, 512].pack('n*')
+    source = StringIO.new(image)
     source.pos = 3
 
-    expect { TerminalImage.encode(source, sixel: true) }
-      .to raise_error(TerminalImage::ConversionError, 'Truncated 16-bit PPM raster')
+    expect(described_class).to receive(:convert) do |input, command, _|
+      expect(input.read).to eq(image)
+      expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S', '-w', '1', '-h', '1'])
+      'preview'
+    end
+
+    expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to eq('preview')
     expect(source.pos).to eq(3)
+  end
+
+  describe 'P6 previews' do
+    before do
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+    end
+
+    [nil, [2, 1]].product(%i[encode show]).each do |size, method|
+      [255, 1023].each do |maximum|
+        it "scans the header once for #{method} with size #{size.inspect} and maximum #{maximum}" do
+          separator = maximum == 255 ? "\n" : "# maximum\n"
+          header = "P6\n##{'x' * (1024 * 1024)}\n1 1\n#{maximum}#{separator}"
+          raster = maximum == 255 ? "\xff\x80\0".b : [1023, 512, 0].pack('n*')
+          source = StringIO.new(header.b + raster)
+          expected_input = maximum == 255 ? header.b + raster : "P6\n1 1\n255\n\xff\x80\0".b
+          source.pos = 5
+          header_reads = 0
+          allow(source).to receive(:read).and_wrap_original do |read, *args|
+            header_reads += 1 if source.pos.zero? && args.first == 4096
+            read.call(*args)
+          end
+          expect(described_class).to receive(:convert) do |input, command, destination|
+            expect(input.read).to eq(expected_input)
+            expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S'])
+            destination ? destination.puts('preview') : 'preview'
+          end
+
+          if method == :show
+            expect { TerminalImage.show(source, sixel: true, size: size) }.to output("preview\n").to_stdout
+          else
+            expect(TerminalImage.encode(source, sixel: true, size: size)).to eq('preview')
+          end
+          expect(header_reads).to eq(1)
+          expect(source.pos).to eq(5)
+        end
+      end
+
+      it "reports a truncated raster for #{method} with size #{size.inspect} and restores the input position" do
+        source = StringIO.new("P6\n1 1\n65535\n\xff\xff\0\0".b)
+        source.pos = 3
+
+        expect { TerminalImage.public_send(method, source, sixel: true, size: size) }
+          .to raise_error(TerminalImage::ConversionError, 'Truncated 16-bit PPM raster')
+        expect(source.pos).to eq(3)
+      end
+    end
   end
 
   [nil, [2, 1]].each do |size|

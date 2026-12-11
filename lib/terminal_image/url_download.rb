@@ -57,7 +57,6 @@ module TerminalImage
         @socket.download_deadline = @download_deadline
       end
     end
-    private_constant :HTTP, :MAX_TIMEOUT
 
     module ImageURI
       private
@@ -79,7 +78,7 @@ module TerminalImage
         raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
     end
-    private_constant :ImageURI
+    private_constant :MAX_TIMEOUT, :HTTP, :ImageURI
     extend ImageURI
 
     class << self
