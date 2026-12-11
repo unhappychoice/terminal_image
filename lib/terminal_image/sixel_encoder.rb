@@ -24,16 +24,26 @@ module TerminalImage
         bounds = PreviewSize.pixel_bounds(size)
         return unless bounds
 
-        dimensions = image_dimensions(file)
-        fitted = PreviewSize.fit(*dimensions, *bounds)
-        fitted == dimensions ? [file] : [file, fitted]
+        [file, bounds]
       end
 
-      def encode(file, *dimensions) = SixelEncoder.render(file, @executable, nil, *dimensions)
+      def encode(file, bounds = nil)
+        SixelEncoder.render(file, @executable, nil) { fitted_dimensions(file, bounds) }
+      end
 
-      def show(file, output, *dimensions) = SixelEncoder.render(file, @executable, output, *dimensions)
+      def show(file, output, bounds = nil)
+        SixelEncoder.render(file, @executable, output) { fitted_dimensions(file, bounds) }
+      end
 
       private
+
+      def fitted_dimensions(file, bounds)
+        return unless bounds
+
+        dimensions = image_dimensions(file)
+        fitted = PreviewSize.fit(*dimensions, *bounds)
+        fitted unless fitted == dimensions
+      end
 
       def image_dimensions(file)
         position = file.pos
@@ -56,20 +66,17 @@ module TerminalImage
     end
 
     class << self
-      def ppm_dimensions(file)
-        position = file.pos
-        file.rewind
-        PPMHeader.new(file).read&.first(2)
-      ensure
-        file.pos = position
-      end
+      def ppm_dimensions(file) = PPMHeader.dimensions(file)
 
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
-        file.rewind
-        command = [[executable, 'img2sixel'], '-S']
-        command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_conversion_deadline { with_converter_input(file) { |input| convert(input, command, destination) } }
+        with_conversion_deadline do
+          dimensions = yield if block_given?
+          file.rewind
+          command = [[executable, 'img2sixel'], '-S']
+          command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
+          with_converter_input(file) { |input| convert(input, command, destination) }
+        end
       ensure
         file.pos = position if position
       end
@@ -196,6 +203,14 @@ module TerminalImage
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
       MAX_DIMENSION = (2**31) - 1
+
+      def self.dimensions(file)
+        position = file.pos
+        file.rewind
+        new(file).read&.first(2)
+      ensure
+        file.pos = position
+      end
 
       def initialize(file)
         @file = file
