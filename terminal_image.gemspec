@@ -33,4 +33,5 @@ Gem::Specification.new do |spec|
   spec.add_dependency 'chunky_png', '~> 1.4'
   spec.add_dependency 'fastimage'
   spec.add_dependency 'net-http', '~> 0.10.0'
+  spec.add_dependency 'uri', '>= 0.12.0'
 end

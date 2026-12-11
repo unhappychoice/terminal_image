@@ -6,6 +6,7 @@ PATH
       chunky_png (~> 1.4)
       fastimage
       net-http (~> 0.10.0)
+      uri (>= 0.12.0)
 
 GEM
   remote: https://rubygems.org/

@@ -8,4 +8,13 @@ RSpec.describe 'Gem metadata' do
       'https://github.com/unhappychoice/terminal_image/blob/master/CHANGELOG.md'
     )
   end
+
+  it 'requires a URI version that can decode proxy credentials' do
+    gemspec = Gem::Specification.load(File.expand_path('../terminal_image.gemspec', __dir__))
+    uri = gemspec.runtime_dependencies.find { |dependency| dependency.name == 'uri' }
+
+    expect(uri).not_to be_nil
+    expect(uri.requirement).not_to be_satisfied_by(Gem::Version.new('0.11.1'))
+    expect(uri.requirement).to be_satisfied_by(Gem::Version.new('0.12.0'))
+  end
 end
