@@ -31,6 +31,6 @@ Gem::Specification.new do |spec|
 
   spec.add_dependency 'base64', '~> 0.3'
   spec.add_dependency 'chunky_png', '~> 1.4'
-  spec.add_dependency 'fastimage'
+  spec.add_dependency 'fastimage', '>= 2.0.0'
   spec.add_dependency 'net-http', '~> 0.10.0'
 end
