@@ -180,6 +180,20 @@ RSpec.describe 'bounded previews' do
         end.not_to output.to_stdout
       end
 
+      it 'rejects truncated Adam7 scanlines before writing a resized Kitty preview' do
+        stream = ChunkyPNG::Image.new(120, 40).to_datastream(interlace: true)
+        data = stream.imagedata.byteslice(0...-1)
+        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+        source = StringIO.new(stream.to_blob)
+
+        expect { TerminalImage.encode(source, size: [3, 10]) }
+          .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+        expect do
+          expect { TerminalImage.show(source, size: [3, 10]) }
+            .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+        end.not_to output.to_stdout
+      end
+
       it 'rejects oversized parsed dimensions before fitting a preview' do
         stream = ChunkyPNG::Image.new(1, 1).to_datastream
         stream.header_chunk.width = stream.header_chunk.height = 8000
@@ -207,7 +221,9 @@ RSpec.describe 'bounded previews' do
 
     context 'with one pixel per cell' do
       before do
-        allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+        allow(IO.console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
+          buffer.replace([24, 80, 80, 24].pack('S4'))
+        end
       end
 
       it 'fits a JPEG without EXIF orientation' do

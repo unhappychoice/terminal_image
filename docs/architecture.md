@@ -64,12 +64,12 @@ written bytes to stdout.
 
 ANSI PNG decoding and Kitty PNG resizing both use
 [`BoundedPngDatastream`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/bounded_png_datastream.rb) to
-limit inflated scanline data. For resized non-interlaced and Adam7 PNGs,
-`PreviewSize.resize_png` uses
-[`PngDownsampler`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_downsampler.rb) to sample scanlines
-into an output-sized raster. ANSI decodes a PNG that already fits directly
-with ChunkyPNG, except when a 16-bit grayscale or truecolor transparency key
-requires the scanline decoder to compare the original samples.
+limit inflated scanline data.
+[`PngDownsampler`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_downsampler.rb)
+decodes supported non-interlaced and Adam7 PNGs scanline by scanline, including
+ANSI previews that already fit. It samples scanlines into an output-sized
+raster when resizing. For PNGs with a 16-bit grayscale or truecolor
+transparency key, it compares the original 16-bit samples.
 
 ## Where to look for tests
 
