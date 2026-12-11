@@ -229,6 +229,19 @@ RSpec.describe 'ANSI PNG downsampling' do
     grayscale: [ChunkyPNG::COLOR_GRAYSCALE, [0x1200], [0x1201], [18, 18, 18]],
     RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
   }.each do |format, (mode, key, opaque, rgb)|
+    it "preserves the full 16-bit #{format} transparency key in an unscaled Adam7 PNG" do
+      source = ChunkyPNG::Image.new(2, 1, ChunkyPNG::Color::BLACK)
+      stream = source.to_datastream(color_mode: mode, interlace: true)
+      stream.header_chunk.depth = 16
+      stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
+      scanlines = [key, opaque].map { |samples| "\x00".b + samples.pack('n*') }.join
+      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(scanlines)
+
+      expect(ChunkyPNG::Image).not_to receive(:from_datastream)
+      expect(encoder.encode(StringIO.new(stream.to_blob), width: 2))
+        .to eq("\e[49m \e[38;2;#{rgb.join(';')}m▀\e[0m")
+    end
+
     [[4, '  ▀▀'], [2, ' ▀']].each do |width, glyphs|
       it "matches the full 16-bit #{format} transparency key at preview width #{width}" do
         expected = "\e[49m" + glyphs.sub('▀', "\e[38;2;#{rgb.join(';')}m▀") + "\e[0m"
