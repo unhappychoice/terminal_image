@@ -212,7 +212,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(inflater).to be_closed
     end
 
-    it 'uses ChunkyPNG for an unscaled packed Adam7 PNG split across IDAT chunks' do
+    it 'uses the scanline decoder for an unscaled packed Adam7 PNG split across IDAT chunks' do
       image = ChunkyPNG::Image.new(5, 3, [red, blue, red, blue, red] * 3)
       options = { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 1 }
       stream = image.to_datastream(**options, interlace: true)
@@ -220,7 +220,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         ChunkyPNG::Chunk::ImageData.new('IDAT', bytes.pack('C*'))
       end
 
-      expect(ChunkyPNG::Image).to receive(:from_datastream).once.and_call_original
+      expect(ChunkyPNG::Image).not_to receive(:from_datastream)
 
       expected = [
         described_class.send(:encode_line, image.row(0), image.row(1)),
