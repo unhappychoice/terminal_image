@@ -120,6 +120,7 @@ module TerminalImage
       end
 
       def png_source(file, width, height)
+        file.rewind if file.respond_to?(:rewind)
         type = FastImage.type(file)
         return file if type == :png
 

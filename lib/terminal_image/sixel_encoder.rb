@@ -25,7 +25,7 @@ module TerminalImage
         bounds = PreviewSize.pixel_bounds(size)
         return unless bounds
 
-        header = PPMHeader.read(file)
+        header = PNMHeader.read(file)
         dimensions = header ? header.dimensions : image_dimensions(file)
         fitted = PreviewSize.fit(*dimensions, *bounds)
         [file, (fitted unless fitted == dimensions), header]
@@ -48,6 +48,7 @@ module TerminalImage
       end
 
       def raster_dimensions(file)
+        file.rewind
         image = FastImage.new(file)
         dimensions = image.size
         # img2sixel renders JPEGs in stored raster order.
@@ -58,12 +59,14 @@ module TerminalImage
     end
 
     class << self
-      def ppm_dimensions(file) = PPMHeader.read(file)&.dimensions
+      def pnm_dimensions(file) = PNMHeader.read(file)&.dimensions
+
+      def ppm_dimensions(file) = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC)&.dimensions
 
       def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
         check_png_raster(file)
-        header = PPMHeader.read(file) if header.equal?(UNPROBED_HEADER)
+        header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
         with_converter_input(file, header) { |input| convert(input, command, destination) }
@@ -83,7 +86,7 @@ module TerminalImage
       end
 
       def with_converter_input(file, header, &)
-        return normalize_ppm(file, header, &) if header && header.maximum > 255
+        return normalize_ppm(file, header, &) if header&.raster_position && header.maximum > 255
 
         file.rewind
         with_file_input(file, &)
@@ -100,6 +103,10 @@ module TerminalImage
           yield buffer
         end
       end
+    end
+
+    module PPMNormalization
+      private
 
       def normalize_ppm(file, header)
         width, height = header.dimensions
@@ -129,6 +136,9 @@ module TerminalImage
         samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
     end
+
+    private_constant :PPMNormalization
+    extend PPMNormalization
 
     module Conversion
       private
@@ -185,17 +195,19 @@ module TerminalImage
     private_constant :Conversion
     extend Conversion
 
-    class PPMHeader
+    class PNMHeader
       Metadata = Struct.new(:dimensions, :maximum, :raster_position)
+      MAGIC = /P([1-6])[ \t\r\n\v\f]/
+      BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
       MAX_DIMENSION = (2**31) - 1
 
-      def self.read(file)
+      def self.read(file, magic = MAGIC)
         position = file.pos
         file.rewind
-        new(file).read
+        new(file).read(magic)
       ensure
         file.pos = position
       end
@@ -205,14 +217,18 @@ module TerminalImage
         @buffer = StringScanner.new(''.b)
       end
 
-      def read
-        return unless buffered? && @buffer.skip(/P6[ \t\r\n\v\f]/)
+      def read(magic)
+        return unless buffered? && @buffer.scan(magic)
 
+        format = @buffer[1]
         dimensions = Array.new(2) { number }
-        maximum = number if dimensions.all?
+        return unless dimensions.all?
+        return Metadata.new(dimensions) if %w[1 4].include?(format)
+
+        maximum = number
         return unless (1..65_535).cover?(maximum)
 
-        Metadata.new(dimensions, maximum, raster_position)
+        Metadata.new(dimensions, maximum, (raster_position if format == '6'))
       end
 
       private
@@ -262,6 +278,6 @@ module TerminalImage
         true
       end
     end
-    private_constant :PPMHeader
+    private_constant :PNMHeader
   end
 end

@@ -6,14 +6,24 @@ of the command-line executable, see the [README](https://github.com/unhappychoic
 ## Command line
 
 ```text
-terminal_image [options] PATH_OR_URL
+terminal_image [options] PATH_OR_URL [PATH_OR_URL ...]
 ```
 
-Pass exactly one local file path or HTTP(S) URL. Use `-h` or `--help` to print
+Pass one or more local file paths or trusted HTTP(S) URLs. Use `-h` or `--help` to print
 usage. If a local path starts with a hyphen, place `--` before it to end option
-parsing. The command selects the renderer automatically, writes the preview to
-stdout, and reports errors on stderr with exit status 1. Pass `--size COLSxROWS`
-to fit the preview within the specified dimensions.
+parsing. The command selects the renderer automatically and writes previews to
+stdout. Pass `--size COLSxROWS` to fit each preview within the specified dimensions.
+
+```sh
+terminal_image --size 40x12 screenshots/*.png
+terminal_image --size 40x12 screenshot.png https://example.com/reference.png
+```
+
+With multiple inputs, the command processes them in argument order and prints a
+source label for each input, with a blank line between entries. URL labels omit
+credentials, query strings, and fragments. With one input, the preview has no
+label. The command reports failed inputs on stderr, continues with the rest of
+the batch, and exits with status 1 if any input failed.
 
 ## Ruby API
 

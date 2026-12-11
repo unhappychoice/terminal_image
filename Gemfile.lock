@@ -4,8 +4,9 @@ PATH
     terminal_image (1.1.0)
       base64 (~> 0.3)
       chunky_png (~> 1.4)
-      fastimage
+      fastimage (>= 2.0.0)
       net-http (~> 0.10.0)
+      uri (>= 0.12.0)
 
 GEM
   remote: https://rubygems.org/

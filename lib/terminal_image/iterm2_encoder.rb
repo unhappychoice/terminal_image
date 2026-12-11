@@ -33,6 +33,7 @@ module TerminalImage
       end
 
       def image_dimensions(file)
+        file.rewind if file.respond_to?(:rewind)
         width, height = FastImage.size(file)
         return [width, height] if width&.positive? && height&.positive?
 
