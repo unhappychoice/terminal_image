@@ -28,26 +28,26 @@ module TerminalImage
       end
 
       def encode(file, bounds = nil)
-        SixelEncoder.render(file, @executable, nil) { fitted_dimensions(file, bounds) }
+        SixelEncoder.render(file, @executable, nil) { |header| fitted_dimensions(file, bounds, header) }
       end
 
       def show(file, output, bounds = nil)
-        SixelEncoder.render(file, @executable, output) { fitted_dimensions(file, bounds) }
+        SixelEncoder.render(file, @executable, output) { |header| fitted_dimensions(file, bounds, header) }
       end
 
       private
 
-      def fitted_dimensions(file, bounds)
+      def fitted_dimensions(file, bounds, header)
         return unless bounds
 
-        dimensions = image_dimensions(file)
+        dimensions = header ? header.dimensions : image_dimensions(file)
         fitted = PreviewSize.fit(*dimensions, *bounds)
         fitted unless fitted == dimensions
       end
 
       def image_dimensions(file)
         position = file.pos
-        width, height = SixelEncoder.ppm_dimensions(file) || raster_dimensions(file)
+        width, height = raster_dimensions(file)
         return [width, height] if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
@@ -66,16 +66,16 @@ module TerminalImage
     end
 
     class << self
-      def ppm_dimensions(file) = PPMHeader.dimensions(file)
+      def ppm_dimensions(file) = PPMHeader.read(file)&.dimensions
 
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         with_conversion_deadline do
-          dimensions = yield if block_given?
-          file.rewind
+          header = PPMHeader.read(file)
+          dimensions = yield(header) if block_given?
           command = [[executable, 'img2sixel'], '-S']
           command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-          with_converter_input(file) { |input| convert(input, command, destination) }
+          with_converter_input(file, header) { |input| convert(input, command, destination) }
         end
       ensure
         file.pos = position if position
@@ -89,10 +89,8 @@ module TerminalImage
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def with_converter_input(file, &)
-        header = PPMHeader.new(file)
-        width, height, maximum = header.read
-        return normalize_ppm(file, header, width, height, maximum, &) if maximum && maximum > 255
+      def with_converter_input(file, header, &)
+        return normalize_ppm(file, header, &) if header && header.maximum > 255
 
         file.rewind
         with_file_input(file, &)
@@ -110,14 +108,27 @@ module TerminalImage
         end
       end
 
-      def normalize_ppm(file, header, width, height, maximum)
+      def normalize_ppm(file, header)
+        width, height = header.dimensions
         RasterLimit.check(width, height)
         file.pos = header.raster_position
         with_conversion_tempfile do |buffer|
-          PPMNormalizer.write(file, buffer, width, height, maximum)
+          PPMNormalizer.write(file, buffer, width, height, header.maximum)
           yield buffer
         end
       end
+
+      def with_conversion_tempfile
+        Thread.handle_interrupt(DeadlineExceeded => :never) do
+          Tempfile.create do |file|
+            Thread.handle_interrupt(DeadlineExceeded => :immediate) { yield file }
+          end
+        end
+      end
+    end
+
+    module Conversion
+      private
 
       def convert(file, command, destination)
         with_conversion_tempfile do |error|
@@ -144,14 +155,6 @@ module TerminalImage
         end
       end
 
-      def with_conversion_tempfile
-        Thread.handle_interrupt(DeadlineExceeded => :never) do
-          Tempfile.create do |file|
-            Thread.handle_interrupt(DeadlineExceeded => :immediate) { yield file }
-          end
-        end
-      end
-
       def terminate(wait)
         Process.kill('KILL', wait.pid)
       rescue Errno::ESRCH
@@ -171,6 +174,8 @@ module TerminalImage
         ends_with_newline
       end
     end
+    private_constant :Conversion
+    extend Conversion
 
     module PPMNormalizer
       def self.write(file, buffer, width, height, maximum)
@@ -199,15 +204,16 @@ module TerminalImage
     end
 
     class PPMHeader
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position)
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
       MAX_DIMENSION = (2**31) - 1
 
-      def self.dimensions(file)
+      def self.read(file)
         position = file.pos
         file.rewind
-        new(file).read&.first(2)
+        new(file).read
       ensure
         file.pos = position
       end
@@ -224,15 +230,15 @@ module TerminalImage
         maximum = number if dimensions.all?
         return unless (1..65_535).cover?(maximum)
 
-        [*dimensions, maximum]
+        Metadata.new(dimensions, maximum, raster_position)
       end
+
+      private
 
       def raster_position
         skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
         @file.pos - @buffer.rest_size
       end
-
-      private
 
       def number
         skip_separators
