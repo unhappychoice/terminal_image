@@ -20,6 +20,24 @@ RSpec.describe TerminalImage::SixelEncoder do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
     end
 
+    it 'closes a Sixel string when the timeout interrupts its first write' do
+      File.write(@converter, <<~RUBY)
+        #!#{RbConfig.ruby}
+        STDOUT.syswrite("\\ePq")
+      RUBY
+      File.chmod(0o755, @converter)
+
+      destination = StringIO.new
+      allow(destination).to receive(:write).and_wrap_original do |write, chunk|
+        write.call(chunk).tap { Thread.current.raise(Timeout::Error) if chunk == "\ePq" }
+      end
+
+      expect do
+        described_class.render(StringIO.new('image'), @converter, destination)
+      end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+      expect(destination.string).to eq("\ePq\e\\")
+    end
+
     {
       'before writing output' => ['', ''],
       'after writing partial text' => ["STDOUT.syswrite('partial')", 'partial'],

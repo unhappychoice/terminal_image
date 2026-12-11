@@ -50,7 +50,7 @@ module TerminalImage
       @stream.each_scanline do |_, source, source_offset, line_size, y|
         scanline ||= PngScanline.new(line_size, @pixel_size)
         @pixel_decoder ||= PngPixelDecoder.new(@stream, @pixel_size)
-        scanline.decode(source, source_offset, y) do |buffer, offset|
+        scanline.decode(source, source_offset, y, true) do |buffer, offset|
           pixels.concat(@pixel_decoder.decode_full_row(buffer, offset, line_size))
         end
       end

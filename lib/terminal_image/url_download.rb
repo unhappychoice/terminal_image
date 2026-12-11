@@ -133,10 +133,9 @@ module TerminalImage
           uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
 
         host = uri.hostname.downcase
-        port = uri.port
-        raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
+        raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, uri.port, uri.request_uri])
 
-        [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
+        [host, uri.port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
       end
 
       def receive(uri, file, http, reused:)

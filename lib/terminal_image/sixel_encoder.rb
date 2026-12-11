@@ -149,7 +149,7 @@ module TerminalImage
       end
 
       def read_conversion(output, stream, wait)
-        Timeout.timeout(CONVERSION_TIMEOUT) do
+        Timeout.timeout(CONVERSION_TIMEOUT, Timeout::Error) do
           [stream ? stream.copy_from(output) : (output.read unless output.eof?), wait.value]
         end
       rescue Timeout::Error
@@ -184,8 +184,11 @@ module TerminalImage
       end
 
       def write(chunk)
-        @destination.write(chunk)
-        track_sequence(chunk)
+        # Record the framing before delivering a timeout raised during the write.
+        Thread.handle_interrupt(Timeout::Error => :never) do
+          @destination.write(chunk)
+          track_sequence(chunk)
+        end
         @destination.flush
       end
 
