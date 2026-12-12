@@ -8,7 +8,6 @@ require 'terminal_image/png_converter'
 require 'terminal_image/png_preview_decoder'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
-require 'terminal_image/renderer'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -36,7 +35,6 @@ module TerminalImage
       end
 
       def each_row(file, width: terminal_width, height: nil)
-        RasterLimit.check(*png_dimensions(file))
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
         image = decode(stream, width, height)
@@ -59,11 +57,6 @@ module TerminalImage
         PngPreviewDecoder.decode(stream, *fitted)
       end
 
-      def png_dimensions(file)
-        file.rewind
-        file.read(24).to_s.b.unpack('@16N2').map(&:to_i)
-      end
-
       def console_width
         IO.console&.winsize&.last
       rescue SystemCallError
@@ -71,25 +64,31 @@ module TerminalImage
       end
 
       def encode_line(top, bottom)
-        active_fg = nil
-        active_bg = :unknown
-        top.each_index.with_object(+'') do |x, output|
-          fg, bg, glyph = cell_attributes(top[x], bottom[x])
+        active_fg = active_bg = :unknown
+        output = +''
+        each_cell(top, bottom) do |fg, bg, glyph|
           output << color_sequence(38, fg) if fg && fg != active_fg
           output << (bg ? color_sequence(48, bg) : DEFAULT_BACKGROUND) if bg != active_bg
           active_fg = fg || active_fg
           active_bg = bg
           output << glyph
-        end << RESET
+        end
+        output << RESET
       end
 
-      def cell_attributes(top, bottom)
-        top = visible_rgb(top)
-        bottom = visible_rgb(bottom)
-        return [top, bottom, UPPER_HALF_BLOCK] if top
-        return [bottom, nil, LOWER_HALF_BLOCK] if bottom
+      def each_cell(top, bottom)
+        top.each_index do |x|
+          upper = visible_rgb(top[x])
+          lower = visible_rgb(bottom[x])
+          yield upper || lower, upper && lower, cell_glyph(upper, lower)
+        end
+      end
 
-        [nil, nil, ' ']
+      def cell_glyph(upper, lower)
+        return UPPER_HALF_BLOCK if upper
+        return LOWER_HALF_BLOCK if lower
+
+        ' '
       end
 
       def visible_rgb(color)
@@ -132,37 +131,11 @@ module TerminalImage
       end
 
       def png_source(file, width, height)
+        file.rewind if file.respond_to?(:rewind)
         type = FastImage.type(file)
         return file if type == :png
 
-        validate_raster(file, type)
-        command, executable = image_magick_command
-        raise UnsupportedFormat, unsupported_format_message(type) unless command
-
-        PngConverter.convert(file, type: type, command: command, executable: executable, bounds: [width, height])
-      end
-
-      def validate_raster(file, type)
-        unless PngConverter::DECODERS.key?(type)
-          raise UnsupportedFormat, 'The ANSI fallback supports only PNG, JPEG, GIF, and WebP images'
-        end
-
-        width, height = FastImage.size(file)
-        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
-
-        RasterLimit.check(width, height)
-      end
-
-      def image_magick_command
-        PngConverter::COMMANDS.each do |name|
-          executable = Renderer.which(name) { |candidate| PngConverter.validated_image_magick?(name, candidate) }
-          return [name, executable] if executable
-        end
-        nil
-      end
-
-      def unsupported_format_message(type)
-        "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
+        PngConverter.prepare(file, type: type, bounds: [width, height])
       end
     end
   end

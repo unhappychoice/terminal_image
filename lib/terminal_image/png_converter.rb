@@ -1,9 +1,12 @@
 # frozen_string_literal: true
 
+require 'fastimage'
 require 'open3'
 require 'stringio'
 require 'timeout'
 require 'terminal_image/image_magick_policy'
+require 'terminal_image/raster_limit'
+require 'terminal_image/renderer'
 
 module TerminalImage
   class ImageMagickValidation
@@ -83,9 +86,9 @@ module TerminalImage
   private_constant :ImageMagickValidation
 
   # Converts images to PNG with the ImageMagick CLI, reading the first frame only.
-  module PngConverter
+  module PngConverter # rubocop:disable Metrics/ModuleLength
     COMMANDS = %w[magick convert].freeze
-    DECODERS = { jpeg: 'jpeg', gif: 'gif', webp: 'webp' }.freeze
+    DECODERS = { jpeg: 'JPEG', gif: 'GIF', webp: 'WebP' }.freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
     GIF_HEADER_SIZE = 13
     GIF_GLOBAL_COLOR_TABLE = 0x80
@@ -96,8 +99,40 @@ module TerminalImage
     @validations = ImageMagickValidation.new
 
     class << self
-      def convert(file, type:, command:, bounds:, executable: command)
-        args = conversion_args(file, executable, DECODERS.fetch(type), bounds)
+      def prepare(file, type:, bounds:)
+        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }
+        validate_raster(file)
+        unavailable = "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
+        command, executable = image_magick_command || raise(UnsupportedFormat, unavailable)
+
+        convert(file, decoder: decoder.downcase, command: command, executable: executable, bounds: bounds)
+      end
+
+      private
+
+      def supported_format_message
+        formats = ['PNG', *DECODERS.values]
+        last = formats.pop
+        "The ANSI fallback supports only #{formats.join(', ')}, and #{last} images"
+      end
+
+      def validate_raster(file)
+        width, height = FastImage.size(file)
+        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+        RasterLimit.check(width, height)
+      end
+
+      def image_magick_command
+        COMMANDS.each do |name|
+          executable = Renderer.which(name) { |candidate| validated_image_magick?(candidate) }
+          return [name, executable] if executable
+        end
+        nil
+      end
+
+      def convert(file, decoder:, command:, executable:, bounds:)
+        args = conversion_args(file, executable, decoder, bounds)
         png, status = ImageMagickPolicy.with_verified_policy(policy_probe(executable)) do |env|
           pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
         rescue SystemCallError => e
@@ -110,15 +145,9 @@ module TerminalImage
         raise ConversionTimeout, "#{command} conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def image_magick?(command)
-        probe_version(command) == true
-      end
-
-      def validated_image_magick?(_name, path)
+      def validated_image_magick?(path)
         @validations.fetch(path) { probe_version(path) }
       end
-
-      private
 
       def probe_version(path)
         output, status = pipe([path, '-version'], PROBE_TIMEOUT, err: %i[child out])

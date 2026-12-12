@@ -26,6 +26,31 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(actions).to all(match(/@[0-9a-f]{40}\z/))
   end
 
+  it 'runs RuboCop lint checks on the RSpec suite' do
+    steps = jobs.fetch('lint').fetch('steps')
+
+    expect(steps).to include('name' => 'Lint RSpec specs', 'run' => 'bundle exec rubocop --only Lint spec')
+  end
+
+  it 'disables Git credential persistence in every test workflow job' do
+    jobs.each_value do |job|
+      expect(job.fetch('steps')).to include(a_hash_including(
+        'uses' => a_string_starting_with('actions/checkout@'),
+        'with' => a_hash_including('persist-credentials' => false)
+      ))
+    end
+  end
+
+  it 'checks all workflows with a verified actionlint binary' do
+    steps = jobs.fetch('lint').fetch('steps')
+    check = steps.find { |step| step['name'] == 'Run actionlint' }
+
+    expect(check).not_to have_key('if')
+    expect(check.fetch('env').fetch('ACTIONLINT_SHA256')).to match(/\A[0-9a-f]{64}\z/)
+    expect(check.fetch('run')).to include('sha256sum --check')
+    expect(check.fetch('run').lines.last.strip).to eq('"$RUNNER_TEMP/actionlint"')
+  end
+
   it 'uses the locked Bundler version and caches gems for lint and test jobs' do
     jobs.values_at('lint', 'test').each do |job|
       expect(job.fetch('steps')).to include(a_hash_including(

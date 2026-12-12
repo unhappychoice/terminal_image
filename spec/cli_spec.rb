@@ -35,7 +35,7 @@ RSpec.describe 'terminal_image command' do
     stdout, stderr, status = run_command('--help')
 
     expect(status).to be_success
-    expect(stdout).to include('Usage: terminal_image', '--size COLSxROWS')
+    expect(stdout).to include('Usage: terminal_image [options] PATH_OR_URL [PATH_OR_URL ...]', '--size COLSxROWS')
     expect(stderr).to be_empty
     expect(File.executable?(executable)).to be(true)
   end
@@ -54,6 +54,44 @@ RSpec.describe 'terminal_image command' do
     expect(stderr).to be_empty
     expect(status).to be_success
     expect(stdout.gsub(/\e\[[0-9;]*m/, '').lines(chomp: true).map(&:length)).to eq([6, 6, 6])
+  end
+
+  it 'labels local images in argument order and applies the size limit to each' do
+    Dir.mktmpdir do |directory|
+      small = File.join(directory, 'small.png')
+      ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::WHITE).save(small)
+      large_preview, = run_ansi_command('--size=40x3', image)
+      small_preview, = run_ansi_command('--size=40x3', small)
+      stdout, stderr, status = run_ansi_command('--size=40x3', image, small)
+
+      expect(status).to be_success
+      expect(stderr).to be_empty
+      expect(stdout).to eq("[1] #{image}\n#{large_preview}\n[2] #{small}\n#{small_preview}")
+      expect(large_preview.lines.count).to eq(3)
+      expect(small_preview.gsub(/\e\[[0-9;]*m/, '')).to eq("▀\n")
+    end
+  end
+
+  it 'escapes control characters and invalid bytes in batch labels', if: RUBY_PLATFORM.include?('linux') do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "preview\e\n\xff.png".b)
+      File.binwrite(path, File.binread(image))
+      stdout, stderr, status = run_command(path, image, 'LC_ALL' => 'C.UTF-8')
+
+      expect(status).to be_success
+      expect(stderr).to be_empty
+      expect(stdout.lines.first).to eq("[1] #{directory}/preview\\x1B\\x0A\\xFF.png\n")
+    end
+  end
+
+  it 'reports a failed input, renders the remaining previews, and exits unsuccessfully' do
+    missing = 'missing-image.png'
+    preview, = run_command(image)
+    stdout, stderr, status = run_command(image, missing, image)
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout).to eq("[1] #{image}\n#{preview}\n[2] #{missing}\n\n[3] #{image}\n#{preview}")
+    expect(stderr).to eq("terminal_image: [2] #{missing}: Not a regular file: #{missing.inspect}\n")
   end
 
   it 'renders a local path containing spaces through Sixel' do
@@ -88,7 +126,7 @@ RSpec.describe 'terminal_image command' do
     expect(stderr).to be_empty
   end
 
-  it 'downloads and renders an HTTP image to stdout' do
+  def serve_image
     TCPServer.open('127.0.0.1', 0) do |server|
       png = File.binread(image)
       responder = Thread.new do
@@ -102,19 +140,35 @@ RSpec.describe 'terminal_image command' do
       end
 
       begin
-        stdout, stderr, status = run_ansi_command('--size', '40x2', "HtTp://127.0.0.1:#{server.addr[1]}/sample.png")
-        expect(status).to be_success
-        expect(stdout.gsub(/\e\[[0-9;]*m/, '').lines(chomp: true).map(&:length)).to eq([4, 4])
-        expect(stderr).to be_empty
+        yield "http://127.0.0.1:#{server.addr[1]}/sample.png"
       ensure
         responder.kill.join
       end
     end
   end
 
+  it 'downloads and renders an HTTP image to stdout' do
+    serve_image do |url|
+      stdout, stderr, status = run_ansi_command('--size', '40x2', url.sub('http', 'HtTp'))
+      expect(status).to be_success
+      expect(stdout.gsub(/\e\[[0-9;]*m/, '').lines(chomp: true).map(&:length)).to eq([4, 4])
+      expect(stderr).to be_empty
+    end
+  end
+
+  it 'renders a local image and an HTTP image at the requested size with safe labels' do
+    preview, = run_ansi_command('--size', '40x2', image)
+    serve_image do |url|
+      stdout, stderr, status = run_ansi_command('--size', '40x2', image, "#{url}?token=private-token#private-fragment")
+
+      expect(status).to be_success
+      expect(stderr).to be_empty
+      expect(stdout).to eq("[1] #{image}\n#{preview}\n[2] #{url}\n#{preview}")
+    end
+  end
+
   {
     [] => /missing argument/,
-    %w[first.png second.png] => /expected exactly one path or URL/,
     ['--unknown'] => /invalid option/,
     ['--size'] => /missing argument/,
     %w[--size 0x12 sample.png] => /positive columns and rows/,
@@ -140,6 +194,16 @@ RSpec.describe 'terminal_image command' do
     expect(status.exitstatus).to eq(1)
     expect(stdout).to be_empty
     expect(stderr).to eq("terminal_image: Invalid image URL\n")
+  end
+
+  it 'omits malformed URL details from batch labels and errors' do
+    url = 'https://user:private-password@example.com/invalid path.png?token=private-token'
+    preview, = run_command(image)
+    stdout, stderr, status = run_command(url, image)
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout).to eq("[1] Invalid image URL\n\n[2] #{image}\n#{preview}")
+    expect(stderr).to eq("terminal_image: [1] Invalid image URL: Invalid image URL\n")
   end
 
   it 'omits the signature from malformed redirect errors' do

@@ -108,7 +108,7 @@ cannot be determined. In that case, `show` and `show_url` write nothing to stdou
 
 In the unreleased version, both URL methods allow 30 seconds for the entire download, including redirects.
 Pass `download_timeout: 10` to set a different deadline in seconds. The value must
-be finite and positive. If the deadline expires, the methods raise
+be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
 `show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
@@ -143,6 +143,8 @@ All four methods accept a `sixel:` keyword. For a known destination, pass `sixel
 or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
 When omitted or set to `nil`, the library tries Kitty for PNG images under the conditions above, then iTerm2
 when `TERM_PROGRAM` is `iTerm.app`, then sixel if `img2sixel` is available, then ANSI.
+
+Sixel conversions have a 10-second deadline and raise `TerminalImage::ConversionError` if it expires.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
