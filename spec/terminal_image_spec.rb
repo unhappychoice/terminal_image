@@ -850,6 +850,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with ANSI selected' do
       include_context 'with ANSI selected and a sixel converter available'
       it { expect(TerminalImage.encode_url(url, sixel: false)).to eq(ansi_output) }
+
+      it 'rejects downloaded previews that exceed the ANSI output byte limit' do
+        stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', 1)
+
+        expect { TerminalImage.encode_url(url, sixel: false) }
+          .to raise_error(TerminalImage::ImageTooLarge, 'ANSI output exceeds the 1 byte limit')
+      end
     end
   end
 

@@ -155,6 +155,8 @@ terminal's default background.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
 The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exceeds 50 million pixels (width × height)
 before resizing, even if the resized image would fit.
+When using ANSI, `encode` and `encode_url` raise `TerminalImage::ImageTooLarge` if the encoded
+string would exceed 10 MiB, including escape sequences and newlines.
 
 Supported formats:
 
