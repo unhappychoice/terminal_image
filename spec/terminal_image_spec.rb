@@ -1195,7 +1195,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:[]).with('PATHEXT').and_return(nil) }
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
       before { allow(TerminalImage::PngConverter).to receive(:pipe) { [png, status] } }
-      before { allow(TerminalImage::ImageMagickPolicy).to receive(:verify_policy!) }
+      before { allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true) }
 
       def stub_command(path, version: 'Version: ImageMagick')
         File.write(path, version)

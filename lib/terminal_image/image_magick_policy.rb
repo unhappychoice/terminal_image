@@ -7,30 +7,34 @@ require 'tmpdir'
 module TerminalImage
   module ImageMagickPolicy
     POLICY_DIRECTORY = File.expand_path('imagemagick', __dir__).freeze
+    ERROR_MESSAGE = 'Could not verify the ImageMagick conversion policy'
 
     class << self
-      def with_verified_policy(probe)
-        begin
-          verify_policy_search!
-          directory = Dir.mktmpdir('terminal-image')
-          env = verified_environment(probe, directory)
-        rescue SystemCallError
-          policy_error!
-        end
+      def with_verified_policy(probe, required: true)
+        directory = policy_directory
+        env, policy = policy_environment(directory)
+        return yield env if policy_verified?(probe, env, policy)
 
-        yield env
+        policy_error! if required
       ensure
         FileUtils.remove_entry_secure(directory) if directory
       end
 
       private
 
-      def verified_environment(probe, directory)
+      def policy_directory
+        verify_policy_search!
+        Dir.mktmpdir('terminal-image')
+      rescue SystemCallError
+        policy_error!
+      end
+
+      def policy_environment(directory)
         policy = install_policy(directory)
         # The XDG policy follows system policies. Suppress the subsequent home-directory lookup.
-        env = { 'XDG_CONFIG_HOME' => directory, 'HOME' => nil }
-        verify_policy!(probe, env, policy)
-        env
+        [{ 'XDG_CONFIG_HOME' => directory, 'HOME' => nil }, policy]
+      rescue SystemCallError
+        policy_error!
       end
 
       def verify_policy_search!
@@ -50,11 +54,11 @@ module TerminalImage
         policy
       end
 
-      def verify_policy!(probe, env, policy)
+      def policy_verified?(probe, env, policy)
         output, status = probe.call(env)
-        policy_error! unless status.success? && policy_loaded_last?(output, policy)
-      rescue Timeout::Error
-        policy_error!
+        status.success? && policy_loaded_last?(output, policy)
+      rescue SystemCallError, Timeout::Error
+        false
       end
 
       def policy_loaded_last?(output, policy)
@@ -65,7 +69,7 @@ module TerminalImage
       end
 
       def policy_error!
-        raise UnsupportedFormat, 'Could not verify the ImageMagick conversion policy'
+        raise UnsupportedFormat, ERROR_MESSAGE
       end
     end
   end
