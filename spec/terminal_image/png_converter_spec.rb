@@ -152,10 +152,10 @@ RSpec.describe TerminalImage::PngConverter do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
       allow(described_class).to receive(:image_magick_command).and_return(image_magick)
       allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
-      expect(TerminalImage::PngPreviewDecoder).to receive(:decode).and_wrap_original do |decode, stream, *bounds|
+      expect(TerminalImage::PngDownsampler).to receive(:new).and_wrap_original do |build, stream, *bounds|
         header = stream.header_chunk
         expect([header.width, header.height]).to eq([80, 80])
-        decode.call(stream, *bounds)
+        build.call(stream, *bounds)
       end
 
       TerminalImage.encode(jpeg)

@@ -498,6 +498,21 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect { expect(TerminalImage.show(file)).to be_nil }.to output("\n").to_stdout
       end
 
+      it 'streams a tall non-interlaced PNG without building a raster' do
+        width = 80
+        height = 4097
+        stream = ChunkyPNG::Image.new(1, 1).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+        stream.header_chunk.width = width
+        stream.header_chunk.height = height
+        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\0".b * ((1 + (width * 4)) * height))
+        allow(ansi_encoder).to receive(:terminal_width).and_return(width)
+        expect(ChunkyPNG::Canvas).not_to receive(:new)
+
+        row = "\e[49m#{' ' * width}\e[0m\n"
+        expect { TerminalImage.show(StringIO.new(stream.to_blob), sixel: false) }
+          .to output(row * ((height + 1) / 2)).to_stdout
+      end
+
       it 'rejects excess PNG scanlines before writing any output' do
         image = ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::BLACK)
         stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)

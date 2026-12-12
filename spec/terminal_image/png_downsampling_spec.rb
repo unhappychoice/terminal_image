@@ -446,8 +446,10 @@ RSpec.describe 'ANSI PNG downsampling' do
       end
       expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
       expect(ChunkyPNG::Image).not_to receive(:from_datastream)
-      expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
-      unless interlace
+      if interlace
+        expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
+      else
+        expect(ChunkyPNG::Canvas).not_to receive(:new)
         expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
           build.call(*args).tap do |scanline|
             expect(scanline).to receive(:unfilter).exactly(80).times.and_call_original
