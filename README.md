@@ -27,18 +27,20 @@ To install from [RubyGems](https://rubygems.org/gems/terminal_image), add this l
 gem 'terminal_image'
 ```
 
-To use Kitty graphics and the `size:` option, install from `master` with this Git dependency
+For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
+
+### Install from Git
+
+To use features marked as unreleased in this README, install from `master` with this Git dependency
 in your Gemfile and run `bundle install`.
 
 ```ruby
 gem 'terminal_image', github: 'unhappychoice/terminal_image', branch: 'master'
 ```
 
-For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
-
 ## Quick start
 
-With Ruby 3.3 or later, install the published gem and display a local PNG.
+With Ruby 3.3 or later, install the published gem and display a local PNG. This example works with version `1.1.0`.
 Replace `path/to/image.png` with the path to your image.
 
 ```sh
@@ -102,19 +104,25 @@ Pass only trusted URLs to `TerminalImage.show_url` and `TerminalImage.encode_url
 
 If your application accepts untrusted URLs, use a downloader that enforces your destination policy before sending the initial request and before following each redirect. Pass the downloaded file to `TerminalImage.show` or `TerminalImage.encode`. Validating the image response alone cannot enforce the destination policy because the request has already been sent.
 
-When using the iTerm2 backend, `encode`, `show`, and their URL variants raise `TerminalImage::InvalidImage`
+With the unreleased version from [Git](#install-from-git), the iTerm2 backend raises
+`TerminalImage::InvalidImage` from `encode`, `show`, and their URL variants
 (a subclass of `TerminalImage::UnsupportedFormat`) when the image width or height
 cannot be determined. In that case, `show` and `show_url` write nothing to stdout.
 
-In the unreleased version, both URL methods allow 30 seconds for the entire download, including redirects.
+#### Download limits on master
+
+These limits require [installing from Git](#install-from-git). Both URL methods allow
+30 seconds for the entire download, including redirects.
 Pass `download_timeout: 10` to set a different deadline in seconds. The value must
 be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
-`show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
+Both methods also cap HTTP and HTTPS responses at 10 MiB.
 Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
 
 ### Preview dimensions
+
+Preview dimensions are unreleased. Use the [Git installation](#install-from-git).
 
 Pass `--size COLSxROWS` on the command line or `size: [columns, rows]` to any of the
 four Ruby methods. Both limits must be positive integers. For example:
@@ -131,7 +139,7 @@ described in [Fallback](#fallback).
 
 ## Kitty
 
-Kitty support is unreleased. Use the Git dependency in [Installation](#installation) to enable it.
+Kitty support is unreleased. Use the [Git installation](#install-from-git) to enable it.
 
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When Kitty resizes a PNG locally, a source image over 50 million pixels (width Ã— height) raises
@@ -139,10 +147,12 @@ When Kitty resizes a PNG locally, a source image over 50 million pixels (width Ã
 
 ## Fallback
 
-All four methods accept a `sixel:` keyword. For a known destination, pass `sixel: false` to select ANSI
+The unreleased `sixel:` keyword for all four methods requires [installing from Git](#install-from-git).
+For a known destination, pass `sixel: false` to select ANSI
 or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
-When omitted or set to `nil`, the library tries Kitty for PNG images under the conditions above, then iTerm2
-when `TERM_PROGRAM` is `iTerm.app`, then sixel if `img2sixel` is available, then ANSI.
+With the default settings, both versions try iTerm2 when `TERM_PROGRAM` is `iTerm.app`,
+then sixel if `img2sixel` is available, then ANSI. The unreleased version tries Kitty
+before iTerm2 for PNG images under the conditions above.
 
 Sixel conversions have a 10-second deadline and raise `TerminalImage::ConversionError` if it expires.
 
@@ -162,13 +172,16 @@ Supported formats:
 - **JPEG, GIF, and WebP** are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
-  Conversion also raises this error when the bundled security policy cannot be verified, including on Windows
-  and when a per-user ImageMagick policy is configured.
-  Each ImageMagick version probe has a 2-second deadline. A version probe that times out is treated as
-  unavailable. Policy verification has the same deadline.
-  Conversion has a 10-second deadline and raises `TerminalImage::ConversionTimeout`, a subclass of
-  `TerminalImage::UnsupportedFormat`, if the deadline expires.
 - Other formats raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
+
+With the unreleased version from [Git](#install-from-git), ImageMagick conversion has these safeguards:
+
+- Conversion raises `TerminalImage::UnsupportedFormat` when the bundled security policy cannot be
+  verified, including on Windows and when a per-user ImageMagick policy is configured.
+- Each ImageMagick version probe has a 2-second deadline. A version probe that times out is treated as
+  unavailable. Policy verification has the same deadline.
+- Conversion has a 10-second deadline and raises `TerminalImage::ConversionTimeout`, a subclass of
+  `TerminalImage::UnsupportedFormat`, if the deadline expires.
 
 ## Contributing
 
