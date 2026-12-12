@@ -6,7 +6,7 @@ require 'timeout'
 require 'tmpdir'
 
 RSpec.describe TerminalImage::SixelEncoder do
-  context 'when img2sixel stalls' do
+  context 'with a test converter' do
     around do |example|
       Dir.mktmpdir do |directory|
         @converter = File.join(directory, 'img2sixel')
@@ -20,11 +20,65 @@ RSpec.describe TerminalImage::SixelEncoder do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
     end
 
+    def render_with_pipe_watchdog(destination)
+      watchdog = Thread.new do
+        sleep 3
+        destination.close
+      end
+      described_class.render(StringIO.new('image'), @converter, destination)
+    ensure
+      watchdog.kill.join
+    end
+
+    it 'closes a partially written Sixel string when the destination becomes writable after the deadline' do
+      File.write(@converter, <<~RUBY)
+        #!#{RbConfig.ruby}
+        File.write(#{@pid_file.inspect}, Process.pid)
+        STDOUT.write("\\ePq" + '?' * (1024 * 1024))
+      RUBY
+      File.chmod(0o755, @converter)
+
+      IO.pipe(binmode: true) do |reader, destination|
+        partial_output = nil
+        allow(destination).to receive(:wait_writable).and_wrap_original do |wait|
+          wait.call
+        ensure
+          partial_output = reader.read_nonblock(1024 * 1024)
+        end
+
+        expect do
+          render_with_pipe_watchdog(destination)
+        end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+        expect(partial_output).to match(/\A\ePq\?*\z/)
+        expect(reader.read_nonblock(16)).to eq("\e\\")
+        expect { Process.kill(0, Integer(File.read(@pid_file))) }.to raise_error(Errno::ESRCH)
+      end
+    end
+
+    it 'raises the conversion timeout when a full destination cannot accept the terminator' do
+      File.write(@converter, <<~RUBY)
+        #!#{RbConfig.ruby}
+        STDOUT.write("\\ePq" + '?' * (1024 * 1024))
+      RUBY
+      File.chmod(0o755, @converter)
+
+      IO.pipe(binmode: true) do |reader, destination|
+        expect do
+          render_with_pipe_watchdog(destination)
+        end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+
+        expect(destination).not_to be_closed
+        destination.close
+        expect(reader.read).to match(/\A\ePq\?+\z/)
+      end
+    end
+
     {
-      'before writing output' => '',
-      'after writing partial output' => "STDOUT.syswrite('partial')",
-      'after closing stdout' => 'STDOUT.close'
-    }.each do |scenario, action|
+      'before writing output' => ['', ''],
+      'after writing partial text' => ["STDOUT.syswrite('partial')", 'partial'],
+      'after opening a Sixel string' => ['STDOUT.syswrite("\ePq")', "\ePq\e\\"],
+      'after closing stdout' => ['STDOUT.close', '']
+    }.each do |scenario, (action, streamed_output)|
       %i[encode show].each do |method|
         it "times out and reaps the child for #{method} #{scenario}" do
           File.write(@converter, <<~RUBY)
@@ -35,7 +89,7 @@ RSpec.describe TerminalImage::SixelEncoder do
           RUBY
           File.chmod(0o755, @converter)
 
-          expected_output = method == :show && action.include?('partial') ? 'partial' : ''
+          expected_output = method == :show ? streamed_output : ''
           expect do
             File.open('spec/files/sample.png', 'rb') do |file|
               file.pos = 4
@@ -49,6 +103,54 @@ RSpec.describe TerminalImage::SixelEncoder do
           pid = Integer(File.read(@pid_file))
           expect { Process.kill(0, pid) }.to raise_error(Errno::ESRCH)
         end
+      end
+    end
+
+    {
+      'fails before writing output' => ['', 1, ''],
+      'fails with an open Sixel string' => ["\eP0;0q?", 1, "\eP0;0q?\e\\"],
+      'fails after a complete Sixel string' => ["\ePq?\e\\", 1, "\ePq?\e\\"],
+      'succeeds without a newline' => ["\ePq?\e\\", 0, "\ePq?\e\\\n"],
+      'succeeds with a newline' => ["\ePq?\e\\\n", 0, "\ePq?\e\\\n"]
+    }.each do |scenario, (bytes, status, expected_output)|
+      it "preserves stdout framing when the converter #{scenario}" do
+        File.write(@converter, <<~RUBY)
+          #!#{RbConfig.ruby}
+          STDOUT.syswrite(#{bytes.dump})
+          exit #{status}
+        RUBY
+        File.chmod(0o755, @converter)
+
+        expect do
+          show = -> { TerminalImage.show(StringIO.new('image'), sixel: true) }
+          if status.zero?
+            show.call
+          else
+            expect(&show).to raise_error(TerminalImage::ConversionError, /could not convert/)
+          end
+        end.to output(expected_output).to_stdout
+      end
+    end
+  end
+
+  describe 'Sixel stream framing' do
+    {
+      'split introducer' => [["\e", 'Pq?'], "\e\\"],
+      'split terminator' => [["\ePq?\e", '\\'], ''],
+      'partial terminator' => [["\ePq?\e"], '\\'],
+      '8-bit introducer' => [["\x90q?".b], "\e\\"],
+      '8-bit terminator' => [["\x90q?\x9c".b], ''],
+      'cancelled sequence' => [["\ePq?\x18"], ''],
+      'second open sequence' => [["\ePq?\e\\\ePq?"], "\e\\"]
+    }.each do |scenario, (chunks, suffix)|
+      it "closes only the remaining open string after a #{scenario}" do
+        destination = StringIO.new(''.b)
+        stream = described_class.const_get(:SixelStream).new(destination)
+        chunks.each { |chunk| stream.write(chunk) }
+
+        expect(destination.string).to eq(chunks.join)
+        stream.close_sequence
+        expect(destination.string).to eq(chunks.join + suffix)
       end
     end
   end
@@ -142,10 +244,13 @@ RSpec.describe TerminalImage::SixelEncoder do
             header_reads += 1 if source.pos.zero? && args.first == 4096
             read.call(*args)
           end
-          expect(described_class).to receive(:convert) do |input, command, destination|
+          expect(described_class).to receive(:convert) do |input, command, stream|
             expect(input.read).to eq(expected_input)
             expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S'])
-            destination ? destination.puts('preview') : 'preview'
+            next 'preview' unless stream
+
+            stream.write('preview')
+            stream.finish(false)
           end
 
           if method == :show

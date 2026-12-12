@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require 'fastimage'
+require 'io/nonblock'
+require 'io/wait'
 require 'strscan'
 require 'tempfile'
 require 'timeout'
@@ -66,7 +68,8 @@ module TerminalImage
         header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file, header) { |input| convert(input, command, destination) }
+        stream = SixelStream.new(destination) if destination
+        with_converter_input(file, header) { |input| convert(input, command, stream) }
       ensure
         file.pos = position if position
       end
@@ -131,34 +134,37 @@ module TerminalImage
     module Conversion
       private
 
-      def convert(file, command, destination)
-        Tempfile.create do |error|
-          result, status = run_converter(file, command, destination, error)
-          unless status.success? && !result.nil?
-            raise ConversionError,
-                  "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
-          end
-
-          destination ? (destination.puts unless result) : result
-        end
+      def convert(file, command, stream)
+        Tempfile.create { |error| run_converter(file, command, stream, error) }
+      rescue ConversionError
+        stream&.close_sequence
+        raise
       end
 
-      def run_converter(file, command, destination, error)
-        IO.pipe(binmode: true) do |output, writer|
-          wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
-          writer.close
-          read_conversion(output, destination, wait)
-        ensure
-          terminate(wait) if wait&.alive?
-        end
-      end
-
-      def read_conversion(output, destination, wait)
-        Timeout.timeout(CONVERSION_TIMEOUT) do
-          [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+      def convert_with_deadline(output, wait, stream, error)
+        Timeout.timeout(CONVERSION_TIMEOUT, Timeout::Error) do
+          result = stream ? stream.copy_from(output) : (output.read unless output.eof?)
+          check_conversion(result, wait.value, error)
+          stream ? stream.finish(result) : result
         end
       rescue Timeout::Error
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+      end
+
+      def check_conversion(result, status, error)
+        return if status.success? && !result.nil?
+
+        raise ConversionError, "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
+      end
+
+      def run_converter(file, command, stream, error)
+        IO.pipe(binmode: true) do |output, writer|
+          wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+          writer.close
+          convert_with_deadline(output, wait, stream, error)
+        ensure
+          terminate(wait) if wait&.alive?
+        end
       end
 
       def terminate(wait)
@@ -168,16 +174,78 @@ module TerminalImage
       ensure
         wait.join
       end
+    end
 
-      def write_sixel(output, destination)
+    class SixelStream
+      DCS = /\eP|\x90/n
+      CONTROL = /#{DCS}|\e\\|[\x9c\x18\x1a]/n
+      TERMINATOR_TIMEOUT = 0.1
+
+      def initialize(destination)
+        @destination = destination
+      end
+
+      def copy_from(output)
         chunk = String.new
         until output.eof?
           output.readpartial(16 * 1024, chunk)
-          destination.write(chunk)
-          destination.flush
+          write(chunk)
           ends_with_newline = chunk.end_with?("\n")
         end
         ends_with_newline
+      end
+
+      def write(chunk)
+        @destination.flush if @destination.is_a?(IO)
+        until chunk.empty?
+          written = write_bytes(chunk)
+          chunk = chunk.byteslice(written..)
+        end
+        @destination.flush
+      end
+
+      def close_sequence
+        return unless @sequence_open
+
+        Timeout.timeout(TERMINATOR_TIMEOUT, Timeout::Error) { write(@trailing_escape ? '\\' : "\e\\") }
+      rescue Timeout::Error, IOError, SystemCallError
+        # A blocked or closed destination may be unable to accept the terminator.
+      end
+
+      def finish(ends_with_newline)
+        @destination.puts unless ends_with_newline
+      end
+
+      private
+
+      def write_bytes(chunk)
+        unless @destination.is_a?(IO)
+          written = @destination.write(chunk)
+          track_sequence(chunk.byteslice(0, written)) if written.positive?
+          return written
+        end
+
+        loop do
+          written = write_nonblock(chunk)
+          return written unless written == :wait_writable
+
+          @destination.wait_writable
+        end
+      end
+
+      def write_nonblock(chunk)
+        # Defer the timeout only while recording the bytes accepted by a nonblocking write.
+        Thread.handle_interrupt(Timeout::Error => :never) do
+          written = @destination.nonblock { @destination.write_nonblock(chunk, exception: false) }
+          track_sequence(chunk.byteslice(0, written)) if written.is_a?(Integer) && written.positive?
+          written
+        end
+      end
+
+      def track_sequence(chunk)
+        controls = @trailing_escape ? "\e#{chunk}" : chunk
+        controls.scan(CONTROL) { |control| @sequence_open = DCS.match?(control) }
+        @trailing_escape = chunk.end_with?("\e")
       end
     end
     private_constant :Conversion
@@ -266,6 +334,6 @@ module TerminalImage
         true
       end
     end
-    private_constant :PNMHeader
+    private_constant :SixelStream, :PNMHeader
   end
 end
