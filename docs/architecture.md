@@ -37,10 +37,12 @@ previews use the initially selected backend.
 image's aspect ratio when shrinking it to fit the bounds. Each backend uses
 the fitted dimensions differently:
 
-- [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L16) keeps
-  the original PNG if it fits and uses
-  [`PreviewSize.resize_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L32) to
-  resample it when it needs to shrink.
+- [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L15) keeps
+  the original PNG if it fits. When the image needs to shrink,
+  [`KittyEncoder.resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L57)
+  computes the fitted dimensions, decodes the image at that size with
+  [`PngPreviewDecoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_decoder.rb),
+  and encodes the result as a new PNG for transmission.
 - [`Iterm2Encoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/iterm2_encoder.rb#L13) keeps
   the original image data and supplies the fitted dimensions for the inline
   image header.
