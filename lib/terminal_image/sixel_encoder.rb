@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
+require 'chunky_png'
 require 'fastimage'
 require 'strscan'
 require 'tempfile'
 require 'timeout'
 require 'terminal_image/preview_size'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelEncoder
@@ -63,6 +65,7 @@ module TerminalImage
 
       def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
+        check_png_raster(file)
         header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
@@ -72,6 +75,15 @@ module TerminalImage
       end
 
       private
+
+      def check_png_raster(file)
+        file.rewind
+        header = file.read(24)
+        return unless header&.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
+        return unless header.byteslice(12, 4) == 'IHDR'
+
+        RasterLimit.check(*header.unpack('NN', offset: 16))
+      end
 
       def with_converter_input(file, header, &)
         return normalize_ppm(file, header, &) if header&.raster_position && header.maximum > 255
