@@ -112,7 +112,7 @@ RSpec.describe TerminalImage::SixelEncoder do
     source = StringIO.new(image)
     source.pos = 3
 
-    expect(described_class).to receive(:convert) do |input, command, _|
+    expect(described_class.const_get(:Converter)).to receive(:run) do |input, command, _|
       expect(input.read).to eq(image)
       expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S', '-w', '1', '-h', '1'])
       'preview'
@@ -142,7 +142,7 @@ RSpec.describe TerminalImage::SixelEncoder do
             header_reads += 1 if source.pos.zero? && args.first == 4096
             read.call(*args)
           end
-          expect(described_class).to receive(:convert) do |input, command, destination|
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, command, destination|
             expect(input.read).to eq(expected_input)
             expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S'])
             destination ? destination.puts('preview') : 'preview'

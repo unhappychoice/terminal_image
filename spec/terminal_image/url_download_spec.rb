@@ -152,7 +152,54 @@ RSpec.describe 'URL downloads' do
     true
   end
 
+  def chunked_image_response(extension: '', trailer: '')
+    image = File.binread('spec/files/sample.png')
+    chunks = [image.byteslice(0, 1), image.byteslice(1..)].map do |part|
+      "#{part.bytesize.to_s(16)}#{extension}\r\n#{part}\r\n"
+    end
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n#{chunks.join}0\r\n#{trailer}"
+  end
+
   { show_url: :show, encode_url: :encode }.each do |method, renderer|
+    it "renders a chunked image with extensions and trailers from #{method}" do
+      image = File.binread('spec/files/sample.png')
+      response = chunked_image_response(extension: ';test=yes', trailer: "X-Test: yes\r\n\r\n")
+      expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
+
+      with_responses(response) { |url| TerminalImage.public_send(method, url) }
+    end
+
+    {
+      extensions: { extension: ";test=#{'x' * 64}" },
+      trailers: { trailer: "X-Test: #{'x' * 64}\r\n" * 2 },
+      'extensions and trailers' => { extension: ";test=#{'x' * 20}", trailer: "X-Test: #{'x' * 64}\r\n" }
+    }.each do |framing, options|
+      it "closes the connection without rendering when #{framing} exceed the framing budget from #{method}" do
+        stub_const('TerminalImage::URLDownload::HTTP::MAX_CHUNK_FRAMING_BYTES', 128)
+        expect(TerminalImage).not_to receive(renderer)
+
+        TCPServer.open('127.0.0.1', 0) do |server|
+          worker = Thread.new do
+            respond(server) do |socket|
+              socket.write(chunked_image_response(**options))
+              IO.select([socket], nil, nil, 2) && socket.eof?
+            end
+          rescue Errno::ECONNRESET, Errno::EPIPE
+            true
+          end
+
+          begin
+            url = "http://127.0.0.1:#{server.addr[1]}/sample.png"
+            expect { TerminalImage.public_send(method, url, download_timeout: 2) }
+              .to raise_error(TerminalImage::ImageTooLarge, /chunk framing/)
+            expect(worker.value).to be(true)
+          ensure
+            worker.kill.join
+          end
+        end
+      end
+    end
+
     it "rejects out-of-range timeouts before starting a timer or connecting from #{method}" do
       expect(Timeout).not_to receive(:timeout)
       expect(TerminalImage::URLDownload.const_get(:HTTP)).not_to receive(:start)
