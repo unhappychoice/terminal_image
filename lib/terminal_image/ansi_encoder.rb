@@ -59,25 +59,31 @@ module TerminalImage
       end
 
       def encode_line(top, bottom)
-        active_fg = nil
-        active_bg = :unknown
-        top.each_index.with_object(+'') do |x, output|
-          fg, bg, glyph = cell_attributes(top[x], bottom[x])
+        active_fg = active_bg = :unknown
+        output = +''
+        each_cell(top, bottom) do |fg, bg, glyph|
           output << color_sequence(38, fg) if fg && fg != active_fg
           output << (bg ? color_sequence(48, bg) : DEFAULT_BACKGROUND) if bg != active_bg
           active_fg = fg || active_fg
           active_bg = bg
           output << glyph
-        end << RESET
+        end
+        output << RESET
       end
 
-      def cell_attributes(top, bottom)
-        top = visible_rgb(top)
-        bottom = visible_rgb(bottom)
-        return [top, bottom, UPPER_HALF_BLOCK] if top
-        return [bottom, nil, LOWER_HALF_BLOCK] if bottom
+      def each_cell(top, bottom)
+        top.each_index do |x|
+          upper = visible_rgb(top[x])
+          lower = visible_rgb(bottom[x])
+          yield upper || lower, upper && lower, cell_glyph(upper, lower)
+        end
+      end
 
-        [nil, nil, ' ']
+      def cell_glyph(upper, lower)
+        return UPPER_HALF_BLOCK if upper
+        return LOWER_HALF_BLOCK if lower
+
+        ' '
       end
 
       def visible_rgb(color)
