@@ -48,7 +48,13 @@ end
 def render_local_preview(source, size)
   raise ArgumentError, "Not a regular file: #{source.inspect}" unless File.file?(source)
 
-  File.open(source, 'rb') { |file| TerminalImage.show(file, size: size) }
+  flags = File::RDONLY
+  flags |= File::NONBLOCK if defined?(File::NONBLOCK)
+  File.open(source, flags, binmode: true) do |file|
+    raise ArgumentError, "Not a regular file: #{source.inspect}" unless file.stat.file?
+
+    TerminalImage.show(file, size: size)
+  end
 end
 
 size = nil
