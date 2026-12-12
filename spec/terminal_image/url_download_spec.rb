@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'io/wait'
 require 'socket'
 require 'terminal_image'
 
@@ -39,7 +40,7 @@ RSpec.describe 'URL downloads' do
             socket.write("HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\n\r\n")
             expect(read_request(socket)).to eq("GET /redirected.png HTTP/1.1\r\n")
             socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100\r\nx")
-            IO.select([socket], nil, nil, 2) && socket.eof?
+            socket.wait_readable(2) && socket.eof?
           else
             send_chunks(socket)
           end
@@ -144,7 +145,7 @@ RSpec.describe 'URL downloads' do
     socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
     40.times do
       socket.write("1\r\nx\r\n")
-      return socket.eof? if IO.select([socket], nil, nil, 0.05)
+      return socket.eof? if socket.wait_readable(0.05)
     end
     socket.write("0\r\n\r\n")
     false
@@ -242,7 +243,7 @@ RSpec.describe 'URL downloads' do
       allow(ENV).to receive(:[]).and_call_original
       allow(ENV).to receive(:[]).with('https_proxy').and_return("http://127.0.0.1:#{server.addr[1]}")
       allow(ENV).to receive(:[]).with('no_proxy').and_return('')
-      worker = Thread.new { respond(server) { |socket| IO.select([socket], nil, nil, 2) && socket.eof? } }
+      worker = Thread.new { respond(server) { |socket| socket.wait_readable(2) && socket.eof? } }
 
       begin
         expect { TerminalImage.encode_url('https://192.0.2.1/sample.png', download_timeout: 0.5) }

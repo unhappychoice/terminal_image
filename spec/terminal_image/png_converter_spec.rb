@@ -56,7 +56,7 @@ RSpec.describe TerminalImage::PngConverter do
         red = ChunkyPNG::Color.rgb(255, 0, 0)
 
         expect([image.width, image.height]).to eq([5, 5])
-        expect(image.pixels).to eq([green] * 12 + [red] + [green] * 12)
+        expect(image.pixels).to eq(([green] * 12) + [red] + ([green] * 12))
       end
     end
 
