@@ -67,6 +67,28 @@ RSpec.describe 'URL downloads' do
     socket.write(image)
   end
 
+  def with_keep_alive_redirect(body, final_response)
+    TCPServer.open('127.0.0.1', 0) do |server|
+      worker = Thread.new do
+        respond(server) do |socket|
+          socket.write("HTTP/1.1 302 Found\r\nLocation: /final.png\r\nContent-Length: #{body.bytesize}\r\n\r\n")
+          socket.write(body)
+          expect(read_request(socket)).to eq("GET /final.png HTTP/1.1\r\n")
+          socket.write(final_response)
+          IO.select([socket], nil, nil, 2) && socket.eof?
+        end
+      end
+
+      begin
+        yield "http://127.0.0.1:#{server.addr[1]}/sample.png"
+        expect(worker.join(3)).to eq(worker)
+        expect(worker.value).to be(true)
+      ensure
+        worker.kill.join
+      end
+    end
+  end
+
   def expect_image_download(server, image)
     body = StringIO.new
     TerminalImage::URLDownload.write("http://127.0.0.1:#{server.addr[1]}/sample.png", body, timeout: 2)
@@ -140,6 +162,18 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  it 'keeps the remaining byte budget when a redirect closes the connection' do
+    body = 'x' * (TerminalImage::URLDownload::MAX_BYTES - 3)
+    redirect = "HTTP/1.1 302 Found\r\nLocation: /final.png\r\nConnection: close\r\n" \
+               "Content-Length: #{body.bytesize}\r\n\r\n#{body}"
+    response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nxxxx"
+
+    with_responses(redirect, response) do |url|
+      expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 5) }
+        .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+    end
+  end
+
   def send_chunks(socket)
     socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
     40.times do
@@ -153,6 +187,32 @@ RSpec.describe 'URL downloads' do
   end
 
   { show_url: :show, encode_url: :encode }.each do |method, renderer|
+    it "renders at the shared byte limit on a reused connection from #{method}" do
+      image = File.binread('spec/files/sample.png')
+      body = 'x' * (TerminalImage::URLDownload::MAX_BYTES - image.bytesize)
+      response = "HTTP/1.1 200 OK\r\nContent-Length: #{image.bytesize}\r\n\r\n#{image}"
+      expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
+
+      with_keep_alive_redirect(body, response) do |url|
+        TerminalImage.public_send(method, url, download_timeout: 5)
+      end
+    end
+
+    {
+      'declared' => "Content-Length: 4\r\n\r\n",
+      'chunked' => "Transfer-Encoding: chunked\r\n\r\n4\r\nxxxx"
+    }.each do |framing, response|
+      it "closes the connection when a #{framing} response exceeds the shared byte limit from #{method}" do
+        body = 'x' * (TerminalImage::URLDownload::MAX_BYTES - 3)
+        expect(TerminalImage).not_to receive(renderer)
+
+        with_keep_alive_redirect(body, "HTTP/1.1 200 OK\r\n#{response}") do |url|
+          expect { TerminalImage.public_send(method, url, download_timeout: 5) }
+            .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+        end
+      end
+    end
+
     it "rejects out-of-range timeouts before starting a timer or connecting from #{method}" do
       expect(Timeout).not_to receive(:timeout)
       expect(TerminalImage::URLDownload.const_get(:HTTP)).not_to receive(:start)

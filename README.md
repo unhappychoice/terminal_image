@@ -111,8 +111,8 @@ Pass `download_timeout: 10` to set a different deadline in seconds. The value mu
 be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
-`show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
-Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
+`show_url` and `encode_url` share a 10 MiB body limit across each download, including any redirect bodies they read.
+Exceeding the limit raises `TerminalImage::ImageTooLarge` before rendering.
 
 ### Preview dimensions
 
