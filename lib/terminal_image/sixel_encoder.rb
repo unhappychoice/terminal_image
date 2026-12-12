@@ -63,7 +63,7 @@ module TerminalImage
 
       def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
-        header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
+        header = PNMHeader.read(file, PNMHeader::BINARY_SAMPLE_MAGIC) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
         with_converter_input(file, header) { |input| convert(input, command, destination) }
@@ -74,7 +74,7 @@ module TerminalImage
       private
 
       def with_converter_input(file, header, &)
-        return normalize_ppm(file, header, &) if header&.raster_position && header.maximum > 255
+        return normalize_pnm(file, header, &) if header&.raster_position && header.maximum > 255
 
         file.rewind
         with_file_input(file, &)
@@ -93,40 +93,42 @@ module TerminalImage
       end
     end
 
-    module PPMNormalization
+    module PNMNormalization
       private
 
-      def normalize_ppm(file, header)
+      def normalize_pnm(file, header)
         width, height = header.dimensions
+        channels = header.magic == 'P5' ? 1 : 3
         file.pos = header.raster_position
         Tempfile.create do |buffer|
           buffer.binmode
-          buffer.write("P6\n#{width} #{height}\n255\n")
-          write_ppm_samples(file, buffer, width * height * 3, header.maximum)
+          buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
+          write_pnm_samples(file, buffer, width * height * channels, header)
           buffer.rewind
           yield buffer
         end
       end
 
-      def write_ppm_samples(file, buffer, remaining, maximum)
+      def write_pnm_samples(file, buffer, remaining, header)
+        format = header.magic == 'P5' ? 'PGM' : 'PPM'
         while remaining.positive?
           count = [remaining, 8192].min
           samples = file.read(count * 2)
-          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
+          raise ConversionError, "Truncated 16-bit #{format} raster" unless samples&.bytesize == count * 2
 
-          buffer.write(scale_ppm_samples(samples, maximum))
+          buffer.write(scale_pnm_samples(samples, header.maximum))
           remaining -= count
         end
       end
 
-      def scale_ppm_samples(samples, maximum)
+      def scale_pnm_samples(samples, maximum)
         half = maximum / 2
         samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
       end
     end
 
-    private_constant :PPMNormalization
-    extend PPMNormalization
+    private_constant :PNMNormalization
+    extend PNMNormalization
 
     module Conversion
       private
@@ -184,9 +186,10 @@ module TerminalImage
     extend Conversion
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position)
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic)
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
+      BINARY_SAMPLE_MAGIC = /P([56])[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
@@ -216,7 +219,8 @@ module TerminalImage
         maximum = number
         return unless (1..65_535).cover?(maximum)
 
-        Metadata.new(dimensions, maximum, (raster_position if format == '6'))
+        offset = raster_position if %w[5 6].include?(format)
+        Metadata.new(dimensions, maximum, offset, "P#{format}")
       end
 
       private
