@@ -5,6 +5,7 @@ require 'strscan'
 require 'tempfile'
 require 'timeout'
 require 'terminal_image/preview_size'
+require 'terminal_image/sixel_input_size'
 
 module TerminalImage
   module SixelEncoder
@@ -37,12 +38,16 @@ module TerminalImage
 
       def image_dimensions(file)
         position = file.pos
-        width, height = raster_dimensions(file)
+        width, height = probe_dimensions(file)
         return [width, height] if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
       ensure
         file.pos = position if position
+      end
+
+      def probe_dimensions(file)
+        raster_dimensions(file) || SixelInputSize.sixel_dimensions(file) || SixelInputSize.tga_dimensions(file)
       end
 
       def raster_dimensions(file)
@@ -76,8 +81,22 @@ module TerminalImage
       def with_converter_input(file, header, &)
         return normalize_ppm(file, header, &) if header&.raster_position && header.maximum > 255
 
+        sixel_header = SixelInputSize.sixel_header(file) unless header
+        return with_normalized_sixel(file, sixel_header, &) if sixel_header&.include?(' ')
+
         file.rewind
         with_file_input(file, &)
+      end
+
+      def with_normalized_sixel(file, header)
+        Tempfile.create do |buffer|
+          buffer.binmode
+          # Older img2sixel versions reject spaces in the DCS parameters.
+          buffer.write(header.delete(' '))
+          IO.copy_stream(file, buffer)
+          buffer.rewind
+          yield buffer
+        end
       end
 
       def with_file_input(file)

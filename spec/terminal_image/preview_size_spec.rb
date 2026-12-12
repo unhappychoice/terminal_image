@@ -103,9 +103,10 @@ RSpec.describe 'bounded previews' do
   end
 
   context 'with native cell metrics' do
+    let(:console) { instance_double(IO) }
+
     before do
       stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
-      console = instance_double(IO)
       allow(IO).to receive(:console).and_return(console)
       allow(console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
         buffer.replace([24, 80, 640, 384].pack('S4'))
@@ -219,9 +220,25 @@ RSpec.describe 'bounded previews' do
       expect(TerminalImage.encode(png(40, 120), sixel: true, size: [10, 2])).to include('"1;1;11;32')
     end
 
+    ["\n", "\r\n", "\t", ' '].each do |whitespace|
+      it "preserves the aspect ratio when a Sixel repeat contains #{whitespace.inspect}" do
+        source = StringIO.new("\eP0;0;0q#0;2;100;0;0!8~!12#{whitespace}~\e\\")
+
+        expect(TerminalImage.encode(source, sixel: true)).to include('"1;1;20;6#')
+        expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;2#')
+      end
+    end
+
+    it 'fits a Sixel whose repeat count is interrupted by a newline' do
+      source = StringIO.new("\eP0;0;0q#0;2;100;0;0!8~$!8\n2?~\e\\")
+
+      expect(TerminalImage.encode(source, sixel: true)).to include('"1;1;9;6#')
+      expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;5#')
+    end
+
     context 'with one pixel per cell' do
       before do
-        allow(IO.console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
+        allow(console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
           buffer.replace([24, 80, 80, 24].pack('S4'))
         end
       end
@@ -290,6 +307,65 @@ RSpec.describe 'bounded previews' do
           expect { TerminalImage.public_send(method, source, sixel: true, size: [1, 1]) }
             .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
         end
+      end
+    end
+
+    {
+      'true-color TGA' => -> {
+        [0, 0, 2, 0, 0, 0, 0, 0, 17, 11, 24, 0].pack('CCCvvCvvvvCC') + ("\x00\x00\xff".b * 187)
+      },
+      'indexed, run-length encoded TGA' => -> {
+        [0, 1, 9, 0, 1, 24, 0, 0, 17, 11, 8, 0].pack('CCCvvCvvvvCC') + "\x00\x00\xff\xff\x00\xba\x00".b
+      },
+      'Sixel with raster attributes' => -> { "\eP0;0;0q\"1;1;17;11#0;2;100;0;0!10~\e\\".b },
+      'Sixel with a newline before q' => -> { "\eP0;0;0\nq#0;2;100;0;0!17~-!17^\e\\".b },
+      'Sixel with a tab before q' => -> { "\eP0;0;0\tq#0;2;100;0;0!17~-!17^\e\\".b },
+      'Sixel with a space before q' => -> { "\eP0;0;0 q#0;2;100;0;0!17~-!17^\e\\".b },
+      'Sixel with a vertical tab before q' => -> { "\eP0;0;0\vq#0;2;100;0;0!17~-!17^\e\\".b },
+      'Sixel with a form feed before q' => -> { "\eP0;0;0\fq#0;2;100;0;0!17~-!17^\e\\".b },
+      'Sixel with 0x9c inside the raster' => -> { "\eP0;0;0q#0;2;100;0;0!8~\x9c!9~-!17^\e\\".b },
+      'Sixel with a second DCS inside the raster' => -> { "\ePq#0;2;100;0;0!8~\eP0;0;0q!9~-!17^\e\\".b },
+      '8-bit Sixel without raster attributes' => -> { "\x900;0;0q#0;2;100;0;0!17~$?!16~-!17^\x9c".b }
+    }.each do |format, fixture|
+      context "with #{format} input" do
+        let(:source) { StringIO.new(fixture.call) }
+
+        it 'encodes and shows an 8x5 preview within one cell' do
+          source.pos = 4
+          output = TerminalImage.encode(source, sixel: true, size: [1, 1])
+
+          expect(output).to include('"1;1;8;5#')
+          expect(source.pos).to eq(4)
+          expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{output}\n").to_stdout
+          expect(source.pos).to eq(4)
+        end
+
+        it 'encodes and shows the original dimensions when the image fits' do
+          original = TerminalImage.encode(source, sixel: true)
+
+          expect(original).to include('"1;1;17;11#')
+          expect(TerminalImage.encode(source, sixel: true, size: [3, 1])).to eq(original)
+          expect { TerminalImage.show(source, sixel: true, size: [3, 1]) }.to output("#{original}\n").to_stdout
+        end
+      end
+    end
+
+    context 'with raster attributes after the painted Sixel data' do
+      let(:raster) { "\eP0;0;0q#0;2;100;0;0!8~\"1;1;20;9" }
+
+      it 'keeps the painted dimensions when the attributes end at the escape terminator' do
+        source = StringIO.new(raster + "\e\\")
+        original = TerminalImage.encode(source, sixel: true)
+
+        expect(original).to include('"1;1;8;6#')
+        expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to eq(original)
+        expect { TerminalImage.show(source, sixel: true, size: [1, 1]) }.to output("#{original}\n").to_stdout
+      end
+
+      it 'uses the declared dimensions when another command follows the attributes' do
+        source = StringIO.new(raster + "$\e\\")
+
+        expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;4#')
       end
     end
 
