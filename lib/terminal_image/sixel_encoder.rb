@@ -64,6 +64,7 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
         header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
+        validate_jpeg_source(file) unless header
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
         with_converter_input(file, header) { |input| convert(input, command, destination) }
@@ -72,6 +73,15 @@ module TerminalImage
       end
 
       private
+
+      def validate_jpeg_source(file)
+        return unless FastImage.type(file) == :jpeg
+
+        width, height = FastImage.size(file)
+        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+        RasterLimit.check(width, height)
+      end
 
       def with_converter_input(file, header, &)
         return normalize_ppm(file, header, &) if header&.raster_position && header.maximum > 255

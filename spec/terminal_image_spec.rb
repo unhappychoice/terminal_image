@@ -103,6 +103,48 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  context 'with an oversized JPEG selected for Sixel' do
+    include_context 'with an image URL'
+
+    let(:url) { 'http://example.com/sample.jpg' }
+    let(:image) do
+      jpeg = File.binread('spec/files/sample.jpg')
+      frame = jpeg.index("\xff\xc0".b)
+      jpeg[frame + 5, 4] = [5001, 10_000].pack('n2')
+      jpeg
+    end
+
+    before do
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      expect(Process).not_to receive(:spawn)
+    end
+
+    [nil, [1, 1]].each do |size|
+      %i[encode show].each do |method|
+        it "rejects a local JPEG for #{method} with size #{size.inspect} before starting img2sixel" do
+          Tempfile.create do |file|
+            file.binmode
+            file.write(image)
+            file.rewind
+
+            expect { described_class.public_send(method, file, size: size) }
+              .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+          end
+        end
+      end
+
+      %i[encode_url show_url].each do |method|
+        it "rejects a downloaded JPEG for #{method} with size #{size.inspect} before starting img2sixel" do
+          expect { described_class.public_send(method, url, size: size) }
+            .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+        end
+      end
+    end
+  end
+
   shared_examples 'a bounded URL renderer' do |method, render_method|
     it 'downloads the image before passing it to the renderer' do
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))

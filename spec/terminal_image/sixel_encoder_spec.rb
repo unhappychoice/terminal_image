@@ -98,6 +98,18 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  { nil => [8, 6], [1, 1] => [4, 3] }.each do |size, dimensions|
+    it "renders a JPEG within the source limit with size #{size.inspect}" do
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 320, 96])
+
+      output = File.open('spec/files/sample.jpg', 'rb') do |file|
+        TerminalImage.encode(file, sixel: true, size: size)
+      end
+
+      expect(output).to include(%("1;1;#{dimensions.join(';')}))
+    end
+  end
+
   describe '.ppm_dimensions' do
     it 'reports only binary PPM dimensions' do
       expect(described_class.ppm_dimensions(StringIO.new("P6\n2 1\n255\n"))).to eq([2, 1])
