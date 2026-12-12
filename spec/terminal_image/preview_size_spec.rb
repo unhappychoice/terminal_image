@@ -286,7 +286,7 @@ RSpec.describe 'bounded previews' do
         it "rejects #{header.inspect} before conversion in #{method}" do
           source = StringIO.new(header)
 
-          expect(TerminalImage::SixelEncoder).not_to receive(:render)
+          expect(Process).not_to receive(:spawn)
           expect { TerminalImage.public_send(method, source, sixel: true, size: [1, 1]) }
             .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
         end
