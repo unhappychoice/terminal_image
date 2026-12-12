@@ -194,7 +194,7 @@ RSpec.describe 'ANSI PNG downsampling' do
     stream.header_chunk.height = 1
     stream.header_chunk.depth = 16
     pixel = [0xffff, 0, 0, 0xffff].pack('n*')
-    data = "\x00".b + pixel * stream.header_chunk.width
+    data = "\x00".b + (pixel * stream.header_chunk.width)
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
     expect(encoder.encode(StringIO.new(stream.to_blob), width: 80)).to eq("\e[38;2;255;0;0m\e[49m#{'▀' * 80}\e[0m")
@@ -427,9 +427,9 @@ RSpec.describe 'ANSI PNG downsampling' do
       deflater = Zlib::Deflate.new
       passes.each do |width, height|
         row = if interlace
-                "\x00".b + "\xff\x00\x00".b * width
+                "\x00".b + ("\xff\x00\x00".b * width)
               else
-                "\x01\xff\x00\x00".b + "\x00".b * (3 * (width - 1))
+                "\x01\xff\x00\x00".b + ("\x00".b * (3 * (width - 1)))
               end
         height.times { deflater << row }
       end

@@ -1134,13 +1134,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it 'preserves the logical background and places the first frame at its offset' do
         green = "\e[38;2;0;255;0m\e[48;2;0;255;0m"
         red = "\e[38;2;255;0;0m\e[48;2;255;0;0m"
-        expect_gif_canvas('offset-opaque.gif', green + '▀' * 10, "#{green}▀▀▀▀#{red}▀▀#{green}▀▀▀▀")
+        expect_gif_canvas('offset-opaque.gif', green + ('▀' * 10), "#{green}▀▀▀▀#{red}▀▀#{green}▀▀▀▀")
       end
 
       it 'preserves transparency inside and outside the first frame' do
         default_background = "\e[49m"
         red = "\e[38;2;255;0;0m▀"
-        expect_gif_canvas('offset-transparent.gif', default_background + ' ' * 10,
+        expect_gif_canvas('offset-transparent.gif', default_background + (' ' * 10),
                           "#{default_background}    #{red}#{' ' * 5}")
       end
 
