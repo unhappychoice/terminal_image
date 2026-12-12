@@ -105,7 +105,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       end
     end
 
-    it 'emits no rows when a trailing IDAT CRC fails after all scanlines have decoded' do
+    it 'raises for a trailing IDAT CRC after emitting complete row pairs' do
       stream = ChunkyPNG::Image.new(2, 4, red).to_datastream
       stream.data_chunks << ChunkyPNG::Chunk::ImageData.new('IDAT', ''.b)
       blob = stream.to_blob
@@ -115,7 +115,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
       expect { described_class.each_row(StringIO.new(blob), width: 80) { |row| rows << row } }
         .to raise_error(ChunkyPNG::CRCMismatch)
-      expect(rows).to be_empty
+      expect(rows.size).to eq(2)
     end
 
     it 'scales wide images down to the given width, keeping the aspect ratio' do
