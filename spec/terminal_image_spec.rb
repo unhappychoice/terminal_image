@@ -721,9 +721,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     it 'follows a signed relative redirect from a signed URL and writes only the final response' do
+      redirect_body = 'Redirect body'
+      stub_const('TerminalImage::URLDownload::MAX_BYTES', image.bytesize + redirect_body.bytesize)
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/redirected.png?signature=redirect%2Fsignature'
-      allow(redirect).to receive(:read_body).and_yield('Redirect body')
+      allow(redirect).to receive(:read_body).and_yield(redirect_body)
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png?token=image%2Ftoken'))
         .ordered.and_yield(redirect).and_return(redirect)
       expect(http).to receive(:request).with(have_attributes(path: redirect['Location']))

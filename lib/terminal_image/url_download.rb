@@ -12,6 +12,8 @@ module TerminalImage
     # Keep the interval representable even with signed 32-bit timer seconds.
     MAX_TIMEOUT = (2**31) - 1
 
+    BodyBudget = Struct.new(:file, :remaining)
+
     class HTTP < Net::HTTP
       attr_writer :download_deadline
 
@@ -88,7 +90,7 @@ module TerminalImage
         raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
       end
     end
-    private_constant :MAX_TIMEOUT, :HTTP, :ImageURI
+    private_constant :MAX_TIMEOUT, :BodyBudget, :HTTP, :ImageURI
     extend ImageURI
 
     class << self
@@ -111,20 +113,21 @@ module TerminalImage
         uri = parse_image_uri(url)
         visited = Set.new
         connection = redirect_connection(uri, visited)
-        uri, connection = download_session(uri, connection, file, deadline, visited) while uri
+        budget = BodyBudget.new(file, MAX_BYTES)
+        uri, connection = download_session(uri, connection, budget, deadline, visited) while uri
       end
 
-      def download_session(uri, connection, file, deadline, visited)
+      def download_session(uri, connection, budget, deadline, visited)
         host, port, proxy, ssl = connection
         HTTP.start(host, port, *proxy, use_ssl: ssl, max_retries: 0, download_deadline: deadline) do |http|
-          follow_redirects(uri, connection, file, visited, http)
+          follow_redirects(uri, connection, budget, visited, http)
         end
       end
 
-      def follow_redirects(uri, connection, file, visited, http)
+      def follow_redirects(uri, connection, budget, visited, http)
         reused = false
         loop do
-          response = receive(uri, file, http, reused: reused) do |redirect|
+          response = receive(uri, budget, http, reused: reused) do |redirect|
             uri = redirect_uri(uri, redirect, visited.size)
             target_connection = redirect_connection(uri, visited)
             # Leaving the response block early skips Net::HTTP's automatic body read.
@@ -147,7 +150,7 @@ module TerminalImage
         [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
       end
 
-      def receive(uri, file, http, reused:)
+      def receive(uri, budget, http, reused:)
         http.get_image(uri.request_uri, reused: reused) do |response|
           raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
 
@@ -155,18 +158,21 @@ module TerminalImage
           check_size(expected_bytes.to_i)
           redirect = REDIRECT_CODES.include?(response.code) && response['location']
           yield response if redirect
-          write_body(response, file, http, expected_bytes)
+          check_size(expected_bytes.to_i, budget.remaining)
+          write_body(response, budget, http, expected_bytes)
           response.value unless redirect
         end
       end
 
-      def write_body(response, file, http, expected_bytes)
+      def write_body(response, budget, http, expected_bytes)
         successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|
-          bytes += chunk.bytesize
-          check_size(bytes)
-          file.write(chunk) if successful
+          size = chunk.bytesize
+          check_size(size, budget.remaining)
+          budget.remaining -= size
+          bytes += size
+          budget.file.write(chunk) if successful
         end
         check_complete_body(response, bytes, expected_bytes)
       end
@@ -191,8 +197,8 @@ module TerminalImage
         raise size_error, cause: nil if size_error
       end
 
-      def check_size(bytes)
-        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit" if bytes > MAX_BYTES
+      def check_size(bytes, limit = MAX_BYTES)
+        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit" if bytes > limit
       end
     end
   end
