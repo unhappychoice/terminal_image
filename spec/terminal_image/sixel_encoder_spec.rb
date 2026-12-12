@@ -105,15 +105,15 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
-  it 'passes a sized 16-bit PGM to the converter without changing its raster' do
+  it 'normalizes a sized 16-bit PGM before passing it to the converter for resizing' do
     allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
     allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
-    image = "P5\n2 1\n1023\n".b + [1023, 512].pack('n*')
+    image = "P5\n3 1\n1023\n".b + [0, 512, 1023].pack('n*')
     source = StringIO.new(image)
     source.pos = 3
 
     expect(described_class).to receive(:convert) do |input, command, _|
-      expect(input.read).to eq(image)
+      expect(input.read).to eq("P5\n3 1\n255\n\0\x80\xff".b)
       expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S', '-w', '1', '-h', '1'])
       'preview'
     end
@@ -176,6 +176,29 @@ RSpec.describe TerminalImage::SixelEncoder do
 
       before do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      end
+
+      it 'preserves dark, middle-gray, and bright regions of 16-bit binary PGM images' do
+        preview = lambda do |maximum, middle, format|
+          row = ([0] * 16) + ([middle] * 16) + ([maximum] * 16)
+          raster = (row * 48).pack(format)
+          TerminalImage.encode(StringIO.new("P5\n48 48\n#{maximum}\n".b + raster), **options)
+        end
+
+        eight_bit = preview.call(255, 128, 'C*')
+        expect(eight_bit).to match(/#\d+;2;0;0;0(?:\D|\z)/)
+        expect(eight_bit).to match(/#\d+;2;(4[5-9]|5[0-5]);\1;\1(?:\D|\z)/)
+        expect(eight_bit).to match(/#\d+;2;(9\d|100);\1;\1(?:\D|\z)/)
+        expect(preview.call(1023, 512, 'n*')).to eq(eight_bit)
+      end
+
+      it 'reports a truncated 16-bit binary PGM raster and restores the input position' do
+        source = StringIO.new("P5\n1 1\n1023\n\0".b)
+        source.pos = 3
+
+        expect { TerminalImage.encode(source, **options) }
+          .to raise_error(TerminalImage::ConversionError, 'Truncated 16-bit PGM raster')
+        expect(source.pos).to eq(3)
       end
 
       it 'preserves the red and green regions of 8-bit and 16-bit binary PPM images' do
