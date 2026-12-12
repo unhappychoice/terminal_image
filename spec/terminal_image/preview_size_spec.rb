@@ -83,6 +83,22 @@ RSpec.describe 'bounded previews' do
     expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
   end
 
+  it 'renders a bounded ANSI preview when the console reports only rows and columns' do
+    stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
+    console = instance_double(IO)
+    allow(IO).to receive(:console).and_return(console)
+    allow(console).to receive(:ioctl).with(0x5413, anything) do |_, buffer|
+      buffer.replace([24, 80, 0, 0].pack('S4'))
+    end
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with('TERM').and_return('xterm')
+
+    expected = (["\e[38;2;255;255;255m\e[48;2;255;255;255m▀▀\e[0m"] * 4).join("\n")
+
+    expect(TerminalImage.encode(png(20, 80), size: [20, 4])).to eq(expected)
+    expect { TerminalImage.show(png(20, 80), size: [20, 4]) }.to output("#{expected}\n").to_stdout
+  end
+
   context 'with fractional native cell dimensions' do
     before do
       stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
