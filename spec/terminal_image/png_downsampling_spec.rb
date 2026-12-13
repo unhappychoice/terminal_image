@@ -158,6 +158,23 @@ RSpec.describe 'ANSI PNG downsampling' do
     end
   end
 
+  it 'reconstructs only sampled columns after a long Up run exceeds the replay budget' do
+    source = image.resample_nearest_neighbor(4_097, 145)
+    blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
+    expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(1, 1)
+
+    expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+      expect(args.last.size).to eq(4)
+      build.call(*args).tap do |scanline|
+        expect(scanline).not_to receive(:unfilter)
+        expect(scanline).to receive(:decode_up).exactly(73).times.and_call_original
+      end
+    end
+
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    expect(TerminalImage::PngPreviewDecoder.decode(stream, 1, 1).pixels).to eq(expected.pixels)
+  end
+
   it 'samples filter-0 rows without allocating a reconstruction buffer' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
@@ -227,8 +244,8 @@ RSpec.describe 'ANSI PNG downsampling' do
         scanline_class = TerminalImage.const_get(:PngScanline)
         expect(scanline_class).to receive(:new).and_wrap_original do |build, *args|
           build.call(*args).tap do |scanline|
-            expect(scanline).to receive(:replay_up_rows).with(2).ordered.and_call_original
-            expect(scanline).to receive(:replay_up_rows).with(6).ordered.and_call_original
+            expect(scanline).to receive(:replay_up_rows).with(3).ordered.and_call_original
+            expect(scanline).to receive(:replay_up_rows).with(7).ordered.and_call_original
           end
         end
       end
