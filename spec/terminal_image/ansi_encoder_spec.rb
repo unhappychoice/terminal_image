@@ -69,9 +69,21 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
     end
 
-    it 'separates cell rows with newlines' do
+    it 'preserves complete ANSI rows and their separator at the byte limit' do
+      expected = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize)
+
       expect(described_class.encode(png([[red], [red], [blue], [blue]]), width: 80))
-        .to eq("#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m")
+        .to eq(expected)
+    end
+
+    it 'stops rendering when the next row and its separator would exceed the byte limit' do
+      row = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', row.bytesize * 2)
+      expect(described_class).to receive(:encode_line).twice.and_call_original
+
+      expect { described_class.encode(png([[red]] * 6), width: 80) }
+        .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
     end
 
     it 'encodes and resets every line of a tall odd-height image with transparency' do
