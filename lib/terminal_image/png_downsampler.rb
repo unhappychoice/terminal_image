@@ -65,8 +65,7 @@ module TerminalImage
       offsets = @header.interlace.zero? ? [0, 0, 0, 0] : ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
       return decode_full_pass(pixels, offsets, line_size) if @unscaled
 
-      columns = pass_samples(@columns, *offsets.first(2))
-      rows = pass_samples(@rows, *offsets.last(2))
+      columns, rows = [@columns, @rows].zip(offsets.each_slice(2)).map { |samples, pair| pass_samples(samples, *pair) }
       return method(:validate_filter) if columns.empty? || rows.empty?
 
       decode_pass(pixels, columns.transpose, rows.to_h, line_size)
@@ -96,7 +95,7 @@ module TerminalImage
     end
 
     def decode_pass(pixels, columns, rows, line_size)
-      scanline = PngScanline.new(line_size, @pixel_size)
+      scanline = PngScanline.for_samples(line_size, @pixel_size, @header.depth, columns.first)
       last_sampled_row = rows.keys.max
       lambda do |source, source_offset, y|
         next validate_filter(source, source_offset, y) if y > last_sampled_row
@@ -104,12 +103,12 @@ module TerminalImage
         scanline.decode(source, source_offset, y, rows.key?(y)) do |data, offset|
           write_row(pixels, rows[y], data, offset, columns)
         end
+        scanline = nil if y == last_sampled_row
       end
     end
 
     def validate_filter(source, source_offset, _row)
       filter = source.getbyte(source_offset)
-
       raise ChunkyPNG::NotSupported, "Unknown filter type: #{filter}!" if filter > ChunkyPNG::FILTER_PAETH
     end
 
@@ -205,13 +204,40 @@ module TerminalImage
   class PngScanline
     include ChunkyPNG::Canvas::PNGDecoding
 
-    def initialize(line_size, pixel_size)
-      @line_size = line_size
-      @pixel_size = pixel_size
+    def self.for_samples(line_size, pixel_size, depth, columns)
+      positions = if depth < 8
+                    columns.map { |x| 1 + ((x * depth) / 8) }.uniq
+                  else
+                    columns.uniq.flat_map do |x|
+                      start = 1 + (x * pixel_size)
+                      (start...(start + pixel_size)).to_a
+                    end
+                  end
+      new(line_size, pixel_size, positions.size == line_size - 1 ? nil : positions)
     end
 
-    def decode(source, source_offset, row, sampled)
+    def initialize(line_size, pixel_size, sample_positions = nil)
+      @line_size = line_size
+      @pixel_size = pixel_size
+      @sample_positions = sample_positions
+      @up_blocks = []
+    end
+
+    def decode(source, source_offset, row, sampled, &)
       filter = source.getbyte(source_offset)
+      if filter == ChunkyPNG::FILTER_UP && @sample_positions
+        decode_up(source, source_offset, row)
+        yield @sample_buffer, 0 if sampled
+        return
+      end
+
+      finish_up_run(row, filter)
+      decode_full(source, source_offset, row, filter, sampled, &)
+    end
+
+    private
+
+    def decode_full(source, source_offset, row, filter, sampled)
       if filter.zero? || (filter == ChunkyPNG::FILTER_SUB && !sampled)
         @previous_source = source
         @previous_offset = source_offset
@@ -223,7 +249,56 @@ module TerminalImage
       yield @buffer, offset if sampled
     end
 
-    private
+    def decode_up(source, source_offset, row)
+      @sample_buffer ||= "\x00".b * @line_size
+      previous, offset = up_reference(row)
+      @sample_positions.each do |position|
+        value = source.getbyte(source_offset + position) + previous.getbyte(offset + position)
+        @sample_buffer.setbyte(position, value & 0xff)
+      end
+      retain_up_row(source, source_offset)
+    end
+
+    def up_reference(row)
+      return [@sample_buffer, 0] if row.zero? || !@up_blocks.empty?
+      return [@previous_source, @previous_offset] if previous_unfiltered?
+
+      @buffer ||= "\x00".b * (2 * @line_size)
+      restore_previous_row(row) if @previous_source
+      [@buffer, row.even? ? @line_size : 0]
+    end
+
+    def previous_unfiltered?
+      @previous_source&.getbyte(@previous_offset)&.zero?
+    end
+
+    def retain_up_row(source, offset)
+      # The inflater retains each yielded buffer unchanged. Group adjacent rows in it.
+      last = @up_blocks.last
+      if last && last[0].equal?(source)
+        last[2] = offset
+      else
+        @up_blocks << [source, offset, offset]
+      end
+    end
+
+    def finish_up_run(row, filter)
+      return if @up_blocks.empty?
+
+      replay_up_rows(row) if filter > ChunkyPNG::FILTER_SUB
+      @up_blocks.clear
+    end
+
+    def replay_up_rows(row)
+      count = @up_blocks.sum { |_, first, last| ((last - first) / @line_size) + 1 }
+      y = row - count
+      @up_blocks.each do |source, first, last|
+        first.step(last, @line_size) do |offset|
+          reconstruct(source, offset, y, ChunkyPNG::FILTER_UP)
+          y += 1
+        end
+      end
+    end
 
     def reconstruct(source, source_offset, row, filter)
       @buffer ||= "\x00".b * (2 * @line_size)

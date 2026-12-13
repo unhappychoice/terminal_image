@@ -96,26 +96,23 @@ RSpec.describe 'ANSI PNG downsampling' do
     [1_000, true, 63],
     [1_002, true, 251]
   ].each do |size, interlace, rows|
-    it "unfilters through the sampled row for a 1 × 1 preview of a #{size} × #{size} PNG (interlace: #{interlace})" do
+    it "reconstructs one packed byte per Up row for a 1 × 1 preview (#{size}, interlace: #{interlace})" do
       pixels = Array.new(size * size) { |index| colors[(index ^ (index / size)) % colors.length] }
       source = ChunkyPNG::Image.new(size, size, pixels)
       blob = source.to_blob(interlace: interlace, color_mode: ChunkyPNG::COLOR_INDEXED, filtering: ChunkyPNG::FILTER_UP)
       expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(1, 1)
 
-      unfiltered_rows = []
       expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
-        sampler = build.call(*args)
-        allow(sampler).to receive(:unfilter).and_wrap_original do |unfilter, data, offset, row|
-          unfiltered_rows << row
-          unfilter.call(data, offset, row)
+        expect(args.last.size).to eq(1)
+        build.call(*args).tap do |scanline|
+          expect(scanline).not_to receive(:unfilter)
+          expect(scanline).to receive(:decode_up).exactly(rows).times.and_call_original
         end
-        sampler
       end
 
       stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
       actual = TerminalImage::PngPreviewDecoder.decode(stream, 1, 1)
       expect(actual.pixels).to eq(expected.pixels)
-      expect(unfiltered_rows).to eq((0...rows).to_a)
     end
   end
 
@@ -166,13 +163,13 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(rows).to be_empty
   end
 
-  it 'matches full decode and resize when sampled rows depend on unsampled None and Sub rows' do
+  it 'matches full decode when Average and Paeth need full rows after Up runs' do
     # Each 40,005-byte row spans several inflate blocks.
     source = image.resample_nearest_neighbor(10_001, image.height)
     mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
     stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
     data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-    filters = %i[none none up sub average sub paeth sub up sub none]
+    filters = %i[none up up average sub up paeth up sub up none]
     line_size = (source.width * 4) + 1
 
     filters.each_with_index.reverse_each do |filter, y|
