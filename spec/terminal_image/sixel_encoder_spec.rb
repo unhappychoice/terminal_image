@@ -6,6 +6,38 @@ require 'timeout'
 require 'tmpdir'
 
 RSpec.describe TerminalImage::SixelEncoder do
+  context 'when the GIF logical canvas exceeds the source pixel limit' do
+    let(:gif_path) { 'spec/files/offset-opaque.gif' }
+    let(:url) { 'https://example.com/offset-opaque.gif' }
+
+    before do
+      stub_const('TerminalImage::RasterLimit::MAX_PIXELS', 99)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+      expect(Process).not_to receive(:spawn)
+    end
+
+    [nil, [1, 1]].product(%i[encode show]).each do |size, method|
+      it "rejects the file before #{method} starts the converter with size #{size.inspect}" do
+        File.open(gif_path, 'rb') do |file|
+          file.pos = 3
+          expect { TerminalImage.public_send(method, file, sixel: true, size: size) }
+            .to raise_error(TerminalImage::ImageTooLarge, /10x10 exceeds the 99 pixel limit/)
+          expect(file.pos).to eq(3)
+        end
+      end
+
+      it "rejects the download before #{method}_url starts the converter with size #{size.inspect}" do
+        allow(TerminalImage::URLDownload).to receive(:write) do |_, file, **|
+          file.write(File.binread(gif_path))
+        end
+
+        expect { TerminalImage.public_send(:"#{method}_url", url, sixel: true, size: size) }
+          .to raise_error(TerminalImage::ImageTooLarge, /10x10 exceeds the 99 pixel limit/)
+      end
+    end
+  end
+
   context 'when img2sixel stalls' do
     around do |example|
       Dir.mktmpdir do |directory|

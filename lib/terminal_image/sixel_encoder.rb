@@ -5,6 +5,7 @@ require 'strscan'
 require 'tempfile'
 require 'timeout'
 require 'terminal_image/preview_size'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelEncoder
@@ -63,6 +64,7 @@ module TerminalImage
 
       def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
+        check_gif_canvas(file)
         header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
@@ -72,6 +74,14 @@ module TerminalImage
       end
 
       private
+
+      def check_gif_canvas(file)
+        file.rewind
+        header = file.read(10)&.b
+        return unless header&.bytesize == 10 && header.start_with?('GIF87a', 'GIF89a')
+
+        RasterLimit.check(*header.unpack('v2', offset: 6))
+      end
 
       def with_converter_input(file, header, &)
         return normalize_ppm(file, header, &) if header&.raster_position && header.maximum > 255
