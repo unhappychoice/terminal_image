@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'chunky_png'
 require 'fastimage'
 require 'strscan'
 require 'tempfile'
@@ -69,6 +70,7 @@ module TerminalImage
 
       def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
+        check_png_raster(file)
         check_gif_canvas(file)
         header = PNMHeader.read(file, PNMHeader::BINARY_SAMPLE_MAGIC) if header.equal?(UNPROBED_HEADER)
         validate_jpeg_source(file) unless header
@@ -88,6 +90,15 @@ module TerminalImage
         raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
 
         RasterLimit.check(width, height)
+      end
+
+      def check_png_raster(file)
+        file.rewind
+        header = file.read(24)&.b
+        return unless header&.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
+        return unless header.byteslice(12, 4) == 'IHDR'
+
+        RasterLimit.check(*header.unpack('NN', offset: 16))
       end
 
       def check_gif_canvas(file)
