@@ -171,8 +171,10 @@ The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exce
 before resizing, even if the resized image would fit.
 
 With the unreleased version from [Git](#install-from-git), PNG decoding for ANSI uses the same
-scanline budget as Kitty resizing. ANSI `show` streams non-interlaced PNGs, so malformed image data
-can raise after some rows have been written.
+scanline budget as Kitty resizing.
+When using ANSI, `encode` and `encode_url` raise `TerminalImage::ImageTooLarge` if the encoded
+string would exceed 10 MiB, including escape sequences and newlines.
+ANSI `show` streams non-interlaced PNGs, so malformed image data can raise after some rows have been written.
 
 Supported formats:
 

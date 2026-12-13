@@ -18,4 +18,10 @@ RSpec.describe 'README release guidance' do
     expect(download_limits).to match(git_link)
     expect(download_limits).to include('10 MiB', 'download_timeout:', 'redirect bodies')
   end
+
+  it 'labels the ANSI encoded output limit as unreleased' do
+    ansi_limits = readme.split("\n\n").find { |paragraph| paragraph.include?('PNG decoding for ANSI') }
+    expect(ansi_limits).to start_with('With the unreleased version from [Git](#install-from-git)')
+    expect(ansi_limits).to include('`encode` and `encode_url`', '10 MiB', 'including escape sequences and newlines')
+  end
 end
