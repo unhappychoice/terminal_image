@@ -130,6 +130,27 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  it 'raises the HTTP status error when the error response body stalls' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      worker = Thread.new do
+        respond(server) do |socket|
+          socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 1\r\n\r\n")
+          socket.eof?
+        end
+      end
+
+      begin
+        url = "http://127.0.0.1:#{server.addr[1]}/sample.png"
+        expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 0.5) }
+          .to raise_error(Net::HTTPClientException) { |error| expect(error.response.code).to eq('404') }
+        expect(worker.join(2)).to eq(worker)
+        expect(worker.value).to be(true)
+      ensure
+        worker.kill.join
+      end
+    end
+  end
+
   it 'rejects an oversized declared body before switching connections' do
     with_responses('') do |destination|
       length = TerminalImage::URLDownload::MAX_BYTES + 1
