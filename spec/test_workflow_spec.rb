@@ -26,6 +26,12 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(actions).to all(match(/@[0-9a-f]{40}\z/))
   end
 
+  it 'runs RuboCop lint checks on the RSpec suite' do
+    steps = jobs.fetch('lint').fetch('steps')
+
+    expect(steps).to include('name' => 'Lint RSpec specs', 'run' => 'bundle exec rubocop --only Lint spec')
+  end
+
   it 'disables Git credential persistence in every test workflow job' do
     jobs.each_value do |job|
       expect(job.fetch('steps')).to include(a_hash_including(

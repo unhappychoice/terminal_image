@@ -5,6 +5,7 @@ require 'strscan'
 require 'tempfile'
 require 'timeout'
 require 'terminal_image/preview_size'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelEncoder
@@ -63,11 +64,12 @@ module TerminalImage
 
       def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
+        check_gif_canvas(file)
         header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
         validate_jpeg_source(file) unless header
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file, header) { |input| convert(input, command, destination) }
+        with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
       ensure
         file.pos = position if position
       end
@@ -81,6 +83,14 @@ module TerminalImage
         raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
 
         RasterLimit.check(width, height)
+      end
+
+      def check_gif_canvas(file)
+        file.rewind
+        header = file.read(10)&.b
+        return unless header&.bytesize == 10 && header.start_with?('GIF87a', 'GIF89a')
+
+        RasterLimit.check(*header.unpack('v2', offset: 6))
       end
 
       def with_converter_input(file, header, &)
@@ -138,10 +148,8 @@ module TerminalImage
     private_constant :PPMNormalization
     extend PPMNormalization
 
-    module Conversion
-      private
-
-      def convert(file, command, destination)
+    class Converter
+      def self.run(file, command, destination)
         Tempfile.create do |error|
           result, status = run_converter(file, command, destination, error)
           unless status.success? && !result.nil?
@@ -153,45 +161,48 @@ module TerminalImage
         end
       end
 
-      def run_converter(file, command, destination, error)
-        IO.pipe(binmode: true) do |output, writer|
-          wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
-          writer.close
-          read_conversion(output, destination, wait)
+      class << self
+        private
+
+        def run_converter(file, command, destination, error)
+          IO.pipe(binmode: true) do |output, writer|
+            wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+            writer.close
+            read_conversion(output, destination, wait)
+          ensure
+            terminate(wait) if wait&.alive?
+          end
+        end
+
+        def read_conversion(output, destination, wait)
+          Timeout.timeout(CONVERSION_TIMEOUT) do
+            [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+          end
+        rescue Timeout::Error
+          raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+        end
+
+        def terminate(wait)
+          Process.kill('KILL', wait.pid)
+        rescue Errno::ESRCH
+          nil
         ensure
-          terminate(wait) if wait&.alive?
+          wait.join
         end
-      end
 
-      def read_conversion(output, destination, wait)
-        Timeout.timeout(CONVERSION_TIMEOUT) do
-          [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+        def write_sixel(output, destination)
+          chunk = String.new
+          until output.eof?
+            output.readpartial(16 * 1024, chunk)
+            destination.write(chunk)
+            destination.flush
+            ends_with_newline = chunk.end_with?("\n")
+          end
+          ends_with_newline
         end
-      rescue Timeout::Error
-        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
-      end
-
-      def terminate(wait)
-        Process.kill('KILL', wait.pid)
-      rescue Errno::ESRCH
-        nil
-      ensure
-        wait.join
-      end
-
-      def write_sixel(output, destination)
-        chunk = String.new
-        until output.eof?
-          output.readpartial(16 * 1024, chunk)
-          destination.write(chunk)
-          destination.flush
-          ends_with_newline = chunk.end_with?("\n")
-        end
-        ends_with_newline
       end
     end
-    private_constant :Conversion
-    extend Conversion
+    private_constant :Converter
 
     class PNMHeader
       Metadata = Struct.new(:dimensions, :maximum, :raster_position)

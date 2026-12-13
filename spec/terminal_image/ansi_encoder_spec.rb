@@ -59,6 +59,16 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.encode(png([[transparent], [transparent]]), width: 80)).to eq("\e[49m \e[0m")
     end
 
+    it 'preserves the exact escapes across runs of all four visibility combinations' do
+      visible = ChunkyPNG::Color.rgba(0, 0, 0, 128)
+      hidden = ChunkyPNG::Color.rgba(255, 0, 0, 127)
+      rows = [[visible, hidden, hidden, visible], [visible, visible, hidden, hidden]]
+      rows = rows.map { |row| row.flat_map { |pixel| [pixel] * 20 } }
+      expected = "#{fg(0, 0, 0)}#{bg(0, 0, 0)}#{'▀' * 20}\e[49m#{'▄' * 20}#{' ' * 20}#{'▀' * 20}\e[0m"
+
+      expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
+    end
+
     it 'separates cell rows with newlines' do
       expect(described_class.encode(png([[red], [red], [blue], [blue]]), width: 80))
         .to eq("#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m")
