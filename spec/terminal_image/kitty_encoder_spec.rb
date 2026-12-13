@@ -12,6 +12,30 @@ RSpec.describe TerminalImage::KittyEncoder do
     expect(Base64.strict_decode64(payloads.join)).to eq(png)
   end
 
+  %i[encode show].each do |method|
+    it "preserves the PNG and frame boundaries across short reads in #{method}" do
+      png = File.binread('images/sample.png')
+      input = StringIO.new(png)
+      allow(input).to receive(:read).and_wrap_original do |read, length|
+        expect(length).to be_between(1, 3072)
+        read.call([length, 1024].min)
+      end
+
+      output = if method == :show
+                 StringIO.new.tap { |stream| described_class.show(input, stream) }.string
+               else
+                 described_class.encode(input)
+               end
+      flags, payloads = output.scan(/\e_G[^;]*m=([01]);([^\e]+)\e\\/).transpose
+
+      expect(payloads.size).to be > 1
+      expect(payloads.map(&:bytesize)).to all(be <= 4096)
+      expect(flags).to eq(Array.new(payloads.size - 1, '1') + ['0'])
+      expect(payloads[0...-1]).to all(match(/\A[^=]+\z/))
+      expect(Base64.strict_decode64(payloads.join)).to eq(png)
+    end
+  end
+
   it 'preserves PNG bytes and IO encoding when transcoding is enabled' do
     path = 'spec/files/sample.png'
     binary_output = File.open(path, 'rb') { |file| described_class.encode(file) }

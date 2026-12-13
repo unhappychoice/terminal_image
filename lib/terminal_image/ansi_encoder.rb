@@ -18,13 +18,18 @@ module TerminalImage
     RESET = "\e[0m"
     DEFAULT_WIDTH = 80
     MIN_VISIBLE_ALPHA = 128
+    MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 
     class << self
       def encode(file, width: terminal_width, height: nil)
         output = +''
         each_row(file, width: width, height: height) do |row|
-          output << "\n" unless output.empty?
-          output << row
+          separator = output.empty? ? '' : "\n"
+          if output.bytesize + separator.bytesize + row.bytesize > MAX_OUTPUT_BYTES
+            raise ImageTooLarge, "ANSI output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
+          end
+
+          output << separator << row
         end
         output
       end
@@ -32,11 +37,10 @@ module TerminalImage
       def each_row(file, width: terminal_width, height: nil)
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
-        image = decode(stream, width, height)
-        (0...image.height).step(2) do |y|
-          top = image.row(y)
-          bottom = y + 1 < image.height ? image.row(y + 1) : []
-          yield encode_line(top, bottom)
+        header = stream.header_chunk
+        fitted = PreviewSize.fit(header.width, header.height, width, height)
+        PngPreviewDecoder.each_row(stream, *fitted).each_slice(2) do |top, bottom|
+          yield encode_line(top, bottom || [])
         end
       end
 
@@ -46,12 +50,6 @@ module TerminalImage
 
       private
 
-      def decode(stream, width, height)
-        header = stream.header_chunk
-        fitted = PreviewSize.fit(header.width, header.height, width, height)
-        PngPreviewDecoder.decode(stream, *fitted)
-      end
-
       def console_width
         IO.console&.winsize&.last
       rescue SystemCallError
@@ -59,25 +57,31 @@ module TerminalImage
       end
 
       def encode_line(top, bottom)
-        active_fg = nil
-        active_bg = :unknown
-        top.each_index.with_object(+'') do |x, output|
-          fg, bg, glyph = cell_attributes(top[x], bottom[x])
+        active_fg = active_bg = :unknown
+        output = +''
+        each_cell(top, bottom) do |fg, bg, glyph|
           output << color_sequence(38, fg) if fg && fg != active_fg
           output << (bg ? color_sequence(48, bg) : DEFAULT_BACKGROUND) if bg != active_bg
           active_fg = fg || active_fg
           active_bg = bg
           output << glyph
-        end << RESET
+        end
+        output << RESET
       end
 
-      def cell_attributes(top, bottom)
-        top = visible_rgb(top)
-        bottom = visible_rgb(bottom)
-        return [top, bottom, UPPER_HALF_BLOCK] if top
-        return [bottom, nil, LOWER_HALF_BLOCK] if bottom
+      def each_cell(top, bottom)
+        top.each_index do |x|
+          upper = visible_rgb(top[x])
+          lower = visible_rgb(bottom[x])
+          yield upper || lower, upper && lower, cell_glyph(upper, lower)
+        end
+      end
 
-        [nil, nil, ' ']
+      def cell_glyph(upper, lower)
+        return UPPER_HALF_BLOCK if upper
+        return LOWER_HALF_BLOCK if lower
+
+        ' '
       end
 
       def visible_rgb(color)
@@ -120,6 +124,7 @@ module TerminalImage
       end
 
       def png_source(file, width, height)
+        file.rewind if file.respond_to?(:rewind)
         type = FastImage.type(file)
         return file if type == :png
 

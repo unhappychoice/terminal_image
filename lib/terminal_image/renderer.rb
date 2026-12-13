@@ -52,7 +52,12 @@ module TerminalImage
       converter ? SixelEncoder::Backend.new(converter) : AnsiBackend
     end
 
-    def kitty_png?(file) = direct_kitty? && FastImage.type(file) == :png
+    def kitty_png?(file)
+      return false unless direct_kitty?
+
+      file.rewind if file.respond_to?(:rewind)
+      FastImage.type(file) == :png
+    end
 
     def direct_kitty?
       ENV['TERM'] == 'xterm-kitty' && ENV['TMUX'].to_s.empty? && ENV['STY'].to_s.empty?

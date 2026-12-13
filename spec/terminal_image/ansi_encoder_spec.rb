@@ -59,9 +59,31 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.encode(png([[transparent], [transparent]]), width: 80)).to eq("\e[49m \e[0m")
     end
 
-    it 'separates cell rows with newlines' do
+    it 'preserves the exact escapes across runs of all four visibility combinations' do
+      visible = ChunkyPNG::Color.rgba(0, 0, 0, 128)
+      hidden = ChunkyPNG::Color.rgba(255, 0, 0, 127)
+      rows = [[visible, hidden, hidden, visible], [visible, visible, hidden, hidden]]
+      rows = rows.map { |row| row.flat_map { |pixel| [pixel] * 20 } }
+      expected = "#{fg(0, 0, 0)}#{bg(0, 0, 0)}#{'▀' * 20}\e[49m#{'▄' * 20}#{' ' * 20}#{'▀' * 20}\e[0m"
+
+      expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
+    end
+
+    it 'preserves complete ANSI rows and their separator at the byte limit' do
+      expected = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize)
+
       expect(described_class.encode(png([[red], [red], [blue], [blue]]), width: 80))
-        .to eq("#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m")
+        .to eq(expected)
+    end
+
+    it 'stops rendering when the next row and its separator would exceed the byte limit' do
+      row = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', row.bytesize * 2)
+      expect(described_class).to receive(:encode_line).twice.and_call_original
+
+      expect { described_class.encode(png([[red]] * 6), width: 80) }
+        .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
     end
 
     it 'encodes and resets every line of a tall odd-height image with transparency' do
@@ -105,7 +127,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       end
     end
 
-    it 'emits no rows when a trailing IDAT CRC fails after all scanlines have decoded' do
+    it 'raises for a trailing IDAT CRC after emitting complete row pairs' do
       stream = ChunkyPNG::Image.new(2, 4, red).to_datastream
       stream.data_chunks << ChunkyPNG::Chunk::ImageData.new('IDAT', ''.b)
       blob = stream.to_blob
@@ -115,7 +137,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
       expect { described_class.each_row(StringIO.new(blob), width: 80) { |row| rows << row } }
         .to raise_error(ChunkyPNG::CRCMismatch)
-      expect(rows).to be_empty
+      expect(rows.size).to eq(2)
     end
 
     it 'scales wide images down to the given width, keeping the aspect ratio' do
@@ -212,17 +234,21 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(inflater).to be_closed
     end
 
-    it 'renders packed Adam7 scanlines split across IDAT chunks' do
+    it 'uses the scanline decoder for an unscaled packed Adam7 PNG split across IDAT chunks' do
       image = ChunkyPNG::Image.new(5, 3, [red, blue, red, blue, red] * 3)
       options = { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 1 }
-      plain_png = image.to_blob(**options)
       stream = image.to_datastream(**options, interlace: true)
       stream.data_chunks = stream.data_chunks.first.content.bytes.each_slice(3).map do |bytes|
         ChunkyPNG::Chunk::ImageData.new('IDAT', bytes.pack('C*'))
       end
 
-      expect(described_class.encode(StringIO.new(stream.to_blob), width: 80))
-        .to eq(described_class.encode(StringIO.new(plain_png), width: 80))
+      expect(ChunkyPNG::Image).not_to receive(:from_datastream)
+
+      expected = [
+        described_class.send(:encode_line, image.row(0), image.row(1)),
+        described_class.send(:encode_line, image.row(2), [])
+      ].join("\n")
+      expect(described_class.encode(StringIO.new(stream.to_blob), width: 80)).to eq(expected)
     end
   end
 

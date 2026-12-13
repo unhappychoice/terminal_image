@@ -11,15 +11,19 @@ module TerminalImage
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
     # Keep the interval representable even with signed 32-bit timer seconds.
     MAX_TIMEOUT = (2**31) - 1
-    private_constant :MAX_TIMEOUT
+
+    BodyBudget = Struct.new(:file, :remaining)
 
     class HTTP < Net::HTTP
+      MAX_CHUNK_FRAMING_BYTES = MAX_BYTES
+      private_constant :MAX_CHUNK_FRAMING_BYTES
+
       attr_writer :download_deadline
 
       def get_image(path, reused:)
         request(Net::HTTP::Get.new(path, 'Accept-Encoding' => 'identity')) do |response|
           reused = false
-          yield response
+          with_chunk_framing(response) { yield response }
         end
       rescue EOFError, Errno::ECONNRESET, Errno::EPIPE
         # A keep-alive socket can close between Net::HTTP's EOF check and the request.
@@ -29,8 +33,8 @@ module TerminalImage
         retry
       end
 
-      module DeadlineRead
-        attr_writer :download_deadline
+      module BoundedRead
+        attr_writer :download_deadline, :chunk_framing_remaining
 
         def read(...)
           # Net::HTTP may try to read the chunk terminator after a failed body read.
@@ -39,10 +43,38 @@ module TerminalImage
 
           super
         end
+
+        # During a chunked body, Net::HTTP uses readuntil for chunk-size and trailer lines.
+        def readuntil(terminator, *, limit: nil)
+          return super unless @chunk_framing_remaining
+
+          reject_chunk_framing unless @chunk_framing_remaining.positive?
+          line = super(terminator, *, limit: [limit, @chunk_framing_remaining].compact.min)
+          @chunk_framing_remaining -= line.bytesize
+          line
+        rescue Net::ReadLimitExceeded
+          raise if !@chunk_framing_remaining || (limit && limit < @chunk_framing_remaining)
+
+          reject_chunk_framing
+        end
+
+        private
+
+        def reject_chunk_framing
+          close
+          raise ImageTooLarge, "HTTP chunk framing exceeds the #{MAX_CHUNK_FRAMING_BYTES}-byte limit"
+        end
       end
-      private_constant :DeadlineRead
+      private_constant :BoundedRead
 
       private
+
+      def with_chunk_framing(response)
+        @socket&.chunk_framing_remaining = MAX_CHUNK_FRAMING_BYTES if response.chunked?
+        yield
+      ensure
+        @socket&.chunk_framing_remaining = nil
+      end
 
       def connect
         remaining = @download_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -54,11 +86,10 @@ module TerminalImage
 
       def on_connect
         super
-        @socket.extend(DeadlineRead)
+        @socket.extend(BoundedRead)
         @socket.download_deadline = @download_deadline
       end
     end
-    private_constant :HTTP
 
     module ImageURI
       private
@@ -79,8 +110,29 @@ module TerminalImage
       rescue URI::Error => e
         raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
+
+      def redirect_connection(uri, visited)
+        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
+          uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
+
+        host = uri.hostname.downcase
+        port = uri.port
+        raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
+
+        [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
+      end
+
+      def proxy_arguments(uri)
+        return [nil] unless (proxy = uri.find_proxy)
+        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
+
+        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
+        [proxy.hostname, proxy.port, user, password]
+      rescue URI::Error
+        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
+      end
     end
-    private_constant :ImageURI
+    private_constant :MAX_TIMEOUT, :BodyBudget, :HTTP, :ImageURI
     extend ImageURI
 
     class << self
@@ -103,20 +155,21 @@ module TerminalImage
         uri = parse_image_uri(url)
         visited = Set.new
         connection = redirect_connection(uri, visited)
-        uri, connection = download_session(uri, connection, file, deadline, visited) while uri
+        budget = BodyBudget.new(file, MAX_BYTES)
+        uri, connection = download_session(uri, connection, budget, deadline, visited) while uri
       end
 
-      def download_session(uri, connection, file, deadline, visited)
+      def download_session(uri, connection, budget, deadline, visited)
         host, port, proxy, ssl = connection
         HTTP.start(host, port, *proxy, use_ssl: ssl, max_retries: 0, download_deadline: deadline) do |http|
-          follow_redirects(uri, connection, file, visited, http)
+          follow_redirects(uri, connection, budget, visited, http)
         end
       end
 
-      def follow_redirects(uri, connection, file, visited, http)
+      def follow_redirects(uri, connection, budget, visited, http)
         reused = false
         loop do
-          response = receive(uri, file, http, reused: reused) do |redirect|
+          response = receive(uri, budget, http, reused: reused) do |redirect|
             uri = redirect_uri(uri, redirect, visited.size)
             target_connection = redirect_connection(uri, visited)
             # Leaving the response block early skips Net::HTTP's automatic body read.
@@ -128,47 +181,29 @@ module TerminalImage
         end
       end
 
-      def redirect_connection(uri, visited)
-        raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
-          uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
-
-        host = uri.hostname.downcase
-        port = uri.port
-        raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
-
-        [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
-      end
-
-      def receive(uri, file, http, reused:)
+      def receive(uri, budget, http, reused:)
         http.get_image(uri.request_uri, reused: reused) do |response|
           raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
 
           expected_bytes = response.content_length
           check_size(expected_bytes.to_i)
           redirect = REDIRECT_CODES.include?(response.code) && response['location']
-          yield response if redirect
-          write_body(response, file, http, expected_bytes)
           response.value unless redirect
+          yield response if redirect
+          check_size(expected_bytes.to_i, budget.remaining)
+          write_body(response, budget, http, expected_bytes)
         end
       end
 
-      def proxy_arguments(uri)
-        return [nil] unless (proxy = uri.find_proxy)
-        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
-
-        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
-        [proxy.hostname, proxy.port, user, password]
-      rescue URI::Error
-        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
-      end
-
-      def write_body(response, file, http, expected_bytes)
+      def write_body(response, budget, http, expected_bytes)
         successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|
-          bytes += chunk.bytesize
-          check_size(bytes)
-          file.write(chunk) if successful
+          size = chunk.bytesize
+          check_size(size, budget.remaining)
+          budget.remaining -= size
+          bytes += size
+          budget.file.write(chunk) if successful
         end
         check_complete_body(response, bytes, expected_bytes)
       end
@@ -193,8 +228,8 @@ module TerminalImage
         raise size_error, cause: nil if size_error
       end
 
-      def check_size(bytes)
-        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit" if bytes > MAX_BYTES
+      def check_size(bytes, limit = MAX_BYTES)
+        raise ImageTooLarge, "Image download exceeds the #{MAX_BYTES}-byte limit" if bytes > limit
       end
     end
   end

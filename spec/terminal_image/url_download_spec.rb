@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'io/wait'
 require 'socket'
 require 'terminal_image'
 
@@ -39,7 +40,7 @@ RSpec.describe 'URL downloads' do
             socket.write("HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\n\r\n")
             expect(read_request(socket)).to eq("GET /redirected.png HTTP/1.1\r\n")
             socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100\r\nx")
-            IO.select([socket], nil, nil, 2) && socket.eof?
+            socket.wait_readable(2) && socket.eof?
           else
             send_chunks(socket)
           end
@@ -65,6 +66,28 @@ RSpec.describe 'URL downloads' do
   def send_image(socket, image)
     socket.write("HTTP/1.1 200 OK\r\nContent-Length: #{image.bytesize}\r\n\r\n")
     socket.write(image)
+  end
+
+  def with_keep_alive_redirect(body, final_response)
+    TCPServer.open('127.0.0.1', 0) do |server|
+      worker = Thread.new do
+        respond(server) do |socket|
+          socket.write("HTTP/1.1 302 Found\r\nLocation: /final.png\r\nContent-Length: #{body.bytesize}\r\n\r\n")
+          socket.write(body)
+          expect(read_request(socket)).to eq("GET /final.png HTTP/1.1\r\n")
+          socket.write(final_response)
+          socket.wait_readable(2) && socket.eof?
+        end
+      end
+
+      begin
+        yield "http://127.0.0.1:#{server.addr[1]}/sample.png"
+        expect(worker.join(3)).to eq(worker)
+        expect(worker.value).to be(true)
+      ensure
+        worker.kill.join
+      end
+    end
   end
 
   def expect_image_download(server, image)
@@ -129,6 +152,27 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  it 'raises the HTTP status error when the error response body stalls' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      worker = Thread.new do
+        respond(server) do |socket|
+          socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 1\r\n\r\n")
+          socket.eof?
+        end
+      end
+
+      begin
+        url = "http://127.0.0.1:#{server.addr[1]}/sample.png"
+        expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 0.5) }
+          .to raise_error(Net::HTTPClientException) { |error| expect(error.response.code).to eq('404') }
+        expect(worker.join(2)).to eq(worker)
+        expect(worker.value).to be(true)
+      ensure
+        worker.kill.join
+      end
+    end
+  end
+
   it 'rejects an oversized declared body before switching connections' do
     with_responses('') do |destination|
       length = TerminalImage::URLDownload::MAX_BYTES + 1
@@ -140,11 +184,23 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  it 'keeps the remaining byte budget when a redirect closes the connection' do
+    body = 'x' * (TerminalImage::URLDownload::MAX_BYTES - 3)
+    redirect = "HTTP/1.1 302 Found\r\nLocation: /final.png\r\nConnection: close\r\n" \
+               "Content-Length: #{body.bytesize}\r\n\r\n#{body}"
+    response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nxxxx"
+
+    with_responses(redirect, response) do |url|
+      expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 5) }
+        .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+    end
+  end
+
   def send_chunks(socket)
     socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
     40.times do
       socket.write("1\r\nx\r\n")
-      return socket.eof? if IO.select([socket], nil, nil, 0.05)
+      return socket.eof? if socket.wait_readable(0.05)
     end
     socket.write("0\r\n\r\n")
     false
@@ -152,7 +208,80 @@ RSpec.describe 'URL downloads' do
     true
   end
 
+  def chunked_image_response(extension: '', trailer: '')
+    image = File.binread('spec/files/sample.png')
+    chunks = [image.byteslice(0, 1), image.byteslice(1..)].map do |part|
+      "#{part.bytesize.to_s(16)}#{extension}\r\n#{part}\r\n"
+    end
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n#{chunks.join}0\r\n#{trailer}"
+  end
+
   { show_url: :show, encode_url: :encode }.each do |method, renderer|
+    it "renders at the shared byte limit on a reused connection from #{method}" do
+      image = File.binread('spec/files/sample.png')
+      body = 'x' * (TerminalImage::URLDownload::MAX_BYTES - image.bytesize)
+      response = "HTTP/1.1 200 OK\r\nContent-Length: #{image.bytesize}\r\n\r\n#{image}"
+      expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
+
+      with_keep_alive_redirect(body, response) do |url|
+        TerminalImage.public_send(method, url, download_timeout: 5)
+      end
+    end
+
+    {
+      'declared' => "Content-Length: 4\r\n\r\n",
+      'chunked' => "Transfer-Encoding: chunked\r\n\r\n4\r\nxxxx"
+    }.each do |framing, response|
+      it "closes the connection when a #{framing} response exceeds the shared byte limit from #{method}" do
+        body = 'x' * (TerminalImage::URLDownload::MAX_BYTES - 3)
+        expect(TerminalImage).not_to receive(renderer)
+
+        with_keep_alive_redirect(body, "HTTP/1.1 200 OK\r\n#{response}") do |url|
+          expect { TerminalImage.public_send(method, url, download_timeout: 5) }
+            .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+        end
+      end
+    end
+
+    it "renders a chunked image with extensions and trailers from #{method}" do
+      image = File.binread('spec/files/sample.png')
+      response = chunked_image_response(extension: ';test=yes', trailer: "X-Test: yes\r\n\r\n")
+      expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
+
+      with_responses(response) { |url| TerminalImage.public_send(method, url) }
+    end
+
+    {
+      extensions: { extension: ";test=#{'x' * 64}" },
+      trailers: { trailer: "X-Test: #{'x' * 64}\r\n" * 2 },
+      'extensions and trailers' => { extension: ";test=#{'x' * 20}", trailer: "X-Test: #{'x' * 64}\r\n" }
+    }.each do |framing, options|
+      it "closes the connection without rendering when #{framing} exceed the framing budget from #{method}" do
+        stub_const('TerminalImage::URLDownload::HTTP::MAX_CHUNK_FRAMING_BYTES', 128)
+        expect(TerminalImage).not_to receive(renderer)
+
+        TCPServer.open('127.0.0.1', 0) do |server|
+          worker = Thread.new do
+            respond(server) do |socket|
+              socket.write(chunked_image_response(**options))
+              socket.wait_readable(2) && socket.eof?
+            end
+          rescue Errno::ECONNRESET, Errno::EPIPE
+            true
+          end
+
+          begin
+            url = "http://127.0.0.1:#{server.addr[1]}/sample.png"
+            expect { TerminalImage.public_send(method, url, download_timeout: 2) }
+              .to raise_error(TerminalImage::ImageTooLarge, /chunk framing/)
+            expect(worker.value).to be(true)
+          ensure
+            worker.kill.join
+          end
+        end
+      end
+    end
+
     it "rejects out-of-range timeouts before starting a timer or connecting from #{method}" do
       expect(Timeout).not_to receive(:timeout)
       expect(TerminalImage::URLDownload.const_get(:HTTP)).not_to receive(:start)
@@ -242,7 +371,7 @@ RSpec.describe 'URL downloads' do
       allow(ENV).to receive(:[]).and_call_original
       allow(ENV).to receive(:[]).with('https_proxy').and_return("http://127.0.0.1:#{server.addr[1]}")
       allow(ENV).to receive(:[]).with('no_proxy').and_return('')
-      worker = Thread.new { respond(server) { |socket| IO.select([socket], nil, nil, 2) && socket.eof? } }
+      worker = Thread.new { respond(server) { |socket| socket.wait_readable(2) && socket.eof? } }
 
       begin
         expect { TerminalImage.encode_url('https://192.0.2.1/sample.png', download_timeout: 0.5) }

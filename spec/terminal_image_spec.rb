@@ -93,6 +93,48 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  context 'when the PNG source exceeds the Sixel raster limit' do
+    let(:oversized_png) do
+      stream = ChunkyPNG::Image.new(1, 1).to_datastream
+      stream.header_chunk.width = 10_000
+      stream.header_chunk.height = 5_001
+      stream.to_blob
+    end
+
+    before do
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/usr/bin/img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      expect(Process).not_to receive(:spawn)
+    end
+
+    [nil, [2, 1]].each do |size|
+      %i[encode show].each do |method|
+        it "rejects a local PNG in #{method} with size #{size.inspect} before starting img2sixel" do
+          source = StringIO.new(oversized_png)
+          source.pos = 8
+
+          expect { described_class.public_send(method, source, size: size) }
+            .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+          expect(source.pos).to eq(8)
+        end
+      end
+
+      context "with a URL and preview size #{size.inspect}" do
+        include_context 'with an image URL'
+
+        let(:image) { oversized_png }
+
+        %i[encode_url show_url].each do |method|
+          it "rejects the PNG in #{method} before starting img2sixel" do
+            expect { described_class.public_send(method, url, size: size) }
+              .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+          end
+        end
+      end
+    end
+  end
+
   shared_context 'with ANSI fallback' do
     let(:ansi_encoder) { TerminalImage::AnsiEncoder }
 
@@ -100,6 +142,48 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
       allow(ansi_encoder).to receive(:terminal_width).and_return(2)
+    end
+  end
+
+  context 'with an oversized JPEG selected for Sixel' do
+    include_context 'with an image URL'
+
+    let(:url) { 'http://example.com/sample.jpg' }
+    let(:image) do
+      jpeg = File.binread('spec/files/sample.jpg')
+      frame = jpeg.index("\xff\xc0".b)
+      jpeg[frame + 5, 4] = [5001, 10_000].pack('n2')
+      jpeg
+    end
+
+    before do
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      expect(Process).not_to receive(:spawn)
+    end
+
+    [nil, [1, 1]].each do |size|
+      %i[encode show].each do |method|
+        it "rejects a local JPEG for #{method} with size #{size.inspect} before starting img2sixel" do
+          Tempfile.create do |file|
+            file.binmode
+            file.write(image)
+            file.rewind
+
+            expect { described_class.public_send(method, file, size: size) }
+              .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+          end
+        end
+      end
+
+      %i[encode_url show_url].each do |method|
+        it "rejects a downloaded JPEG for #{method} with size #{size.inspect} before starting img2sixel" do
+          expect { described_class.public_send(method, url, size: size) }
+            .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+        end
+      end
     end
   end
 
@@ -498,6 +582,21 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect { expect(TerminalImage.show(file)).to be_nil }.to output("\n").to_stdout
       end
 
+      it 'streams a tall non-interlaced PNG without building a raster' do
+        width = 80
+        height = 4097
+        stream = ChunkyPNG::Image.new(1, 1).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+        stream.header_chunk.width = width
+        stream.header_chunk.height = height
+        stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\0".b * ((1 + (width * 4)) * height))
+        allow(ansi_encoder).to receive(:terminal_width).and_return(width)
+        expect(ChunkyPNG::Canvas).not_to receive(:new)
+
+        row = "\e[49m#{' ' * width}\e[0m\n"
+        expect { TerminalImage.show(StringIO.new(stream.to_blob), sixel: false) }
+          .to output(row * ((height + 1) / 2)).to_stdout
+      end
+
       it 'rejects excess PNG scanlines before writing any output' do
         image = ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::BLACK)
         stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
@@ -721,9 +820,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     it 'follows a signed relative redirect from a signed URL and writes only the final response' do
+      redirect_body = 'Redirect body'
+      stub_const('TerminalImage::URLDownload::MAX_BYTES', image.bytesize + redirect_body.bytesize)
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/redirected.png?signature=redirect%2Fsignature'
-      allow(redirect).to receive(:read_body).and_yield('Redirect body')
+      allow(redirect).to receive(:read_body).and_yield(redirect_body)
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png?token=image%2Ftoken'))
         .ordered.and_yield(redirect).and_return(redirect)
       expect(http).to receive(:request).with(have_attributes(path: redirect['Location']))
@@ -774,14 +875,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with an HTTP error response' do
       let(:response) { Net::HTTPNotFound.new('1.1', '404', 'Not Found') }
 
-      it 'checks the streamed body size before raising the HTTP error' do
-        allow(response).to receive(:read_body).and_yield(image).and_yield('a')
+      it 'checks the declared body size before raising the HTTP error' do
+        response['Content-Length'] = (image.bytesize + 1).to_s
+        expect(response).not_to receive(:read_body)
 
         expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
       end
 
-      it 'consumes the body and propagates the HTTP error when it is within the limit' do
-        expect(response).to receive(:read_body).and_yield('Not Found')
+      it 'propagates the HTTP error before reading the body' do
+        expect(response).not_to receive(:read_body)
         expect(TerminalImage).not_to receive(:encode)
 
         expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPClientException) { |error|
@@ -850,6 +952,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with ANSI selected' do
       include_context 'with ANSI selected and a sixel converter available'
       it { expect(TerminalImage.encode_url(url, sixel: false)).to eq(ansi_output) }
+
+      it 'rejects downloaded previews that exceed the ANSI output byte limit' do
+        stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', 1)
+
+        expect { TerminalImage.encode_url(url, sixel: false) }
+          .to raise_error(TerminalImage::ImageTooLarge, 'ANSI output exceeds the 1 byte limit')
+      end
     end
   end
 
@@ -1134,13 +1243,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it 'preserves the logical background and places the first frame at its offset' do
         green = "\e[38;2;0;255;0m\e[48;2;0;255;0m"
         red = "\e[38;2;255;0;0m\e[48;2;255;0;0m"
-        expect_gif_canvas('offset-opaque.gif', green + '▀' * 10, "#{green}▀▀▀▀#{red}▀▀#{green}▀▀▀▀")
+        expect_gif_canvas('offset-opaque.gif', green + ('▀' * 10), "#{green}▀▀▀▀#{red}▀▀#{green}▀▀▀▀")
       end
 
       it 'preserves transparency inside and outside the first frame' do
         default_background = "\e[49m"
         red = "\e[38;2;255;0;0m▀"
-        expect_gif_canvas('offset-transparent.gif', default_background + ' ' * 10,
+        expect_gif_canvas('offset-transparent.gif', default_background + (' ' * 10),
                           "#{default_background}    #{red}#{' ' * 5}")
       end
 
@@ -1195,7 +1304,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:[]).with('PATHEXT').and_return(nil) }
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
       before { allow(TerminalImage::PngConverter).to receive(:pipe) { [png, status] } }
-      before { allow(TerminalImage::ImageMagickPolicy).to receive(:verify_policy!) }
+      before { allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true) }
 
       def stub_command(path, version: 'Version: ImageMagick')
         File.write(path, version)
