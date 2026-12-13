@@ -6,7 +6,7 @@ require 'terminal_image/preview_size'
 
 module TerminalImage
   module Iterm2Encoder
-    READ_SIZE = 3 * 16_384 # Encode complete Base64 groups until the final read.
+    READ_SIZE = 3 * 16_384
     private_constant :READ_SIZE
 
     class << self
@@ -43,10 +43,15 @@ module TerminalImage
       private
 
       def each_encoded_chunk(file)
+        remainder = ''.b
         # A length-limited read returns raw bytes even when IO transcoding is enabled.
         while (chunk = file.read(READ_SIZE))
-          yield Base64.strict_encode64(chunk)
+          bytes = remainder + chunk
+          complete_size = bytes.bytesize - (bytes.bytesize % 3)
+          yield Base64.strict_encode64(bytes.byteslice(0, complete_size)) if complete_size.positive?
+          remainder = bytes.byteslice(complete_size..)
         end
+        yield Base64.strict_encode64(remainder) unless remainder.empty?
       end
 
       def iterm2_header(file, dimensions)

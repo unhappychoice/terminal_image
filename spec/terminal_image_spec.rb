@@ -613,6 +613,34 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           expect { TerminalImage.show(input) }.to output("#{encoded}\n").to_stdout
         end
       end
+
+      [4096, 4097].each do |read_size|
+        context "when reads return at most #{read_size} bytes" do
+          let(:path) { 'images/sample.png' }
+
+          it 'encodes the original PNG bytes' do
+            File.open(path, 'rb') do |image|
+              allow(image).to receive(:read).and_wrap_original do |read, length|
+                read.call([length, read_size].min)
+              end
+
+              payload = TerminalImage.encode(image)[/\A\e\]1337;[^:]+:([^\a]*)\a\z/, 1]
+              expect(Base64.strict_decode64(payload)).to eq(File.binread(path))
+            end
+          end
+
+          it 'streams the original PNG bytes' do
+            encoded = File.open(path, 'rb') { |image| TerminalImage.encode(image) }
+            File.open(path, 'rb') do |image|
+              allow(image).to receive(:read).and_wrap_original do |read, length|
+                read.call([length, read_size].min)
+              end
+
+              expect { TerminalImage.show(image) }.to output("#{encoded}\n").to_stdout
+            end
+          end
+        end
+      end
     end
 
     context 'with sixel' do
