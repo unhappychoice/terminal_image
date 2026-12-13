@@ -12,8 +12,8 @@ require 'terminal_image/sixel_input_size'
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
-    UNPROBED_HEADER = Object.new.freeze
-    private_constant :UNPROBED_HEADER
+    class DeadlineExceeded < Timeout::Error; end
+    private_constant :DeadlineExceeded
 
     class Backend
       def initialize(executable)
@@ -26,17 +26,28 @@ module TerminalImage
         bounds = PreviewSize.pixel_bounds(size)
         return unless bounds
 
-        header = PNMHeader.read(file)
-        dimensions = header ? header.dimensions : image_dimensions(file)
-        fitted = PreviewSize.fit(*dimensions, *bounds)
-        [file, (fitted unless fitted == dimensions), header]
+        [file, bounds]
       end
 
-      def encode(file, *) = SixelEncoder.render(file, @executable, nil, *)
+      def encode(file, bounds = nil)
+        return SixelEncoder.render(file, @executable, nil) unless bounds
 
-      def show(file, output, *) = SixelEncoder.render(file, @executable, output, *)
+        SixelEncoder.render(file, @executable, nil) { |header| fitted_dimensions(file, bounds, header) }
+      end
+
+      def show(file, output, bounds = nil)
+        return SixelEncoder.render(file, @executable, output) unless bounds
+
+        SixelEncoder.render(file, @executable, output) { |header| fitted_dimensions(file, bounds, header) }
+      end
 
       private
+
+      def fitted_dimensions(file, bounds, header)
+        dimensions = header ? header.dimensions : image_dimensions(file)
+        fitted = PreviewSize.fit(*dimensions, *bounds)
+        fitted unless fitted == dimensions
+      end
 
       def image_dimensions(file)
         position = file.pos
@@ -63,25 +74,57 @@ module TerminalImage
       end
     end
 
+    module ConversionTempfile
+      private
+
+      def with_conversion_tempfile
+        Thread.handle_interrupt(DeadlineExceeded => :never) do
+          Tempfile.create do |file|
+            Thread.handle_interrupt(DeadlineExceeded => :immediate) { yield file }
+          end
+        end
+      end
+    end
+    private_constant :ConversionTempfile
+    extend ConversionTempfile
+
     class << self
       def pnm_dimensions(file) = PNMHeader.read(file)&.dimensions
 
       def ppm_dimensions(file) = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC)&.dimensions
 
-      def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
+      def render(file, executable, destination, dimensions = nil)
         position = file.pos
-        check_png_raster(file)
-        check_gif_canvas(file)
-        header = PNMHeader.read(file, PNMHeader::BINARY_SAMPLE_MAGIC) if header.equal?(UNPROBED_HEADER)
-        validate_jpeg_source(file) unless header
-        command = [[executable, 'img2sixel'], '-S']
-        command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
+        with_conversion_deadline do
+          header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC)
+          check_raster(file) unless header
+          dimensions = yield(header) if block_given?
+          command = converter_command(executable, dimensions)
+          with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
+        end
       ensure
         file.pos = position if position
       end
 
       private
+
+      def converter_command(executable, dimensions)
+        command = [[executable, 'img2sixel'], '-S']
+        command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
+        command
+      end
+
+      def with_conversion_deadline(&)
+        Timeout.timeout(CONVERSION_TIMEOUT, DeadlineExceeded, &)
+      rescue DeadlineExceeded
+        raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+      end
+
+      def check_raster(file)
+        check_png_raster(file)
+        check_gif_canvas(file)
+        validate_jpeg_source(file)
+      end
 
       def validate_jpeg_source(file)
         return unless FastImage.type(file) == :jpeg
@@ -120,7 +163,7 @@ module TerminalImage
       end
 
       def with_normalized_sixel(file, header)
-        Tempfile.create do |buffer|
+        with_conversion_tempfile do |buffer|
           buffer.binmode
           # Older img2sixel versions reject spaces in the DCS parameters.
           buffer.write(header.delete(' '))
@@ -134,7 +177,7 @@ module TerminalImage
         input = IO.try_convert(file)
         return yield input if input
 
-        Tempfile.create do |buffer|
+        with_conversion_tempfile do |buffer|
           buffer.binmode
           IO.copy_stream(file, buffer)
           buffer.rewind
@@ -148,15 +191,21 @@ module TerminalImage
 
       def normalize_pnm(file, header)
         width, height = header.dimensions
-        channels = header.magic == 'P5' ? 1 : 3
+        RasterLimit.check(width, height)
         file.pos = header.raster_position
-        Tempfile.create do |buffer|
-          buffer.binmode
-          buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
-          write_pnm_samples(file, buffer, width * height * channels, header)
-          buffer.rewind
+        with_conversion_tempfile do |buffer|
+          write_normalized_pnm(file, buffer, header)
           yield buffer
         end
+      end
+
+      def write_normalized_pnm(file, buffer, header)
+        width, height = header.dimensions
+        channels = header.magic == 'P5' ? 1 : 3
+        buffer.binmode
+        buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
+        write_pnm_samples(file, buffer, width * height * channels, header)
+        buffer.rewind
       end
 
       def write_pnm_samples(file, buffer, remaining, header)
@@ -181,10 +230,12 @@ module TerminalImage
     extend PNMNormalization
 
     class Converter
+      extend ConversionTempfile
+
       def self.run(file, command, destination)
         stream = SixelStream.new(destination) if destination
-        Tempfile.create { |error| run_converter(file, command, stream, error) }
-      rescue ConversionError
+        with_conversion_tempfile { |error| run_converter(file, command, stream, error) }
+      rescue ConversionError, DeadlineExceeded
         stream&.close_sequence
         raise
       end
@@ -192,14 +243,10 @@ module TerminalImage
       class << self
         private
 
-        def convert_with_deadline(output, wait, stream, error)
-          Timeout.timeout(CONVERSION_TIMEOUT, Timeout::Error) do
-            result = stream ? stream.copy_from(output) : (output.read unless output.eof?)
-            check_conversion(result, wait.value, error)
-            stream ? stream.finish(result) : result
-          end
-        rescue Timeout::Error
-          raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+        def read_conversion(output, wait, stream, error)
+          result = stream ? stream.copy_from(output) : (output.read unless output.eof?)
+          check_conversion(result, wait.value, error)
+          stream ? stream.finish(result) : result
         end
 
         def check_conversion(result, status, error)
@@ -210,9 +257,12 @@ module TerminalImage
 
         def run_converter(file, command, stream, error)
           IO.pipe(binmode: true) do |output, writer|
-            wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+            wait = nil
+            Thread.handle_interrupt(DeadlineExceeded => :never) do
+              wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+            end
             writer.close
-            convert_with_deadline(output, wait, stream, error)
+            read_conversion(output, wait, stream, error)
           ensure
             terminate(wait) if wait&.alive?
           end
