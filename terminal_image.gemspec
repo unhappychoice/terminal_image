@@ -17,20 +17,23 @@ Gem::Specification.new do |spec|
 
   spec.metadata['homepage_uri']          = spec.homepage
   spec.metadata['source_code_uri']       = 'https://github.com/unhappychoice/terminal_image'
-  spec.metadata['changelog_uri']         = 'https://github.com/unhappychoice/terminal_image'
+  spec.metadata['changelog_uri']         = "#{spec.homepage}/blob/master/CHANGELOG.md"
   spec.metadata['rubygems_mfa_required'] = 'true'
 
-  # Specify which files should be added to the gem when it is released.
-  # The `git ls-files -z` loads the files in the RubyGem that have been added into git.
-  spec.files = Dir.chdir(File.expand_path(__dir__)) do
-    `git ls-files -z`.split("\x0").reject { |f| f.match(%r{^(test|spec|features)/}) }
-  end
+  spec.files = Dir.glob(
+    %w[
+      lib/**/*.rb lib/terminal_image/imagemagick/policy.xml
+      README.md CHANGELOG.md LICENSE.txt docs/**/*.md images/*.png
+    ],
+    base: __dir__
+  )
   spec.bindir        = 'exe'
   spec.executables   = ['terminal_image']
   spec.require_paths = ['lib']
 
   spec.add_dependency 'base64', '~> 0.3'
   spec.add_dependency 'chunky_png', '~> 1.4'
-  spec.add_dependency 'fastimage'
+  spec.add_dependency 'fastimage', '>= 2.0.0'
   spec.add_dependency 'net-http', '~> 0.10.0'
+  spec.add_dependency 'uri', '>= 0.12.0'
 end

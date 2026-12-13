@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
 require 'chunky_png'
+require 'fastimage'
 require 'io/console'
 require 'terminal_image/bounded_png_datastream'
-require 'terminal_image/png_downsampler'
+require 'terminal_image/png_converter'
+require 'terminal_image/png_preview_decoder'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
 
@@ -28,7 +30,6 @@ module TerminalImage
       end
 
       def each_row(file, width: terminal_width, height: nil)
-        RasterLimit.check(*png_dimensions(file))
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
         image = decode(stream, width, height)
@@ -47,16 +48,8 @@ module TerminalImage
 
       def decode(stream, width, height)
         header = stream.header_chunk
-        original = [header.width, header.height]
-        fitted = PreviewSize.fit(*original, width, height)
-        return ChunkyPNG::Image.from_datastream(stream) if fitted == original && !PngTransparencyKey16.read(stream)
-
-        PreviewSize.resize_png(stream, *fitted)
-      end
-
-      def png_dimensions(file)
-        file.rewind
-        file.read(24).to_s.b.unpack('@16N2').map(&:to_i)
+        fitted = PreviewSize.fit(header.width, header.height, width, height)
+        PngPreviewDecoder.decode(stream, *fitted)
       end
 
       def console_width
@@ -66,25 +59,31 @@ module TerminalImage
       end
 
       def encode_line(top, bottom)
-        active_fg = nil
-        active_bg = :unknown
-        top.each_index.with_object(+'') do |x, output|
-          fg, bg, glyph = cell_attributes(top[x], bottom[x])
+        active_fg = active_bg = :unknown
+        output = +''
+        each_cell(top, bottom) do |fg, bg, glyph|
           output << color_sequence(38, fg) if fg && fg != active_fg
           output << (bg ? color_sequence(48, bg) : DEFAULT_BACKGROUND) if bg != active_bg
           active_fg = fg || active_fg
           active_bg = bg
           output << glyph
-        end << RESET
+        end
+        output << RESET
       end
 
-      def cell_attributes(top, bottom)
-        top = visible_rgb(top)
-        bottom = visible_rgb(bottom)
-        return [top, bottom, UPPER_HALF_BLOCK] if top
-        return [bottom, nil, LOWER_HALF_BLOCK] if bottom
+      def each_cell(top, bottom)
+        top.each_index do |x|
+          upper = visible_rgb(top[x])
+          lower = visible_rgb(bottom[x])
+          yield upper || lower, upper && lower, cell_glyph(upper, lower)
+        end
+      end
 
-        [nil, nil, ' ']
+      def cell_glyph(upper, lower)
+        return UPPER_HALF_BLOCK if upper
+        return LOWER_HALF_BLOCK if lower
+
+        ' '
       end
 
       def visible_rgb(color)
@@ -93,6 +92,45 @@ module TerminalImage
 
       def color_sequence(code, color)
         "\e[#{code};2;#{ChunkyPNG::Color.to_truecolor_bytes(color).join(';')}m"
+      end
+    end
+  end
+
+  module AnsiBackend
+    class << self
+      def prepare(file, size)
+        width, height = ansi_bounds(size)
+        [png_source(file, width, height), width, height]
+      end
+
+      def encode(file, width, height)
+        AnsiEncoder.encode(file, width: width, height: height)
+      end
+
+      def show(file, output, width, height)
+        printed = false
+        AnsiEncoder.each_row(file, width: width, height: height) do |row|
+          output.puts row
+          printed = true
+        end
+        output.puts unless printed
+      end
+
+      private
+
+      def ansi_bounds(size)
+        width = AnsiEncoder.terminal_width
+        return [width, nil] unless size
+
+        [[width, size[0]].min, size[1] * 2]
+      end
+
+      def png_source(file, width, height)
+        file.rewind if file.respond_to?(:rewind)
+        type = FastImage.type(file)
+        return file if type == :png
+
+        PngConverter.prepare(file, type: type, bounds: [width, height])
       end
     end
   end

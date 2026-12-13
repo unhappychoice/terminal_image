@@ -1,16 +1,228 @@
 # frozen_string_literal: true
 
 require 'terminal_image'
+require 'stringio'
 require 'timeout'
+require 'tmpdir'
 
 RSpec.describe TerminalImage::SixelEncoder do
+  context 'when the GIF logical canvas exceeds the source pixel limit' do
+    let(:gif_path) { 'spec/files/offset-opaque.gif' }
+    let(:url) { 'https://example.com/offset-opaque.gif' }
+
+    before do
+      stub_const('TerminalImage::RasterLimit::MAX_PIXELS', 99)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+      expect(Process).not_to receive(:spawn)
+    end
+
+    [nil, [1, 1]].product(%i[encode show]).each do |size, method|
+      it "rejects the file before #{method} starts the converter with size #{size.inspect}" do
+        File.open(gif_path, 'rb') do |file|
+          file.pos = 3
+          expect { TerminalImage.public_send(method, file, sixel: true, size: size) }
+            .to raise_error(TerminalImage::ImageTooLarge, /10x10 exceeds the 99 pixel limit/)
+          expect(file.pos).to eq(3)
+        end
+      end
+
+      it "rejects the download before #{method}_url starts the converter with size #{size.inspect}" do
+        allow(TerminalImage::URLDownload).to receive(:write) do |_, file, **|
+          file.write(File.binread(gif_path))
+        end
+
+        expect { TerminalImage.public_send(:"#{method}_url", url, sixel: true, size: size) }
+          .to raise_error(TerminalImage::ImageTooLarge, /10x10 exceeds the 99 pixel limit/)
+      end
+    end
+  end
+
+  context 'when img2sixel stalls' do
+    around do |example|
+      Dir.mktmpdir do |directory|
+        @converter = File.join(directory, 'img2sixel')
+        @pid_file = File.join(directory, 'pid')
+        example.run
+      end
+    end
+
+    before do
+      stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 1)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
+    end
+
+    {
+      'before writing output' => '',
+      'after writing partial output' => "STDOUT.syswrite('partial')",
+      'after closing stdout' => 'STDOUT.close'
+    }.each do |scenario, action|
+      %i[encode show].each do |method|
+        it "times out and reaps the child for #{method} #{scenario}" do
+          File.write(@converter, <<~RUBY)
+            #!#{RbConfig.ruby}
+            File.write(#{@pid_file.inspect}, Process.pid)
+            #{action}
+            sleep 5
+          RUBY
+          File.chmod(0o755, @converter)
+
+          expected_output = method == :show && action.include?('partial') ? 'partial' : ''
+          expect do
+            File.open('spec/files/sample.png', 'rb') do |file|
+              file.pos = 4
+              expect do
+                Timeout.timeout(3) { TerminalImage.public_send(method, file, sixel: true) }
+              end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+              expect(file.pos).to eq(4)
+            end
+          end.to output(expected_output).to_stdout
+
+          pid = Integer(File.read(@pid_file))
+          expect { Process.kill(0, pid) }.to raise_error(Errno::ESRCH)
+        end
+      end
+    end
+  end
+
+  describe '.pnm_dimensions' do
+    it 'reads a one-mebibyte comment in blocks and restores the input position' do
+      source = StringIO.new("P6\n##{'x' * (1024 * 1024)}\n1 1\n255\n\xff\0\0".b)
+      source.pos = 5
+      allow(source).to receive(:read).and_call_original
+
+      expect(described_class.pnm_dimensions(source)).to eq([1, 1])
+      expect(source).to have_received(:read).at_most(257).times
+      expect(source.pos).to eq(5)
+    end
+
+    {
+      'width' => ["P6\n", '1', "23# comment\n45 255\n"],
+      'height' => ["P6\n123 ", '4', "5 255\n"],
+      'bitmap height delimiter' => ["P4\n123 ", '45', "\n"],
+      'maximum value' => ["P6\n123 45 ", '2', "55\n"],
+      'maximum value delimiter' => ["P6\n123 45 ", '255', "\n"],
+      'LF comment terminator' => ["P6\n#", 'comment', "\n123 45 255\n"],
+      'CR comment terminator' => ["P6\n#", 'comment', "\r123 45 255\n"],
+      'CRLF comment terminator' => ["P6\n#", "comment\r", "\n123 45 255\n"]
+    }.each do |boundary, (prefix, before_boundary, after_boundary)|
+      it "parses a #{boundary} at a block boundary and restores the input position" do
+        padding = (prefix.end_with?('#') ? 'x' : ' ') * (4096 - prefix.bytesize - before_boundary.bytesize)
+        source = StringIO.new(prefix + padding + before_boundary + after_boundary)
+        source.pos = 7
+
+        expect(described_class.pnm_dimensions(source)).to eq([123, 45])
+        expect(source.pos).to eq(7)
+      end
+    end
+
+    [
+      "P61 1 255\n", "P6\n0 1 255\n", "P6\n1 2147483648 255\n",
+      "P6\n1 1 0\n", "P6\n1 1 65536\n", "P6\n1 1 255", "P6\n# unterminated comment"
+    ].each do |header|
+      it "rejects #{header.inspect} and restores the input position" do
+        source = StringIO.new(header)
+        source.pos = 2
+
+        expect(described_class.pnm_dimensions(source)).to be_nil
+        expect(source.pos).to eq(2)
+      end
+    end
+  end
+
+  describe '.ppm_dimensions' do
+    it 'reports only binary PPM dimensions' do
+      expect(described_class.ppm_dimensions(StringIO.new("P6\n2 1\n255\n"))).to eq([2, 1])
+      expect(described_class.ppm_dimensions(StringIO.new("P5\n2 1\n255\n"))).to be_nil
+    end
+  end
+
+  it 'passes a sized 16-bit PGM to the converter without changing its raster' do
+    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+    image = "P5\n2 1\n1023\n".b + [1023, 512].pack('n*')
+    source = StringIO.new(image)
+    source.pos = 3
+
+    expect(described_class.const_get(:Converter)).to receive(:run) do |input, command, _|
+      expect(input.read).to eq(image)
+      expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S', '-w', '1', '-h', '1'])
+      'preview'
+    end
+
+    expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to eq('preview')
+    expect(source.pos).to eq(3)
+  end
+
+  describe 'P6 previews' do
+    before do
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+    end
+
+    [nil, [2, 1]].product(%i[encode show]).each do |size, method|
+      [255, 1023].each do |maximum|
+        it "scans the header once for #{method} with size #{size.inspect} and maximum #{maximum}" do
+          separator = maximum == 255 ? "\n" : "# maximum\n"
+          header = "P6\n##{'x' * (1024 * 1024)}\n1 1\n#{maximum}#{separator}"
+          raster = maximum == 255 ? "\xff\x80\0".b : [1023, 512, 0].pack('n*')
+          source = StringIO.new(header.b + raster)
+          expected_input = maximum == 255 ? header.b + raster : "P6\n1 1\n255\n\xff\x80\0".b
+          source.pos = 5
+          header_reads = 0
+          allow(source).to receive(:read).and_wrap_original do |read, *args|
+            header_reads += 1 if source.pos.zero? && args.first == 4096
+            read.call(*args)
+          end
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, command, destination|
+            expect(input.read).to eq(expected_input)
+            expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S'])
+            destination ? destination.puts('preview') : 'preview'
+          end
+
+          if method == :show
+            expect { TerminalImage.show(source, sixel: true, size: size) }.to output("preview\n").to_stdout
+          else
+            expect(TerminalImage.encode(source, sixel: true, size: size)).to eq('preview')
+          end
+          expect(header_reads).to eq(1)
+          expect(source.pos).to eq(5)
+        end
+      end
+
+      it "reports a truncated raster for #{method} with size #{size.inspect} and restores the input position" do
+        source = StringIO.new("P6\n1 1\n65535\n\xff\xff\0\0".b)
+        source.pos = 3
+
+        expect { TerminalImage.public_send(method, source, sixel: true, size: size) }
+          .to raise_error(TerminalImage::ConversionError, 'Truncated 16-bit PPM raster')
+        expect(source.pos).to eq(3)
+      end
+    end
+  end
+
   [nil, [2, 1]].each do |size|
     context "with preview size #{size.inspect}" do
       let(:options) { size ? { sixel: true, size: size } : { sixel: true } }
       let(:gif_path) { 'spec/files/looping.gif' }
 
       before do
-        allow(TerminalImage::PreviewSize).to receive(:cell_pixels).and_return([8, 16])
+        allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      end
+
+      it 'preserves the red and green regions of 8-bit and 16-bit binary PPM images' do
+        preview = lambda do |maximum, format, separator|
+          row = ([maximum, 0, 0] * 16) + ([0, maximum, 0] * 16)
+          raster = (row * 32).pack(format)
+          header = "P6\n32 32\n#{maximum}#{separator}"
+          TerminalImage.encode(StringIO.new(header.b + raster), **options)
+        end
+
+        eight_bit = preview.call(255, 'C*', "\n")
+        expect(eight_bit).to match(/#\d+;2;(?:9\d|100);0;0(?:\D|\z)/)
+        expect(eight_bit).to match(/#\d+;2;0;(?:9\d|100);0(?:\D|\z)/)
+        expect(preview.call(65_535, 'n*', "\n")).to eq(eight_bit)
+        expect(preview.call(1023, 'n*', "# maximum\n")).to eq(eight_bit)
       end
 
       it 'encodes a single frame from an infinitely looping GIF' do

@@ -36,6 +36,16 @@ gem 'terminal_image', github: 'unhappychoice/terminal_image', branch: 'master'
 
 For sixel output, install [libsixel's `img2sixel` command](https://github.com/saitoha/libsixel#install) on the host running Ruby.
 
+## Quick start
+
+With Ruby 3.3 or later, install the published gem and display a local PNG.
+Replace `path/to/image.png` with the path to your image.
+
+```sh
+gem install terminal_image
+ruby -r terminal_image -e 'File.open(ARGV.fetch(0), "rb") { |image| TerminalImage.show(image) }' path/to/image.png
+```
+
 ## Usage
 
 See the [getting started guide](docs/getting-started.md) for a first walkthrough.
@@ -98,7 +108,7 @@ cannot be determined. In that case, `show` and `show_url` write nothing to stdou
 
 In the unreleased version, both URL methods allow 30 seconds for the entire download, including redirects.
 Pass `download_timeout: 10` to set a different deadline in seconds. The value must
-be finite and positive. If the deadline expires, the methods raise
+be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
 `show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
@@ -126,6 +136,9 @@ Kitty support is unreleased. Use the Git dependency in [Installation](#installat
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When Kitty resizes a PNG locally, a source image over 50 million pixels (width × height) raises
 `TerminalImage::ImageTooLarge` before decoding.
+Local PNG decoding also checks a 32 MiB budget for each pass's source scanline and two scanlines
+of filter reconstruction space. Exceeding this budget raises `TerminalImage::ImageTooLarge`
+before inflating image data.
 
 ## Fallback
 
@@ -133,6 +146,8 @@ All four methods accept a `sixel:` keyword. For a known destination, pass `sixel
 or `sixel: true` to select sixel when `img2sixel` is available, with ANSI as the fallback.
 When omitted or set to `nil`, the library tries Kitty for PNG images under the conditions above, then iTerm2
 when `TERM_PROGRAM` is `iTerm.app`, then sixel if `img2sixel` is available, then ANSI.
+
+Sixel conversions have a 10-second deadline and raise `TerminalImage::ConversionError` if it expires.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
@@ -143,6 +158,7 @@ terminal's default background.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
 The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exceeds 50 million pixels (width × height)
 before resizing, even if the resized image would fit.
+PNG decoding for ANSI uses the same scanline budget as Kitty resizing.
 
 Supported formats:
 

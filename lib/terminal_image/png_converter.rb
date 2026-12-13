@@ -1,15 +1,94 @@
 # frozen_string_literal: true
 
+require 'fastimage'
 require 'open3'
 require 'stringio'
 require 'timeout'
 require 'terminal_image/image_magick_policy'
+require 'terminal_image/raster_limit'
+require 'terminal_image/renderer'
 
 module TerminalImage
+  class ImageMagickValidation
+    CACHE_LIMIT = 128
+    Pending = Struct.new(:ready, :result)
+    private_constant :Pending
+
+    def initialize
+      @results = {}
+      @pending = {}
+      @pid = Process.pid
+      @lock = Mutex.new
+    end
+
+    def fetch(path)
+      identity = executable_identity(path)
+      validation = claim(identity)
+      return validation unless validation.is_a?(Pending)
+
+      probed = yield
+      result = probed if executable_identity(path) == identity
+      result == true
+    rescue SystemCallError
+      false
+    ensure
+      finish(identity, validation, result) if validation.is_a?(Pending)
+    end
+
+    private
+
+    def claim(identity)
+      @lock.synchronize do
+        discard_inherited_probes
+        return @results[identity] if @results.key?(identity)
+
+        pending = @pending[identity]
+        return wait_for(pending) if pending
+
+        @pending[identity] = Pending.new(ConditionVariable.new)
+      end
+    end
+
+    def discard_inherited_probes
+      pid = Process.pid
+      return if @pid == pid
+
+      @pending.clear
+      @pid = pid
+    end
+
+    def wait_for(validation)
+      validation.ready.wait(@lock) while validation.result.nil?
+      validation.result
+    end
+
+    def finish(identity, validation, result)
+      @lock.synchronize do
+        return unless @pid == Process.pid && @pending[identity].equal?(validation)
+
+        store(identity, result) unless result.nil?
+        validation.result = result == true
+        @pending.delete(identity)
+        validation.ready.broadcast
+      end
+    end
+
+    def store(identity, result)
+      @results.shift if @results.size >= CACHE_LIMIT
+      @results[identity] = result
+    end
+
+    def executable_identity(path)
+      stat = File.stat(path)
+      [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
+    end
+  end
+  private_constant :ImageMagickValidation
+
   # Converts images to PNG with the ImageMagick CLI, reading the first frame only.
-  module PngConverter
+  module PngConverter # rubocop:disable Metrics/ModuleLength
     COMMANDS = %w[magick convert].freeze
-    DECODERS = { jpeg: 'jpeg', gif: 'gif', webp: 'webp' }.freeze
+    DECODERS = { jpeg: 'JPEG', gif: 'GIF', webp: 'WebP' }.freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
     GIF_HEADER_SIZE = 13
     GIF_GLOBAL_COLOR_TABLE = 0x80
@@ -17,45 +96,74 @@ module TerminalImage
     PROBE_TIMEOUT = 2
     CONVERSION_TIMEOUT = 10
 
-    @validations = {}
-    @validation_lock = Mutex.new
+    @validations = ImageMagickValidation.new
 
-    class << self
-      def convert(file, type:, command:, bounds:, executable: command)
-        args = conversion_args(file, executable, DECODERS.fetch(type), bounds)
-        png, status = ImageMagickPolicy.with_verified_policy(policy_probe(executable)) do |env|
-          pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
-        rescue SystemCallError => e
-          raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
+    class << self # rubocop:disable Metrics/ClassLength
+      def prepare(file, type:, bounds:)
+        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
+        validate_raster(file)
+        unavailable = "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
+        image_magick_command do |command, executable|
+          ImageMagickPolicy.with_verified_policy(policy_probe(executable), required: false) do |env|
+            return convert(file, decoder: decoder, converter: [command, executable], bounds: bounds, env: env)
+          end
+
+          unavailable = ImageMagickPolicy::ERROR_MESSAGE
         end
+        raise UnsupportedFormat, unavailable
+      end
+
+      private
+
+      def supported_format_message
+        formats = ['PNG', *DECODERS.values]
+        last = formats.pop
+        "The ANSI fallback supports only #{formats.join(', ')}, and #{last} images"
+      end
+
+      def validate_raster(file)
+        width, height = FastImage.size(file)
+        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+        RasterLimit.check(width, height)
+      end
+
+      def image_magick_command
+        COMMANDS.each do |name|
+          Renderer.which(name) do |candidate|
+            next false unless validated_image_magick?(candidate)
+            return [name, candidate] unless block_given?
+
+            yield(name, candidate)
+            false
+          end
+        end
+        nil
+      end
+
+      def convert(file, decoder:, converter:, bounds:, env:)
+        command, executable = converter
+        args = conversion_args(file, executable, decoder, bounds)
+        png, status = pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
+      rescue SystemCallError => e
+        raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
       rescue Timeout::Error
         raise ConversionTimeout, "#{command} conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def image_magick?(command)
-        output, status = pipe([command, '-version'], PROBE_TIMEOUT, err: %i[child out])
-        status.success? && output.include?('ImageMagick')
+      def validated_image_magick?(path)
+        @validations.fetch(path) { probe_version(path) }
+      end
+
+      def probe_version(path)
+        output, status = pipe([path, '-version'], PROBE_TIMEOUT, err: %i[child out])
+        output.include?('ImageMagick') if status.success?
       rescue SystemCallError, Timeout::Error
-        false
+        nil
       end
-
-      def validated_image_magick?(name, path)
-        @validation_lock.synchronize do
-          identity = executable_identity(path)
-          return true if identity == @validations[name]
-          return false unless image_magick?(path)
-
-          @validations[name] = identity
-          true
-        end
-      rescue SystemCallError
-        false
-      end
-
-      private
 
       def conversion_args(file, executable, decoder, bounds)
         options = canvas_options(file)
@@ -84,11 +192,6 @@ module TerminalImage
 
         rgb = header.byteslice(GIF_HEADER_SIZE + (index * 3), 3)
         "##{rgb.unpack1('H*')}" if rgb&.bytesize == 3
-      end
-
-      def executable_identity(path)
-        stat = File.stat(path)
-        [path, stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
       end
 
       def policy_probe(executable)

@@ -3,9 +3,40 @@
 require 'tmpdir'
 
 RSpec.describe TerminalImage, 'renderer discovery' do
-  before do
-    allow(ENV).to receive(:[]).and_call_original
-    allow(ENV).to receive(:[]).with('PATHEXT').and_return(nil)
+  around do |example|
+    previous_pathext = ENV['PATHEXT']
+    ENV['PATHEXT'] = example.metadata[:pathext]
+    example.run
+  ensure
+    ENV['PATHEXT'] = previous_pathext
+  end
+
+  before { allow(ENV).to receive(:[]).and_call_original }
+
+  ['.EXE;.BAT', ''].each do |pathext|
+    it "finds unsuffixed converters on POSIX with PATHEXT=#{pathext.inspect}", pathext: pathext do
+      allow(Gem).to receive(:win_platform?).and_return(false)
+
+      with_converters do |directory|
+        allow(ENV).to receive(:[]).with('PATH').and_return(directory)
+
+        %w[img2sixel magick convert].each do |command|
+          write_executable(command)
+          expect(TerminalImage::Renderer.which(command)).to eq(File.join(directory, command))
+        end
+      end
+    end
+  end
+
+  it 'searches PATHEXT suffixes in order on Windows', pathext: '.BAT;.EXE' do
+    allow(Gem).to receive(:win_platform?).and_return(true)
+
+    with_converters do |directory|
+      allow(ENV).to receive(:[]).with('PATH').and_return(directory)
+      %w[img2sixel.EXE img2sixel.BAT].each { |path| write_executable(path) }
+
+      expect(TerminalImage::Renderer.which('img2sixel')).to eq(File.join(directory, 'img2sixel.BAT'))
+    end
   end
 
   {
@@ -18,7 +49,7 @@ RSpec.describe TerminalImage, 'renderer discovery' do
       with_converters do |directory|
         allow(ENV).to receive(:[]).with('PATH').and_return(entries.join(File::PATH_SEPARATOR))
 
-        expect(described_class.send(:which, 'img2sixel')).to eq(File.join(directory, 'img2sixel'))
+        expect(TerminalImage::Renderer.which('img2sixel')).to eq(File.join(directory, 'img2sixel'))
       end
     end
   end
@@ -27,7 +58,7 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     with_converters do
       allow(ENV).to receive(:[]).with('PATH').and_return(nil)
 
-      expect(described_class.send(:which, 'img2sixel')).to be_nil
+      expect(TerminalImage::Renderer.which('img2sixel')).to be_nil
     end
   end
 
@@ -35,7 +66,7 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     with_converters do
       allow(ENV).to receive(:[]).with('PATH').and_return(['bin', ''].join(File::PATH_SEPARATOR))
 
-      expect(described_class.send(:which, 'img2sixel')).to eq(File.join('bin', 'img2sixel'))
+      expect(TerminalImage::Renderer.which('img2sixel')).to eq(File.join('bin', 'img2sixel'))
     end
   end
 
@@ -43,17 +74,14 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     with_converters do |directory|
       current = File.join(directory, 'convert')
       later = File.join('bin', 'convert')
-      [current, later].each do |path|
-        File.write(path, '')
-        File.chmod(0o755, path)
-      end
+      [current, later].each { |path| write_executable(path) }
       allow(ENV).to receive(:[]).with('PATH').and_return(['', 'bin'].join(File::PATH_SEPARATOR))
-      expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with('convert', current)
+      expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with(current)
         .ordered.and_return(false)
-      expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with('convert', later)
+      expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with(later)
         .ordered.and_return(true)
 
-      expect(described_class.send(:image_magick_command)).to eq(['convert', later])
+      expect(TerminalImage::PngConverter.send(:image_magick_command)).to eq(['convert', later])
     end
   end
 
@@ -61,12 +89,14 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     Dir.mktmpdir do |directory|
       Dir.chdir(directory) do
         Dir.mkdir('bin')
-        %w[img2sixel bin/img2sixel].each do |path|
-          File.write(path, '')
-          File.chmod(0o755, path)
-        end
+        %w[img2sixel bin/img2sixel].each { |path| write_executable(path) }
         yield Dir.pwd
       end
     end
+  end
+
+  def write_executable(path)
+    File.write(path, '')
+    File.chmod(0o755, path)
   end
 end

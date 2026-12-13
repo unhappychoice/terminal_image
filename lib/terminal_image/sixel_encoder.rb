@@ -1,65 +1,96 @@
 # frozen_string_literal: true
 
-require 'English'
+require 'fastimage'
+require 'strscan'
 require 'tempfile'
+require 'timeout'
+require 'terminal_image/preview_size'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelEncoder
-    PPM_WHITESPACE = /[ \t\r\n\v\f]/
-    PPM_TOKEN_END = /[ \t\r\n\v\f#]/
-    PPM_MAX_DIMENSION = (2**31) - 1
+    CONVERSION_TIMEOUT = 10
+    UNPROBED_HEADER = Object.new.freeze
+    private_constant :UNPROBED_HEADER
 
-    class << self
-      def ppm_dimensions(file)
-        position = file.pos
-        file.rewind
-        return unless file.read(2) == 'P6' && PPM_WHITESPACE.match?(file.read(1))
-
-        dimensions = Array.new(2) { ppm_number(file) }
-        max_value = ppm_number(file)
-        dimensions if dimensions.all? && (1..65_535).cover?(max_value)
-      ensure
-        file.pos = position
+    class Backend
+      def initialize(executable)
+        @executable = executable
       end
 
-      def render(file, executable, destination, dimensions = nil)
+      def prepare(file, size)
+        return [file] unless size
+
+        bounds = PreviewSize.pixel_bounds(size)
+        return unless bounds
+
+        header = PNMHeader.read(file)
+        dimensions = header ? header.dimensions : image_dimensions(file)
+        fitted = PreviewSize.fit(*dimensions, *bounds)
+        [file, (fitted unless fitted == dimensions), header]
+      end
+
+      def encode(file, *) = SixelEncoder.render(file, @executable, nil, *)
+
+      def show(file, output, *) = SixelEncoder.render(file, @executable, output, *)
+
+      private
+
+      def image_dimensions(file)
         position = file.pos
+        width, height = raster_dimensions(file)
+        return [width, height] if width&.positive? && height&.positive?
+
+        raise UnsupportedFormat, 'Could not determine image dimensions'
+      ensure
+        file.pos = position if position
+      end
+
+      def raster_dimensions(file)
         file.rewind
+        image = FastImage.new(file)
+        dimensions = image.size
+        # img2sixel renders JPEGs in stored raster order.
+        return dimensions.reverse if dimensions && image.type == :jpeg && image.orientation >= 5
+
+        dimensions
+      end
+    end
+
+    class << self
+      def pnm_dimensions(file) = PNMHeader.read(file)&.dimensions
+
+      def ppm_dimensions(file) = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC)&.dimensions
+
+      def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
+        position = file.pos
+        check_gif_canvas(file)
+        header = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file) { |input| convert(input, command, destination) }
+        with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
       ensure
         file.pos = position if position
       end
 
       private
 
-      def ppm_number(file)
-        character = ppm_token_start(file)
-        value = 0
-        while /[0-9]/.match?(character)
-          value = (value * 10) + character.to_i
-          return if value > PPM_MAX_DIMENSION
+      def check_gif_canvas(file)
+        file.rewind
+        header = file.read(10)&.b
+        return unless header&.bytesize == 10 && header.start_with?('GIF87a', 'GIF89a')
 
-          character = file.read(1)
-        end
-        return unless value.positive? && PPM_TOKEN_END.match?(character)
-
-        file.pos -= 1 if character == '#'
-        value
+        RasterLimit.check(*header.unpack('v2', offset: 6))
       end
 
-      def ppm_token_start(file)
-        while (character = file.read(1))
-          next if PPM_WHITESPACE.match?(character)
-          return character unless character == '#'
+      def with_converter_input(file, header, &)
+        return normalize_ppm(file, header, &) if header&.raster_position && header.maximum > 255
 
-          nil until (character = file.read(1)).nil? || character == "\n" || character == "\r"
-        end
-        nil
+        file.rewind
+        with_file_input(file, &)
       end
 
-      def with_converter_input(file)
+      def with_file_input(file)
         input = IO.try_convert(file)
         return yield input if input
 
@@ -70,13 +101,48 @@ module TerminalImage
           yield buffer
         end
       end
+    end
 
-      def convert(file, command, destination)
+    module PPMNormalization
+      private
+
+      def normalize_ppm(file, header)
+        width, height = header.dimensions
+        file.pos = header.raster_position
+        Tempfile.create do |buffer|
+          buffer.binmode
+          buffer.write("P6\n#{width} #{height}\n255\n")
+          write_ppm_samples(file, buffer, width * height * 3, header.maximum)
+          buffer.rewind
+          yield buffer
+        end
+      end
+
+      def write_ppm_samples(file, buffer, remaining, maximum)
+        while remaining.positive?
+          count = [remaining, 8192].min
+          samples = file.read(count * 2)
+          raise ConversionError, 'Truncated 16-bit PPM raster' unless samples&.bytesize == count * 2
+
+          buffer.write(scale_ppm_samples(samples, maximum))
+          remaining -= count
+        end
+      end
+
+      def scale_ppm_samples(samples, maximum)
+        half = maximum / 2
+        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
+      end
+    end
+
+    private_constant :PPMNormalization
+    extend PPMNormalization
+
+    class Converter
+      def self.run(file, command, destination)
         Tempfile.create do |error|
-          result = IO.popen(command, 'rb', in: file, err: error) do |output|
-            destination ? write_sixel(output, destination) : (output.read unless output.eof?)
-          end
-          unless (status = $CHILD_STATUS).success? && !result.nil?
+          result, status = run_converter(file, command, destination, error)
+          unless status.success? && !result.nil?
             raise ConversionError,
                   "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
           end
@@ -85,17 +151,132 @@ module TerminalImage
         end
       end
 
-      def write_sixel(output, destination)
-        chunk = String.new
-        ends_with_newline = nil
-        until output.eof?
-          output.readpartial(16 * 1024, chunk)
-          destination.write(chunk)
-          destination.flush
-          ends_with_newline = chunk.end_with?("\n")
+      class << self
+        private
+
+        def run_converter(file, command, destination, error)
+          IO.pipe(binmode: true) do |output, writer|
+            wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+            writer.close
+            read_conversion(output, destination, wait)
+          ensure
+            terminate(wait) if wait&.alive?
+          end
         end
-        ends_with_newline
+
+        def read_conversion(output, destination, wait)
+          Timeout.timeout(CONVERSION_TIMEOUT) do
+            [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+          end
+        rescue Timeout::Error
+          raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+        end
+
+        def terminate(wait)
+          Process.kill('KILL', wait.pid)
+        rescue Errno::ESRCH
+          nil
+        ensure
+          wait.join
+        end
+
+        def write_sixel(output, destination)
+          chunk = String.new
+          until output.eof?
+            output.readpartial(16 * 1024, chunk)
+            destination.write(chunk)
+            destination.flush
+            ends_with_newline = chunk.end_with?("\n")
+          end
+          ends_with_newline
+        end
       end
     end
+    private_constant :Converter
+
+    class PNMHeader
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position)
+      MAGIC = /P([1-6])[ \t\r\n\v\f]/
+      BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
+      BLOCK_SIZE = 4096
+      WHITESPACE = /[ \t\r\n\v\f]+/
+      TOKEN_END = /[ \t\r\n\v\f#]/
+      MAX_DIMENSION = (2**31) - 1
+
+      def self.read(file, magic = MAGIC)
+        position = file.pos
+        file.rewind
+        new(file).read(magic)
+      ensure
+        file.pos = position
+      end
+
+      def initialize(file)
+        @file = file
+        @buffer = StringScanner.new(''.b)
+      end
+
+      def read(magic)
+        return unless buffered? && @buffer.scan(magic)
+
+        format = @buffer[1]
+        dimensions = Array.new(2) { number }
+        return unless dimensions.all?
+        return Metadata.new(dimensions) if %w[1 4].include?(format)
+
+        maximum = number
+        return unless (1..65_535).cover?(maximum)
+
+        Metadata.new(dimensions, maximum, (raster_position if format == '6'))
+      end
+
+      private
+
+      def raster_position
+        skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
+        @file.pos - @buffer.rest_size
+      end
+
+      def number
+        skip_separators
+        value = 0
+        while buffered? && (digit = @buffer.scan(/[0-9]/))
+          value = (value * 10) + digit.to_i
+          return if value > MAX_DIMENSION
+        end
+        value if value.positive? && @buffer.match?(TOKEN_END)
+      end
+
+      def skip_separators
+        while buffered?
+          if @buffer.skip(WHITESPACE)
+            next
+          elsif @buffer.skip(/#/)
+            skip_comment
+          else
+            break
+          end
+        end
+      end
+
+      def skip_comment
+        while buffered?
+          return if @buffer.skip_until(/[\r\n]/)
+
+          @buffer.terminate
+        end
+      end
+
+      def buffered?
+        return true unless @buffer.eos?
+
+        block = @file.read(BLOCK_SIZE)
+        return false if block.nil? || block.empty?
+
+        @buffer.string = block.b
+        true
+      end
+    end
+    private_constant :PNMHeader
   end
 end

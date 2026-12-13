@@ -1,46 +1,91 @@
 # Architecture
 
-Start with [`lib/terminal_image.rb`](../lib/terminal_image.rb) for the Ruby
+Start with [`lib/terminal_image.rb`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image.rb) for the Ruby
 API and rendering dispatch. For the command line, start with
-[`exe/terminal_image`](../exe/terminal_image), which parses a single path or
-HTTP(S) URL and calls `TerminalImage.show` or `TerminalImage.show_url`.
+[`exe/terminal_image`](https://github.com/unhappychoice/terminal_image/blob/master/exe/terminal_image), which accepts one or more local
+file paths or HTTP(S) URLs. It dispatches each input in argument order, opening
+local files for `TerminalImage.show` and passing URLs to `TerminalImage.show_url`.
+
+The CLI reports input failures on stderr. For a single input, it exits with
+status 0 on success or 1 on failure. In a batch, it continues processing the
+remaining inputs after a failure and exits with status 0 if all inputs succeeded
+or 1 if any input failed, even when other previews succeeded.
+See the [command-line usage reference](usage.md#command-line) for labels and
+separators.
 
 ## From input to terminal output
 
 The local methods take an open image file. The URL methods use
-[`URLDownload`](../lib/terminal_image/url_download.rb) to fetch the image into
+[`URLDownload`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/url_download.rb) to fetch the image into
 a temporary file, then rewind it and pass it to the same local methods.
 `show` and `show_url` write to stdout. `encode` and `encode_url` return the
-encoded string. The CLI reports errors on stderr and exits with status 1.
+encoded string.
 
 With the default `sixel: nil`, the renderer selects the first applicable backend
 as its initial choice:
 
 | Backend | Selected when | Where to read |
 | --- | --- | --- |
-| Kitty | The image is a PNG, `TERM` is `xterm-kitty`, and `TMUX` and `STY` are unset or empty | [`KittyEncoder`](../lib/terminal_image/kitty_encoder.rb) emits Base64 frames. `show` writes each frame as it is generated, while `encode` collects the frames into a string. |
-| iTerm2 | `TERM_PROGRAM` is `iTerm.app` | [`Iterm2Encoder`](../lib/terminal_image/iterm2_encoder.rb) reads the image dimensions and streams the inline Base64 sequence for `show` or returns it as a string for `encode`. |
-| Sixel | `img2sixel` is executable on `PATH` | [`SixelEncoder`](../lib/terminal_image/sixel_encoder.rb) passes the image to `img2sixel` on stdin. `show` and `show_url` write and flush chunks to stdout as the converter runs. `encode` and `encode_url` collect the converter's output and return it as a string on success. |
-| ANSI | None of the preceding checks match | [`AnsiEncoder`](../lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](../lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
+| Kitty | The image is a PNG, `TERM` is `xterm-kitty`, and `TMUX` and `STY` are unset or empty | [`KittyEncoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb) emits Base64 frames. `show` writes each frame as it is generated, while `encode` collects the frames into a string. |
+| iTerm2 | `TERM_PROGRAM` is `iTerm.app` | [`Iterm2Encoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/iterm2_encoder.rb) reads the image dimensions and streams the inline Base64 sequence for `show` or returns it as a string for `encode`. |
+| Sixel | `img2sixel` is executable on `PATH` | [`SixelEncoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb) passes the image to `img2sixel` on stdin. `show` and `show_url` write and flush chunks to stdout as the converter runs. `encode` and `encode_url` collect the converter's output and return it as a string on success. |
+| ANSI | None of the preceding checks match | [`AnsiEncoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
 
-For a sized preview, [`PreviewSize.prepare`](../lib/terminal_image/preview_size.rb)
-runs after initial backend selection. If terminal cell pixel dimensions are
-unavailable, it switches Kitty, iTerm2, or Sixel to ANSI and passes the requested
-cell bounds to the ANSI renderer. This also applies when `sixel: true` selects
-Sixel explicitly. Unsized previews use the initially selected backend.
+[`Renderer#with_preview`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/renderer.rb#L29) validates
+`size`, selects a backend, and calls its `prepare(file, size)` method. For
+sized previews, Kitty, iTerm2, and Sixel use
+[`PreviewSize.pixel_bounds`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L13) to
+convert columns and rows to pixel bounds using the terminal's cell dimensions.
+If those dimensions are unavailable, the backend returns `nil` and the
+renderer retries preparation with ANSI using the original file and requested
+size. This also applies when `sixel: true` selects Sixel explicitly. Unsized
+previews use the initially selected backend.
+
+[`PreviewSize.fit`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L25) preserves the
+image's aspect ratio when shrinking it to fit the bounds. Each backend uses
+the fitted dimensions differently:
+
+- [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L15) keeps
+  the original PNG if it fits. When the image needs to shrink,
+  [`KittyEncoder.resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L57)
+  computes the fitted dimensions, decodes the image at that size with
+  [`PngPreviewDecoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_decoder.rb),
+  and encodes the result as a new PNG for transmission.
+- [`Iterm2Encoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/iterm2_encoder.rb#L13) keeps
+  the original image data and supplies the fitted dimensions for the inline
+  image header.
+- [`SixelEncoder::Backend#prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L19)
+  keeps the original image data and supplies dimensions for `img2sixel`'s
+  `-w` and `-h` options when the image needs to shrink.
+- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L105) caps
+  the requested columns at the terminal width and allows two pixel rows per
+  requested terminal row. It passes those bounds to the converter for
+  supported non-PNG inputs and hands the PNG and bounds to the encoder.
+  [`AnsiEncoder.decode`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L51) uses
+  `PreviewSize.fit` to fit PNGs, including when only the terminal width sets
+  the bounds.
 
 The Sixel encoder checks the converter's exit status after reading its output.
 If the converter emits partial output and then exits unsuccessfully, `show`
 and `show_url` can raise `TerminalImage::ConversionError` after they have already
 written bytes to stdout.
 
-The ANSI path uses [`BoundedPngDatastream`](../lib/terminal_image/bounded_png_datastream.rb)
-to limit the inflated scanline data before ChunkyPNG builds the raster.
+## PNG decoding and resizing
+
+ANSI PNG decoding and Kitty PNG resizing both use
+[`BoundedPngDatastream`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/bounded_png_datastream.rb) to
+limit inflated scanline data.
+[`PngDownsampler`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_downsampler.rb)
+decodes supported non-interlaced and Adam7 PNGs scanline by scanline, including
+ANSI previews that already fit. It samples scanlines into an output-sized
+raster when resizing. For PNGs with a 16-bit grayscale or truecolor
+transparency key, it compares the original 16-bit samples.
 
 ## Where to look for tests
 
-- [`spec/terminal_image_spec.rb`](../spec/terminal_image_spec.rb) covers the Ruby API, backend selection, and URL downloads.
-- [`spec/cli_spec.rb`](../spec/cli_spec.rb) exercises the executable in a subprocess.
-- [`spec/terminal_image/`](../spec/terminal_image/) contains the encoder and converter specs.
+- [`spec/terminal_image_spec.rb`](https://github.com/unhappychoice/terminal_image/blob/master/spec/terminal_image_spec.rb) covers the Ruby API, backend selection, and URL downloads.
+- [`spec/cli_spec.rb`](https://github.com/unhappychoice/terminal_image/blob/master/spec/cli_spec.rb) exercises the executable in a subprocess.
+- [`spec/terminal_image/preview_size_spec.rb`](https://github.com/unhappychoice/terminal_image/blob/master/spec/terminal_image/preview_size_spec.rb) covers sized previews and ANSI fallback.
+- [`spec/terminal_image/`](https://github.com/unhappychoice/terminal_image/tree/master/spec/terminal_image/) contains the encoder and converter specs.
 
-See [Contributing](../CONTRIBUTING.md) for setup and check commands.
+See [Contributing](https://github.com/unhappychoice/terminal_image/blob/master/CONTRIBUTING.md) for setup and check commands.

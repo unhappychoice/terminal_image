@@ -19,10 +19,42 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(lint_job.fetch('steps')).to include(a_hash_including('run' => "bundle exec rubocop #{targets.join(' ')}"))
   end
 
+  it 'pins every action to a full commit SHA' do
+    actions = jobs.values.flat_map { |job| job.fetch('steps').filter_map { |step| step['uses'] } }
+
+    expect(actions).not_to be_empty
+    expect(actions).to all(match(/@[0-9a-f]{40}\z/))
+  end
+
+  it 'runs RuboCop lint checks on the RSpec suite' do
+    steps = jobs.fetch('lint').fetch('steps')
+
+    expect(steps).to include('name' => 'Lint RSpec specs', 'run' => 'bundle exec rubocop --only Lint spec')
+  end
+
+  it 'disables Git credential persistence in every test workflow job' do
+    jobs.each_value do |job|
+      expect(job.fetch('steps')).to include(a_hash_including(
+        'uses' => a_string_starting_with('actions/checkout@'),
+        'with' => a_hash_including('persist-credentials' => false)
+      ))
+    end
+  end
+
+  it 'checks all workflows with a verified actionlint binary' do
+    steps = jobs.fetch('lint').fetch('steps')
+    check = steps.find { |step| step['name'] == 'Run actionlint' }
+
+    expect(check).not_to have_key('if')
+    expect(check.fetch('env').fetch('ACTIONLINT_SHA256')).to match(/\A[0-9a-f]{64}\z/)
+    expect(check.fetch('run')).to include('sha256sum --check')
+    expect(check.fetch('run').lines.last.strip).to eq('"$RUNNER_TEMP/actionlint"')
+  end
+
   it 'uses the locked Bundler version and caches gems for lint and test jobs' do
     jobs.values_at('lint', 'test').each do |job|
       expect(job.fetch('steps')).to include(a_hash_including(
-        'uses' => 'ruby/setup-ruby@v1',
+        'uses' => a_string_starting_with('ruby/setup-ruby@'),
         'with' => a_hash_including('bundler' => 'Gemfile.lock', 'bundler-cache' => true)
       ))
       expect(job.fetch('steps')).not_to include(a_hash_including('run' => 'gem install bundler'))
@@ -51,11 +83,34 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(test_job.fetch('services', {})).not_to have_key('redis')
   end
 
+  it 'installs the verified ImageMagick 7 release before running conversion specs' do
+    steps = test_job.fetch('steps')
+    install = steps.find { |step| step['name'] == 'Install ImageMagick 7' }
+
+    expect(install.fetch('env')).to include(
+      'IMAGEMAGICK_VERSION' => a_string_matching(/\A7\.\d+\.\d+-\d+\z/),
+      'IMAGEMAGICK_SHA256' => a_string_matching(/\A[0-9a-f]{64}\z/)
+    )
+    expect(install.fetch('run')).to include('sha256sum --check', 'magick" -version', '>> "$GITHUB_PATH"')
+    expect(steps.index(install)).to be < steps.index { |step| step['run'] == 'bundle exec rspec' }
+  end
+
   it 'builds the gem in the Ruby test matrix' do
     build_step = test_job.fetch('steps').find { |step| step['run'] == 'bundle exec rake build' }
 
     expect(build_step).to be_a(Hash)
     expect(build_step).not_to have_key('if')
+  end
+
+  it 'reports line coverage from the RSpec report on pull requests and master pushes' do
+    steps = test_job.fetch('steps')
+    report = steps.find { |step| step['name'] == 'Report line coverage' }
+    rspec = steps.find { |step| step['run'] == 'bundle exec rspec' }
+
+    expect(report).to be_a(Hash)
+    expect(report).not_to have_key('if')
+    expect(steps.index(report)).to be > steps.index(rspec)
+    expect(report.fetch('run')).to include('coverage/coverage.xml', '>> "$GITHUB_STEP_SUMMARY"')
   end
 
   it 'covers each supported Ruby release line with a pinned patch version' do

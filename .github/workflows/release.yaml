@@ -18,20 +18,26 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Ruby
-        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         with:
           bundler-cache: true
           bundler: Gemfile.lock
           ruby-version: .ruby-version
       - name: Verify release version and record notes
         run: |
-          ruby -r./lib/terminal_image/version <<'RUBY'
+          ruby -rbundler -r./lib/terminal_image/version <<'RUBY'
           version = TerminalImage::VERSION
           unless version.match?(/\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/) &&
                  ENV.fetch('GITHUB_REF_NAME') == "v#{version}"
             abort "Release tag must match the stable gem version v#{version}."
           end
+
+          lockfile = Bundler::LockfileParser.new(File.read('Gemfile.lock'))
+          locked_gem = lockfile.specs.find { |spec| spec.name == 'terminal_image' }
+          abort "Gemfile.lock must record terminal_image #{version}." unless locked_gem&.version.to_s == version
 
           sections = File.read('CHANGELOG.md').split(/^## /)
           notes = sections.find { |section| section.lines.first&.chomp == "[#{version}]" }

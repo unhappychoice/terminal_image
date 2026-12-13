@@ -3,6 +3,14 @@
 require 'terminal_image'
 
 RSpec.describe TerminalImage::PngConverter do
+  it 'advertises a newly registered format before looking for ImageMagick' do
+    stub_const('TerminalImage::PngConverter::DECODERS', described_class::DECODERS.merge(bmp: 'BMP'))
+    expect(TerminalImage::Renderer).not_to receive(:which)
+
+    expect { described_class.prepare(StringIO.new, type: :svg, bounds: [80, nil]) }
+      .to raise_error(TerminalImage::UnsupportedFormat, 'The ANSI fallback supports only PNG, JPEG, GIF, WebP, and BMP images')
+  end
+
   def write_converter(directory, script, name: 'magick')
     path = File.join(directory, name)
     File.write(path, "#!#{RbConfig.ruby}\n#{script}")
@@ -10,7 +18,14 @@ RSpec.describe TerminalImage::PngConverter do
     path
   end
 
-  let(:image_magick) { TerminalImage.send(:image_magick_command) }
+  def convert_with_policy(file, decoder:, command:, executable:, bounds:)
+    probe = described_class.send(:policy_probe, executable)
+    TerminalImage::ImageMagickPolicy.with_verified_policy(probe) do |env|
+      described_class.send(:convert, file, decoder: decoder, converter: [command, executable], bounds: bounds, env: env)
+    end
+  end
+
+  let(:image_magick) { described_class.send(:image_magick_command) }
   let(:command) { image_magick.first }
   let(:executable) { image_magick.last }
 
@@ -26,7 +41,7 @@ RSpec.describe TerminalImage::PngConverter do
 
     it 'keeps the dimensions of a GIF narrower than the terminal' do
       File.open('spec/files/sample.gif', 'rb') do |file|
-        png = described_class.convert(file, type: :gif, command: command, executable: executable, bounds: [200])
+        png = convert_with_policy(file, decoder: 'gif', command: command, executable: executable, bounds: [200])
 
         expect(FastImage.type(png)).to eq(:png)
         expect(FastImage.size(png)).to eq([150, 150])
@@ -35,26 +50,26 @@ RSpec.describe TerminalImage::PngConverter do
 
     it 'samples a GIF to fit the height limit while preserving its aspect ratio' do
       File.open('spec/files/sample.gif', 'rb') do |file|
-        png = described_class.convert(file, type: :gif, command: command, executable: executable, bounds: [80, 10])
+        png = convert_with_policy(file, decoder: 'gif', command: command, executable: executable, bounds: [80, 10])
         expect(FastImage.size(png)).to eq([10, 10])
       end
     end
 
     it 'samples the logical canvas after placing the first GIF frame' do
       File.open('spec/files/offset-opaque.gif', 'rb') do |file|
-        png = described_class.convert(file, type: :gif, command: command, executable: executable, bounds: [5])
+        png = convert_with_policy(file, decoder: 'gif', command: command, executable: executable, bounds: [5])
         image = ChunkyPNG::Image.from_io(png)
         green = ChunkyPNG::Color.rgb(0, 255, 0)
         red = ChunkyPNG::Color.rgb(255, 0, 0)
 
         expect([image.width, image.height]).to eq([5, 5])
-        expect(image.pixels).to eq([green] * 12 + [red] + [green] * 12)
+        expect(image.pixels).to eq(([green] * 12) + [red] + ([green] * 12))
       end
     end
 
     it 'samples the first frame without blending its colors or transparency' do
       gif = image_input('-size', '8x6', 'xc:none', '-fill', 'red', '-draw', 'rectangle 0,0 3,5', 'xc:blue', 'gif:-')
-      png = described_class.convert(gif, type: :gif, command: command, executable: executable, bounds: [4])
+      png = convert_with_policy(gif, decoder: 'gif', command: command, executable: executable, bounds: [4])
       image = ChunkyPNG::Image.from_io(png)
 
       expect([image.width, image.height]).to eq([4, 3])
@@ -82,7 +97,7 @@ RSpec.describe TerminalImage::PngConverter do
         end
 
         File.open('spec/files/sample.gif', 'rb') do |file|
-          png = described_class.convert(file, type: :gif, command: command, executable: executable, bounds: [10])
+          png = convert_with_policy(file, decoder: 'gif', command: command, executable: executable, bounds: [10])
           expect(FastImage.type(png)).to eq(:png)
         end
       end
@@ -95,7 +110,7 @@ RSpec.describe TerminalImage::PngConverter do
       expect(Open3).not_to receive(:popen2)
 
       expect do
-        described_class.convert(StringIO.new, type: :gif, command: command, executable: executable, bounds: [10])
+        convert_with_policy(StringIO.new, decoder: 'gif', command: command, executable: executable, bounds: [10])
       end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
     end
 
@@ -112,7 +127,7 @@ RSpec.describe TerminalImage::PngConverter do
         expect(Open3).not_to receive(:popen2)
 
         expect do
-          described_class.convert(StringIO.new, type: :gif, command: command, executable: executable, bounds: [10])
+          convert_with_policy(StringIO.new, decoder: 'gif', command: command, executable: executable, bounds: [10])
         end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
       end
     end
@@ -120,8 +135,8 @@ RSpec.describe TerminalImage::PngConverter do
     { jpg: 'jpeg', gif: 'gif', webp: 'webp' }.each do |extension, decoder|
       it "renders a #{decoder.upcase} fixture through the ANSI fallback with the conversion policy" do
         allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
-        allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
-        allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+        allow(TerminalImage::Renderer).to receive(:which).and_call_original
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
         allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(4)
         allow(Open3).to receive(:popen2).and_call_original
         canvas = extension == :gif ? %w[-background #ffffff -coalesce] : []
@@ -141,13 +156,13 @@ RSpec.describe TerminalImage::PngConverter do
       jpeg = image_input('-size', '4000x4000', 'xc:red', 'jpeg:-')
       allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
-      allow(TerminalImage).to receive(:which).with('img2sixel').and_return(nil)
-      allow(TerminalImage).to receive(:image_magick_command).and_return(image_magick)
+      allow(TerminalImage::Renderer).to receive(:which).and_call_original
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(nil)
       allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
-      expect(ChunkyPNG::Image).to receive(:from_datastream).and_wrap_original do |decode, stream|
+      expect(TerminalImage::PngPreviewDecoder).to receive(:decode).and_wrap_original do |decode, stream, *bounds|
         header = stream.header_chunk
         expect([header.width, header.height]).to eq([80, 80])
-        decode.call(stream)
+        decode.call(stream, *bounds)
       end
 
       TerminalImage.encode(jpeg)
@@ -159,14 +174,81 @@ RSpec.describe TerminalImage::PngConverter do
     ].each do |filename, dimensions, description|
       it description do
         image = File.open("spec/files/#{filename}", 'rb') do |jpeg|
-          png = described_class.convert(jpeg, type: :jpeg, command: command, executable: executable,
-                                        bounds: [dimensions.first])
+          png = convert_with_policy(jpeg, decoder: 'jpeg', command: command, executable: executable,
+                                    bounds: [dimensions.first])
           ChunkyPNG::Image.from_io(png)
         end
 
         expect([image.width, image.height]).to eq(dimensions)
         expect(image.pixels).to eq([0, 128, 255].map { |gray| ChunkyPNG::Color.rgb(gray, gray, gray) })
       end
+    end
+  end
+
+  describe 'ANSI converter selection' do
+    let(:gif_bytes) { File.binread('spec/files/sample.gif') }
+    let(:png_path) { File.expand_path('spec/files/sample.png') }
+
+    around do |example|
+      Dir.mktmpdir do |directory|
+        @converter_directory = directory
+        example.run
+      end
+    end
+
+    before do
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with('PATH').and_return(@converter_directory)
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(4)
+    end
+
+    def write_policy_converter(name, probe:, conversion:)
+      marker = File.join(@converter_directory, "#{name}.input")
+      write_converter(@converter_directory, <<~RUBY, name: name)
+        input = STDIN.binmode.read
+        File.binwrite(#{marker.inspect}, input) unless input.empty?
+        case ARGV
+        when ['-version']
+          puts 'Version: ImageMagick'
+        when ['-list', 'policy']
+          #{probe}
+        else
+          #{conversion}
+        end
+      RUBY
+      marker
+    end
+
+    it 'renders a GIF with the later converter using the environment it verified' do
+      rejected = write_policy_converter('magick', probe: 'exit 1', conversion: 'exit 1')
+      verified_home = File.join(@converter_directory, 'verified-home')
+      accepted = write_policy_converter('convert', probe: <<~RUBY, conversion: <<~CONVERSION)
+        config_home = ENV.fetch('XDG_CONFIG_HOME')
+        File.write(#{verified_home.inspect}, config_home)
+        puts 'Path: ' + File.join(config_home, 'ImageMagick', 'policy.xml')
+        puts 'Policy: Delegate rights: None pattern: *'
+        puts 'Policy: Path rights: None pattern: @*'
+      RUBY
+        config_home = ENV.fetch('XDG_CONFIG_HOME')
+        abort unless config_home == File.read(#{verified_home.inspect}) && ENV['HOME'].nil?
+        abort unless File.file?(File.join(config_home, 'ImageMagick', 'policy.xml'))
+        STDOUT.binmode.write(File.binread(#{png_path.inspect}))
+      CONVERSION
+
+      expect(TerminalImage.encode(StringIO.new(gif_bytes), sixel: false)).to match(/\e\[38;2;.*▀/)
+      expect(File).not_to exist(rejected)
+      expect(File.binread(accepted)).to eq(gif_bytes)
+      expect(File).not_to exist(File.read(verified_home))
+    end
+
+    it 'raises without sending image bytes when every candidate fails policy verification' do
+      markers = %w[magick convert].map do |name|
+        write_policy_converter(name, probe: "puts 'Path: [built-in]'", conversion: 'exit 1')
+      end
+
+      expect { TerminalImage.encode(StringIO.new(gif_bytes), sixel: false) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
+      markers.each { |marker| expect(File).not_to exist(marker) }
     end
   end
 
@@ -185,7 +267,7 @@ RSpec.describe TerminalImage::PngConverter do
         RUBY
 
         expect do
-          described_class.convert(StringIO.new, type: :gif, command: 'magick', executable: executable, bounds: [80])
+          convert_with_policy(StringIO.new, decoder: 'gif', command: 'magick', executable: executable, bounds: [80])
         end.to raise_error(TerminalImage::UnsupportedFormat, 'magick conversion process failed (Errno::ENOENT)') { |error|
           expect(error.cause).to be_a(Errno::ENOENT)
         }
@@ -202,7 +284,7 @@ RSpec.describe TerminalImage::PngConverter do
       end
 
       expect do
-        described_class.convert(StringIO.new, type: :gif, command: 'magick', bounds: [80])
+        convert_with_policy(StringIO.new, decoder: 'gif', command: 'magick', executable: 'magick', bounds: [80])
       end.to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
       expect(File).not_to exist(policy_directory)
     end
@@ -216,14 +298,41 @@ RSpec.describe TerminalImage::PngConverter do
       expect(Open3).not_to receive(:popen2)
 
       expect do
-        described_class.convert(StringIO.new, type: :gif, command: 'magick', bounds: [80])
+        convert_with_policy(StringIO.new, decoder: 'gif', command: 'magick', executable: 'magick', bounds: [80])
       end.to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
       expect(File).not_to exist(policy_directory)
     end
   end
 
+  it 'reports a conversion failure when ImageMagick closes stdin before reading the image' do
+    Dir.mktmpdir do |directory|
+      write_converter(directory, <<~RUBY)
+        if ARGV == ['-version']
+          puts 'Version: ImageMagick'
+        elsif ARGV == ['-list', 'policy']
+          puts 'Path: ' + File.join(ENV.fetch('XDG_CONFIG_HOME'), 'ImageMagick', 'policy.xml')
+          puts 'Policy: Delegate rights: None pattern: *'
+          puts 'Policy: Path rights: None pattern: @*'
+        else
+          STDIN.close
+          exit 1
+        end
+      RUBY
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with('PATH').and_return(directory)
+      allow(described_class).to receive(:probe_version).and_call_original
+      write_converter(directory, "puts 'Version: ImageMagick'", name: 'convert')
+      # The payload exceeds the pipe buffer, so closing stdin interrupts the write.
+      image = StringIO.new(File.binread('spec/files/sample.gif').ljust(2 * 1024 * 1024, "\x00".b))
+
+      expect { TerminalImage.encode(image, sixel: false) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'magick could not convert the image to PNG')
+      expect(described_class).not_to have_received(:probe_version).with(File.join(directory, 'convert'))
+    end
+  end
+
   describe 'subprocess deadlines' do
-    it 'reaps a stalled version probe and releases another validation waiting on the lock' do
+    it 'reaps a stalled version probe while another executable is validated' do
       stub_const('TerminalImage::PngConverter::PROBE_TIMEOUT', 1)
       Dir.mktmpdir do |directory|
         pid_path = File.join(directory, 'probe.pid')
@@ -233,9 +342,9 @@ RSpec.describe TerminalImage::PngConverter do
         RUBY
         healthy = write_converter(directory, "warn 'Version: ImageMagick'\n", name: 'convert')
 
-        first = Thread.new { described_class.validated_image_magick?('magick', stalled) }
+        first = Thread.new { described_class.send(:validated_image_magick?, stalled) }
         Timeout.timeout(3) { sleep 0.01 until File.size?(pid_path) }
-        second = Thread.new { described_class.validated_image_magick?('convert', healthy) }
+        second = Thread.new { described_class.send(:validated_image_magick?, healthy) }
 
         expect(second.join(3)&.value).to be(true)
         expect(first.value).to be(false)
@@ -260,8 +369,8 @@ RSpec.describe TerminalImage::PngConverter do
           .once.and_call_original
 
         expect do
-          described_class.convert(StringIO.new('image contents'), type: :gif, command: 'magick',
-                                  executable: executable, bounds: [80])
+          convert_with_policy(StringIO.new('image contents'), decoder: 'gif', command: 'magick',
+                              executable: executable, bounds: [80])
         end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
         expect { Process.kill(0, File.read(pid_path).to_i) }.to raise_error(Errno::ESRCH)
       end
@@ -271,7 +380,7 @@ RSpec.describe TerminalImage::PngConverter do
       stub_const('TerminalImage::PngConverter::CONVERSION_TIMEOUT', 1)
       Dir.mktmpdir do |directory|
         pid_path = File.join(directory, 'conversion.pid')
-        allow(TerminalImage::ImageMagickPolicy).to receive(:verify_policy!)
+        allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true)
         executable = write_converter(directory, <<~RUBY)
           if ARGV == ['-version']
             puts 'Version: ImageMagick'
@@ -282,10 +391,11 @@ RSpec.describe TerminalImage::PngConverter do
           end
         RUBY
 
-        expect(described_class.image_magick?(executable)).to be(true)
+        expect(described_class.send(:validated_image_magick?, executable)).to be(true)
         expect do
           Timeout.timeout(3) do
-            described_class.convert(StringIO.new('image contents'), type: :gif, command: 'magick', executable: executable, bounds: [80])
+            convert_with_policy(StringIO.new('image contents'), decoder: 'gif', command: 'magick',
+                                executable: executable, bounds: [80])
           end
         end.to raise_error(TerminalImage::ConversionTimeout, /magick conversion timed out/)
         expect { Process.kill(0, File.read(pid_path).to_i) }.to raise_error(Errno::ESRCH)
@@ -294,30 +404,98 @@ RSpec.describe TerminalImage::PngConverter do
   end
 
   describe '.validated_image_magick?' do
+    it 'shares a pending probe and serves a cached executable while it is pending' do
+      Dir.mktmpdir do |directory|
+        stalled = write_converter(directory, '')
+        healthy = write_converter(directory, "warn 'Version: ImageMagick'\n", name: 'convert')
+        started = Queue.new
+        release = Queue.new
+        successful = instance_double(Process::Status, success?: true)
+        allow(described_class).to receive(:pipe).and_call_original
+        expect(described_class).to receive(:pipe).with([stalled, '-version'], anything, err: %i[child out]).once do
+          started << true
+          release.pop
+          ['Another tool', successful]
+        end
+        expect(described_class.send(:validated_image_magick?, healthy)).to be(true)
+
+        first = Thread.new { described_class.send(:validated_image_magick?, stalled) }
+        Timeout.timeout(3) { started.pop }
+        second = Thread.new { described_class.send(:validated_image_magick?, stalled) }
+        Timeout.timeout(3) { Thread.pass until second.status == 'sleep' || !second.alive? }
+
+        cached = Thread.new { described_class.send(:validated_image_magick?, healthy) }
+        expect(cached.join(3)&.value).to be(true)
+        release.close
+        expect(first.value).to be(false)
+        expect(second.value).to be(false)
+      ensure
+        release&.close
+        [first, second, cached].compact.each(&:join)
+      end
+    end
+
+    it 'probes an executable in the child while its parent is still probing it' do
+      skip 'fork is unavailable' unless Process.respond_to?(:fork)
+
+      Dir.mktmpdir do |directory|
+        executable = write_converter(directory, "puts 'Version: ImageMagick'\n")
+        parent_pid = Process.pid
+        started = Queue.new
+        release = Queue.new
+        allow(described_class).to receive(:probe_version).and_wrap_original do |probe, path|
+          if Process.pid == parent_pid
+            started << true
+            release.pop
+          end
+          probe.call(path)
+        end
+
+        parent_probe = Thread.new { described_class.send(:validated_image_magick?, executable) }
+        Timeout.timeout(3) { started.pop }
+        child_pid = Process.fork do
+          exit! Timeout.timeout(3) { described_class.send(:validated_image_magick?, executable) }
+        rescue Timeout::Error
+          exit! false
+        end
+
+        _, status = Timeout.timeout(5) { Process.wait2(child_pid) }
+        child_pid = nil
+        expect(status).to be_success
+      ensure
+        if child_pid
+          Process.kill('KILL', child_pid)
+          Process.wait(child_pid)
+        end
+        release&.close
+        parent_probe&.join
+      end
+    end
+
     it 'rejects an executable that disappears before its identity is checked' do
       Dir.mktmpdir do |directory|
         path = File.join(directory, 'magick')
 
         expect(Open3).not_to receive(:popen2)
-        expect(described_class.validated_image_magick?('magick', path)).to be(false)
+        expect(described_class.send(:validated_image_magick?, path)).to be(false)
       end
     end
   end
 
-  describe '.image_magick?' do
+  describe '.probe_version' do
     it 'accepts a command that reports ImageMagick' do
       allow(described_class).to receive(:pipe) { ["Version: ImageMagick 7.1.1\n", instance_double(Process::Status, success?: true)] }
-      expect(described_class.image_magick?('convert')).to be(true)
+      expect(described_class.send(:probe_version, 'convert')).to be(true)
     end
 
     it 'rejects another program with the same name' do
       allow(described_class).to receive(:pipe) { ['Invalid drive specification', instance_double(Process::Status, success?: false)] }
-      expect(described_class.image_magick?('convert')).to be(false)
+      expect(described_class.send(:probe_version, 'convert')).to be_nil
     end
 
     it 'rejects a command that cannot be run' do
       allow(described_class).to receive(:pipe).and_raise(Errno::ENOENT)
-      expect(described_class.image_magick?('convert')).to be(false)
+      expect(described_class.send(:probe_version, 'convert')).to be_nil
     end
   end
 end

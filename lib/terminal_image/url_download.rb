@@ -9,14 +9,19 @@ module TerminalImage
     MAX_BYTES = 10 * 1024 * 1024
     MAX_REDIRECTS = 64
     REDIRECT_CODES = %w[301 302 303 307 308].freeze
+    # Keep the interval representable even with signed 32-bit timer seconds.
+    MAX_TIMEOUT = (2**31) - 1
 
     class HTTP < Net::HTTP
+      MAX_CHUNK_FRAMING_BYTES = MAX_BYTES
+      private_constant :MAX_CHUNK_FRAMING_BYTES
+
       attr_writer :download_deadline
 
       def get_image(path, reused:)
         request(Net::HTTP::Get.new(path, 'Accept-Encoding' => 'identity')) do |response|
           reused = false
-          yield response
+          with_chunk_framing(response) { yield response }
         end
       rescue EOFError, Errno::ECONNRESET, Errno::EPIPE
         # A keep-alive socket can close between Net::HTTP's EOF check and the request.
@@ -26,8 +31,8 @@ module TerminalImage
         retry
       end
 
-      module DeadlineRead
-        attr_writer :download_deadline
+      module BoundedRead
+        attr_writer :download_deadline, :chunk_framing_remaining
 
         def read(...)
           # Net::HTTP may try to read the chunk terminator after a failed body read.
@@ -36,18 +41,53 @@ module TerminalImage
 
           super
         end
+
+        # During a chunked body, Net::HTTP uses readuntil for chunk-size and trailer lines.
+        def readuntil(terminator, *, limit: nil)
+          return super unless @chunk_framing_remaining
+
+          reject_chunk_framing unless @chunk_framing_remaining.positive?
+          line = super(terminator, *, limit: [limit, @chunk_framing_remaining].compact.min)
+          @chunk_framing_remaining -= line.bytesize
+          line
+        rescue Net::ReadLimitExceeded
+          raise if !@chunk_framing_remaining || (limit && limit < @chunk_framing_remaining)
+
+          reject_chunk_framing
+        end
+
+        private
+
+        def reject_chunk_framing
+          close
+          raise ImageTooLarge, "HTTP chunk framing exceeds the #{MAX_CHUNK_FRAMING_BYTES}-byte limit"
+        end
       end
-      private_constant :DeadlineRead
+      private_constant :BoundedRead
 
       private
 
+      def with_chunk_framing(response)
+        @socket&.chunk_framing_remaining = MAX_CHUNK_FRAMING_BYTES if response.chunked?
+        yield
+      ensure
+        @socket&.chunk_framing_remaining = nil
+      end
+
+      def connect
+        remaining = @download_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise Timeout::Error, 'execution expired' unless remaining.positive?
+
+        self.open_timeout = self.read_timeout = self.write_timeout = remaining
+        super
+      end
+
       def on_connect
         super
-        @socket.extend(DeadlineRead)
+        @socket.extend(BoundedRead)
         @socket.download_deadline = @download_deadline
       end
     end
-    private_constant :HTTP
 
     module ImageURI
       private
@@ -59,7 +99,6 @@ module TerminalImage
       end
 
       def redirect_uri(uri, response, redirect_count)
-        response.value unless REDIRECT_CODES.include?(response.code) && response['location']
         raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
 
         target = uri + response['location']
@@ -69,8 +108,18 @@ module TerminalImage
       rescue URI::Error => e
         raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
+
+      def proxy_arguments(uri)
+        return [nil] unless (proxy = uri.find_proxy)
+        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
+
+        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
+        [proxy.hostname, proxy.port, user, password]
+      rescue URI::Error
+        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
+      end
     end
-    private_constant :ImageURI
+    private_constant :MAX_TIMEOUT, :HTTP, :ImageURI
     extend ImageURI
 
     class << self
@@ -83,9 +132,10 @@ module TerminalImage
       private
 
       def validate_timeout(seconds)
-        return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive?
+        return if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive? &&
+                  seconds <= MAX_TIMEOUT
 
-        raise ArgumentError, 'download_timeout must be a finite positive number of seconds'
+        raise ArgumentError, "download_timeout must be a finite positive number of seconds up to #{MAX_TIMEOUT}"
       end
 
       def download(url, file, deadline)
@@ -105,12 +155,13 @@ module TerminalImage
       def follow_redirects(uri, connection, file, visited, http)
         reused = false
         loop do
-          response = receive(uri, file, http, reused: reused)
+          response = receive(uri, file, http, reused: reused) do |redirect|
+            uri = redirect_uri(uri, redirect, visited.size)
+            target_connection = redirect_connection(uri, visited)
+            # Leaving the response block early skips Net::HTTP's automatic body read.
+            return [uri, target_connection] unless target_connection == connection
+          end
           return if response.is_a?(Net::HTTPSuccess)
-
-          uri = redirect_uri(uri, response, visited.size)
-          target_connection = redirect_connection(uri, visited)
-          return [uri, target_connection] unless target_connection == connection
 
           reused = true
         end
@@ -119,32 +170,28 @@ module TerminalImage
       def redirect_connection(uri, visited)
         raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
           uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
-        raise ArgumentError, 'HTTP redirect loop' unless visited.add?(uri)
 
-        [uri.hostname.downcase, uri.port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
+        host = uri.hostname.downcase
+        port = uri.port
+        raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
+
+        [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
       end
 
       def receive(uri, file, http, reused:)
         http.get_image(uri.request_uri, reused: reused) do |response|
           raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
 
-          write_body(response, file, http)
+          expected_bytes = response.content_length
+          check_size(expected_bytes.to_i)
+          redirect = REDIRECT_CODES.include?(response.code) && response['location']
+          response.value unless redirect
+          yield response if redirect
+          write_body(response, file, http, expected_bytes)
         end
       end
 
-      def proxy_arguments(uri)
-        return [nil] unless (proxy = uri.find_proxy)
-        raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
-
-        user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
-        [proxy.hostname, proxy.port, user, password]
-      rescue URI::Error
-        raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
-      end
-
-      def write_body(response, file, http)
-        expected_bytes = response.content_length
-        check_size(expected_bytes.to_i)
+      def write_body(response, file, http, expected_bytes)
         successful = response.is_a?(Net::HTTPSuccess)
         bytes = 0
         read_chunks(response, http) do |chunk|
