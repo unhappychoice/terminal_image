@@ -32,11 +32,10 @@ module TerminalImage
       def each_row(file, width: terminal_width, height: nil)
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
-        image = decode(stream, width, height)
-        (0...image.height).step(2) do |y|
-          top = image.row(y)
-          bottom = y + 1 < image.height ? image.row(y + 1) : []
-          yield encode_line(top, bottom)
+        header = stream.header_chunk
+        fitted = PreviewSize.fit(header.width, header.height, width, height)
+        PngPreviewDecoder.each_row(stream, *fitted).each_slice(2) do |top, bottom|
+          yield encode_line(top, bottom || [])
         end
       end
 
@@ -45,12 +44,6 @@ module TerminalImage
       end
 
       private
-
-      def decode(stream, width, height)
-        header = stream.header_chunk
-        fitted = PreviewSize.fit(header.width, header.height, width, height)
-        PngPreviewDecoder.decode(stream, *fitted)
-      end
 
       def console_width
         IO.console&.winsize&.last

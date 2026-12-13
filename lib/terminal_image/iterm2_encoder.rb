@@ -20,7 +20,7 @@ module TerminalImage
       def show(file, output, dimensions = nil)
         output.write(iterm2_header(file, dimensions))
         begin
-          Base64Payload.each_chunk(file, READ_SIZE) { |chunk| output.write(chunk) }
+          each_encoded_chunk(file) { |chunk| output.write(chunk) }
         ensure
           output.puts "\a"
         end
@@ -28,7 +28,7 @@ module TerminalImage
 
       def encode(file, dimensions = nil)
         frame = iterm2_header(file, dimensions)
-        Base64Payload.each_chunk(file, READ_SIZE) { |chunk| frame << chunk }
+        each_encoded_chunk(file) { |chunk| frame << chunk }
         frame << "\a"
       end
 
@@ -41,6 +41,11 @@ module TerminalImage
       end
 
       private
+
+      def each_encoded_chunk(file, &)
+        file.rewind
+        Base64Payload.each_chunk(file, READ_SIZE, &)
+      end
 
       def iterm2_header(file, dimensions)
         width, height = dimensions || image_dimensions(file)
