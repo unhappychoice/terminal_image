@@ -774,14 +774,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with an HTTP error response' do
       let(:response) { Net::HTTPNotFound.new('1.1', '404', 'Not Found') }
 
-      it 'checks the streamed body size before raising the HTTP error' do
-        allow(response).to receive(:read_body).and_yield(image).and_yield('a')
+      it 'checks the declared body size before raising the HTTP error' do
+        response['Content-Length'] = (image.bytesize + 1).to_s
+        expect(response).not_to receive(:read_body)
 
         expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
       end
 
-      it 'consumes the body and propagates the HTTP error when it is within the limit' do
-        expect(response).to receive(:read_body).and_yield('Not Found')
+      it 'propagates the HTTP error before reading the body' do
+        expect(response).not_to receive(:read_body)
         expect(TerminalImage).not_to receive(:encode)
 
         expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPClientException) { |error|
@@ -1134,13 +1135,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it 'preserves the logical background and places the first frame at its offset' do
         green = "\e[38;2;0;255;0m\e[48;2;0;255;0m"
         red = "\e[38;2;255;0;0m\e[48;2;255;0;0m"
-        expect_gif_canvas('offset-opaque.gif', green + '▀' * 10, "#{green}▀▀▀▀#{red}▀▀#{green}▀▀▀▀")
+        expect_gif_canvas('offset-opaque.gif', green + ('▀' * 10), "#{green}▀▀▀▀#{red}▀▀#{green}▀▀▀▀")
       end
 
       it 'preserves transparency inside and outside the first frame' do
         default_background = "\e[49m"
         red = "\e[38;2;255;0;0m▀"
-        expect_gif_canvas('offset-transparent.gif', default_background + ' ' * 10,
+        expect_gif_canvas('offset-transparent.gif', default_background + (' ' * 10),
                           "#{default_background}    #{red}#{' ' * 5}")
       end
 
@@ -1195,7 +1196,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:[]).with('PATHEXT').and_return(nil) }
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
       before { allow(TerminalImage::PngConverter).to receive(:pipe) { [png, status] } }
-      before { allow(TerminalImage::ImageMagickPolicy).to receive(:verify_policy!) }
+      before { allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true) }
 
       def stub_command(path, version: 'Version: ImageMagick')
         File.write(path, version)
