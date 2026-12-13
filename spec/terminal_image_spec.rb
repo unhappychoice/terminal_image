@@ -93,6 +93,48 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  context 'when the PNG source exceeds the Sixel raster limit' do
+    let(:oversized_png) do
+      stream = ChunkyPNG::Image.new(1, 1).to_datastream
+      stream.header_chunk.width = 10_000
+      stream.header_chunk.height = 5_001
+      stream.to_blob
+    end
+
+    before do
+      allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/usr/bin/img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      expect(Process).not_to receive(:spawn)
+    end
+
+    [nil, [2, 1]].each do |size|
+      %i[encode show].each do |method|
+        it "rejects a local PNG in #{method} with size #{size.inspect} before starting img2sixel" do
+          source = StringIO.new(oversized_png)
+          source.pos = 8
+
+          expect { described_class.public_send(method, source, size: size) }
+            .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+          expect(source.pos).to eq(8)
+        end
+      end
+
+      context "with a URL and preview size #{size.inspect}" do
+        include_context 'with an image URL'
+
+        let(:image) { oversized_png }
+
+        %i[encode_url show_url].each do |method|
+          it "rejects the PNG in #{method} before starting img2sixel" do
+            expect { described_class.public_send(method, url, size: size) }
+              .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+          end
+        end
+      end
+    end
+  end
+
   shared_context 'with ANSI fallback' do
     let(:ansi_encoder) { TerminalImage::AnsiEncoder }
 
