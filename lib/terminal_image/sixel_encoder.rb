@@ -73,6 +73,7 @@ module TerminalImage
         check_png_raster(file)
         check_gif_canvas(file)
         header = PNMHeader.read(file, PNMHeader::BINARY_SAMPLE_MAGIC) if header.equal?(UNPROBED_HEADER)
+        validate_jpeg_source(file) unless header
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
         with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
@@ -81,6 +82,15 @@ module TerminalImage
       end
 
       private
+
+      def validate_jpeg_source(file)
+        return unless FastImage.type(file) == :jpeg
+
+        width, height = FastImage.size(file)
+        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+        RasterLimit.check(width, height)
+      end
 
       def check_png_raster(file)
         file.rewind
