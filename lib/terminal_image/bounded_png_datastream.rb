@@ -7,6 +7,9 @@ require 'terminal_image/raster_limit'
 
 module TerminalImage
   class BoundedPngDatastream < ChunkyPNG::Datastream
+    SCANLINE_MEMORY_BUDGET = 32 * 1024 * 1024
+    private_constant :SCANLINE_MEMORY_BUDGET
+
     def self.from_io(io)
       verify_signature!(io)
 
@@ -80,8 +83,17 @@ module TerminalImage
       pass_sizes(header).filter_map.with_index do |(width, height), pass|
         next if width.zero? || height.zero?
 
-        [pass, 1 + ChunkyPNG::Color.scanline_bytesize(header.color, depth, width), height]
+        line_size = 1 + ChunkyPNG::Color.scanline_bytesize(header.color, depth, width)
+        check_scanline_budget(line_size)
+        [pass, line_size, height]
       end
+    end
+
+    def check_scanline_budget(line_size)
+      # One inflated scanline plus two scanlines of unfilter scratch space.
+      return if line_size * 3 <= SCANLINE_MEMORY_BUDGET
+
+      raise ImageTooLarge, "PNG scanline exceeds the #{SCANLINE_MEMORY_BUDGET}-byte decoding budget"
     end
 
     def consume_scanlines(buffer, pending, row, offset: 0, &)

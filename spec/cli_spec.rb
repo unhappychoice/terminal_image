@@ -56,6 +56,48 @@ RSpec.describe 'terminal_image command' do
     expect(stdout.gsub(/\e\[[0-9;]*m/, '').lines(chomp: true).map(&:length)).to eq([6, 6, 6])
   end
 
+  it 'renders a symlink to a regular file' do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, 'linked.png')
+      File.symlink(image, path)
+      preview, = run_command(image)
+      stdout, stderr, status = run_command(path)
+
+      expect(status).to be_success
+      expect(stderr).to be_empty
+      expect(stdout).to eq(preview)
+    end
+  end
+
+  it 'rejects a FIFO substituted at open time and continues the batch', if: File.respond_to?(:mkfifo) do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, 'changed.png')
+      File.binwrite(path, File.binread(image))
+      preload = File.join(directory, 'replace_input.rb')
+      File.write(preload, <<~'RUBY')
+        require 'timeout'
+
+        File.singleton_class.prepend(Module.new do
+          def open(path, ...)
+            return super unless path == ENV['TERMINAL_IMAGE_TEST_INPUT']
+
+            File.unlink(path)
+            File.mkfifo(path)
+            Timeout.timeout(2) { super }
+          end
+        end)
+      RUBY
+      preview, = run_command(image)
+      rubyopt = [ENV['RUBYOPT'], "-r#{preload}"].compact.join(' ')
+      stdout, stderr, status = run_command(path, image, 'RUBYOPT' => rubyopt, 'TERMINAL_IMAGE_TEST_INPUT' => path)
+
+      expect(File.pipe?(path)).to be(true)
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to eq("terminal_image: [1] #{path}: Not a regular file: #{path.inspect}\n")
+      expect(stdout).to eq("[1] #{path}\n\n[2] #{image}\n#{preview}")
+    end
+  end
+
   it 'labels local images in argument order and applies the size limit to each' do
     Dir.mktmpdir do |directory|
       small = File.join(directory, 'small.png')

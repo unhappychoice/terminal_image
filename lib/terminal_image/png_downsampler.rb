@@ -43,7 +43,7 @@ module TerminalImage
     private
 
     def decode_adam7
-      prepare_samples unless @unscaled
+      @columns = steps(@header.width, @width) unless @unscaled
       pixels = Array.new(@width * @height)
       decode_line = nil
       @stream.each_scanline do |pass, source, source_offset, line_size, y|
@@ -53,20 +53,14 @@ module TerminalImage
       pixels
     end
 
-    def prepare_samples
-      @columns = steps(@header.width, @width)
-      @rows = steps(@header.height, @height)
-    end
-
     def pass_decoder(pass, pixels, line_size)
       offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
       return decode_full_pass(pixels, offsets, line_size) if @unscaled
 
       columns = pass_samples(@columns, *offsets.first(2))
-      rows = pass_samples(@rows, *offsets.last(2))
-      return PngScanline.method(:validate_filter) if columns.empty? || rows.empty?
+      return PngScanline.method(:validate_filter) if columns.empty?
 
-      decode_pass(pixels, columns.transpose, rows.to_h, line_size)
+      decode_pass(pixels, columns.transpose, offsets.last(2), line_size)
     end
 
     def decode_full_pass(pixels, offsets, line_size)
@@ -92,14 +86,17 @@ module TerminalImage
       @pixel_decoder.decode_full_row(buffer, offset, line_size, width)
     end
 
-    def decode_pass(pixels, columns, rows, line_size)
-      scanline = PngScanline.new(line_size, @pixel_size)
-      last_sampled_row = rows.keys.max
-      lambda do |source, source_offset, y|
-        next PngScanline.validate_filter(source, source_offset, y) if y > last_sampled_row
+    def decode_pass(pixels, columns, offsets, line_size)
+      rows = PngPassRows.new(@header.height, @height, offsets)
+      return PngScanline.method(:validate_filter) unless rows.pass_row
 
-        scanline.decode(source, source_offset, y, rows.key?(y)) do |data, offset|
-          write_row(pixels, rows[y], data, offset, columns)
+      scanline = PngScanline.new(line_size, @pixel_size)
+      lambda do |source, source_offset, y|
+        next PngScanline.validate_filter(source, source_offset, y) unless rows.pass_row
+
+        scanline.decode(source, source_offset, y, y == rows.pass_row) do |data, offset|
+          write_row(pixels, rows.target, data, offset, columns)
+          rows.advance
         end
       end
     end
@@ -148,6 +145,33 @@ module TerminalImage
     def sample_row(target)
       # Match ChunkyPNG's nearest-neighbor sampling at the center of each output pixel.
       (((2 * target) + 1) * @source_height) / (2 * @height)
+    end
+  end
+
+  class PngPassRows
+    attr_reader :target, :pass_row
+
+    def initialize(source_height, target_height, (shift, offset))
+      @source_height = source_height
+      @target_height = target_height
+      @shift = shift
+      @offset = offset
+      @mask = (1 << shift) - 1
+      @target = -1
+      advance
+    end
+
+    def advance
+      @target += 1
+      @target += 1 while @target < @target_height && (source_row & @mask) != @offset
+      @pass_row = @target < @target_height ? source_row >> @shift : nil
+    end
+
+    private
+
+    def source_row
+      # Match ChunkyPNG's nearest-neighbor steps at the center of each target row.
+      (((2 * @target) + 1) * @source_height) / (2 * @target_height)
     end
   end
 
@@ -309,5 +333,5 @@ module TerminalImage
     end
   end
 
-  private_constant :PngRowSampler, :PngPixelDecoder, :PngScanline, :PngTransparencyKey16
+  private_constant :PngRowSampler, :PngPassRows, :PngPixelDecoder, :PngScanline, :PngTransparencyKey16
 end

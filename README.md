@@ -136,6 +136,9 @@ Kitty support is unreleased. Use the Git dependency in [Installation](#installat
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When Kitty resizes a PNG locally, a source image over 50 million pixels (width × height) raises
 `TerminalImage::ImageTooLarge` before decoding.
+Local PNG decoding also checks a 32 MiB budget for each pass's source scanline and two scanlines
+of filter reconstruction space. Exceeding this budget raises `TerminalImage::ImageTooLarge`
+before inflating image data.
 
 ## Fallback
 
@@ -155,6 +158,7 @@ terminal's default background.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
 The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exceeds 50 million pixels (width × height)
 before resizing, even if the resized image would fit.
+PNG decoding for ANSI uses the same scanline budget as Kitty resizing.
 ANSI `show` streams non-interlaced PNGs, so malformed image data can raise after some rows have been written.
 
 Supported formats:

@@ -98,14 +98,19 @@ module TerminalImage
 
     @validations = ImageMagickValidation.new
 
-    class << self
+    class << self # rubocop:disable Metrics/ClassLength
       def prepare(file, type:, bounds:)
-        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }
+        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
         validate_raster(file)
         unavailable = "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
-        command, executable = image_magick_command || raise(UnsupportedFormat, unavailable)
+        image_magick_command do |command, executable|
+          ImageMagickPolicy.with_verified_policy(policy_probe(executable), required: false) do |env|
+            return convert(file, decoder: decoder, converter: [command, executable], bounds: bounds, env: env)
+          end
 
-        convert(file, decoder: decoder.downcase, command: command, executable: executable, bounds: bounds)
+          unavailable = ImageMagickPolicy::ERROR_MESSAGE
+        end
+        raise UnsupportedFormat, unavailable
       end
 
       private
@@ -125,22 +130,26 @@ module TerminalImage
 
       def image_magick_command
         COMMANDS.each do |name|
-          executable = Renderer.which(name) { |candidate| validated_image_magick?(candidate) }
-          return [name, executable] if executable
+          Renderer.which(name) do |candidate|
+            next false unless validated_image_magick?(candidate)
+            return [name, candidate] unless block_given?
+
+            yield(name, candidate)
+            false
+          end
         end
         nil
       end
 
-      def convert(file, decoder:, command:, executable:, bounds:)
+      def convert(file, decoder:, converter:, bounds:, env:)
+        command, executable = converter
         args = conversion_args(file, executable, decoder, bounds)
-        png, status = ImageMagickPolicy.with_verified_policy(policy_probe(executable)) do |env|
-          pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
-        rescue SystemCallError => e
-          raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
-        end
+        png, status = pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
+      rescue SystemCallError => e
+        raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
       rescue Timeout::Error
         raise ConversionTimeout, "#{command} conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
