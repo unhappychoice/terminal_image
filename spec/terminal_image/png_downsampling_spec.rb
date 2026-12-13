@@ -175,6 +175,18 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(TerminalImage::PngPreviewDecoder.decode(stream, 1, 1).pixels).to eq(expected.pixels)
   end
 
+  it 'closes spilled Up rows when streaming stops at the first sampled row' do
+    blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
+    expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
+    expect(Tempfile).to receive(:new).once.and_wrap_original do |create, **options|
+      create.call(**options).tap { |file| expect(file).to receive(:close!).once.and_call_original }
+    end
+
+    expect(TerminalImage::PngPreviewDecoder.each_row(stream, 7, 5).first).to eq(expected.row(0))
+  end
+
   it 'samples filter-0 rows without allocating a reconstruction buffer' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
@@ -548,8 +560,10 @@ RSpec.describe 'ANSI PNG downsampling' do
       end
       expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
       expect(ChunkyPNG::Image).not_to receive(:from_datastream)
-      expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
-      unless interlace
+      if interlace
+        expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
+      else
+        expect(ChunkyPNG::Canvas).not_to receive(:new)
         expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
           build.call(*args).tap do |scanline|
             expect(scanline).to receive(:unfilter).exactly(80).times.and_call_original
