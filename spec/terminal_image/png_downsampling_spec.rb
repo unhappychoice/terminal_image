@@ -91,6 +91,20 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect_reference_output(stream.to_blob, width: 2, height: 1)
   end
 
+  it 'samples a tall, narrow Adam7 raster without building vertical steps' do
+    source = ChunkyPNG::Image.new(5, 4_097, Array.new(5 * 4_097) do |index|
+      y, x = index.divmod(5)
+      colors[(x ^ y ^ (y / 2)) % colors.length]
+    end)
+    blob = source.to_blob(interlace: true, color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    expected = source.resample_nearest_neighbor(2, 2_048)
+    decoder = TerminalImage::PngDownsampler.new(stream, 2, 2_048)
+    expect(decoder).to receive(:steps).with(5, 2).once.and_call_original
+
+    expect(decoder.decode.pixels).to eq(expected.pixels)
+  end
+
   [
     [1_000, false, 501],
     [1_000, true, 63],
@@ -390,6 +404,17 @@ RSpec.describe 'ANSI PNG downsampling' do
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
     expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
+      .to raise_error(ChunkyPNG::NotSupported, 'Unknown filter type: 5!')
+  end
+
+  it 'rejects an unknown filter after the last sampled row of a contributing Adam7 pass' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
+    data = stream.imagedata
+    data.setbyte(-((image.width * 4) + 1), 5)
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+    bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(stream.to_blob))
+
+    expect { TerminalImage::PngPreviewDecoder.decode(bounded_stream, 1, 1) }
       .to raise_error(ChunkyPNG::NotSupported, 'Unknown filter type: 5!')
   end
 
