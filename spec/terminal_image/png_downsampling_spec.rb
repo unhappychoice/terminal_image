@@ -222,14 +222,14 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(rows).to be_empty
   end
 
-  { 'within' => nil, 'beyond' => 60_000 }.each do |position, byte_limit|
-    it "matches full decode when Average and Paeth follow Up runs #{position} the replay budget" do
+  %i[in_memory spilled creation_failure first_write_failure migration_failure append_failure].each do |storage|
+    it "matches full decode when Average and Paeth follow Up runs with #{storage} replay storage" do
       # Each 40,005-byte row spans several inflate blocks.
       source = image.resample_nearest_neighbor(10_001, image.height)
       mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
       stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
       data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-      filters = %i[none up up average sub up up paeth up sub none]
+      filters = %i[none up up up average sub up up paeth up sub]
       line_size = (source.width * 4) + 1
 
       filters.each_with_index.reverse_each do |filter, y|
@@ -239,13 +239,32 @@ RSpec.describe 'ANSI PNG downsampling' do
       end
       stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
-      if byte_limit
-        stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', byte_limit)
+      byte_limit = storage == :first_write_failure ? 0 : 60_000
+      stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', byte_limit) unless storage == :in_memory
+      case storage
+      when :spilled
         scanline_class = TerminalImage.const_get(:PngScanline)
         expect(scanline_class).to receive(:new).and_wrap_original do |build, *args|
           build.call(*args).tap do |scanline|
-            expect(scanline).to receive(:replay_up_rows).with(3).ordered.and_call_original
-            expect(scanline).to receive(:replay_up_rows).with(7).ordered.and_call_original
+            expect(scanline).to receive(:replay_up_rows).with(4).ordered.and_call_original
+            expect(scanline).to receive(:replay_up_rows).with(8).ordered.and_call_original
+          end
+        end
+      when :creation_failure
+        expect(Tempfile).to receive(:new).once.and_raise(Errno::EACCES)
+      when :first_write_failure, :migration_failure, :append_failure
+        failing_write = storage == :append_failure ? 3 : 1
+        expect(Tempfile).to receive(:new).once.and_wrap_original do |create, **options|
+          create.call(**options).tap do |file|
+            writes = 0
+            expect(file).to receive(:write).exactly(failing_write).times.and_wrap_original do |write, bytes|
+              writes += 1
+              next write.call(bytes) if writes < failing_write
+
+              write.call(bytes.byteslice(0, 5))
+              raise Errno::ENOSPC
+            end
+            expect(file).to receive(:close!).once.and_call_original
           end
         end
       end

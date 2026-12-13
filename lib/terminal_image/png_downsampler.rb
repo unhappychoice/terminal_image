@@ -252,9 +252,8 @@ module TerminalImage
 
     def decode(source, source_offset, row, sampled, &)
       filter = source.getbyte(source_offset)
-      if filter == ChunkyPNG::FILTER_UP && @up_replay
-        decode_up(source, source_offset, row)
-        yield @sample_buffer, 0 if sampled
+      if filter == ChunkyPNG::FILTER_UP && @up_replay && (buffer = decode_up(source, source_offset, row))
+        yield buffer, 0 if sampled
         return
       end
 
@@ -284,11 +283,13 @@ module TerminalImage
     def decode_up(source, source_offset, row)
       @sample_buffer ||= "\x00".b * @line_size
       previous, offset = up_reference(row)
+      return unless @up_replay.retain(source, source_offset)
+
       @sample_positions.each do |position|
         value = source.getbyte(source_offset + position) + previous.getbyte(offset + position)
         @sample_buffer.setbyte(position, value & 0xff)
       end
-      @up_replay.retain(source, source_offset)
+      @sample_buffer
     end
 
     def up_reference(row)
@@ -305,10 +306,15 @@ module TerminalImage
     end
 
     def finish_up_run(row, filter)
-      return if !@up_replay || @up_replay.empty?
+      return unless @up_replay
 
-      replay_up_rows(row) if filter > ChunkyPNG::FILTER_SUB
+      fallback = filter == ChunkyPNG::FILTER_UP
+      empty = @up_replay.empty?
+      return if empty && !fallback
+
+      replay_up_rows(row) if !empty && filter > ChunkyPNG::FILTER_SUB
       @up_replay.clear
+      @up_replay = @sample_buffer = nil if fallback
     end
 
     def replay_up_rows(row)
@@ -361,6 +367,9 @@ module TerminalImage
         retain_in_memory(source, offset)
       end
       @count += 1
+      true
+    rescue SystemCallError, IOError, ArgumentError
+      false
     end
 
     def empty?
@@ -410,10 +419,15 @@ module TerminalImage
     end
 
     def spill
-      @file = Tempfile.new(binmode: true)
-      @blocks.each { |source, first, last| @file.write(source.byteslice(first, last - first + @line_size)) }
+      file = Tempfile.new(binmode: true)
+      # A failed append must leave the already retained rows readable.
+      file.sync = true
+      @blocks.each { |source, first, last| file.write(source.byteslice(first, last - first + @line_size)) }
+      @file = file
       @blocks.clear
       @bytes = 0
+    ensure
+      file&.close! unless @file
     end
   end
 
