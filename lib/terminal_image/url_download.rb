@@ -154,9 +154,9 @@ module TerminalImage
           expected_bytes = response.content_length
           check_size(expected_bytes.to_i)
           redirect = REDIRECT_CODES.include?(response.code) && response['location']
+          response.value unless redirect
           yield response if redirect
           write_body(response, file, http, expected_bytes)
-          response.value unless redirect
         end
       end
 

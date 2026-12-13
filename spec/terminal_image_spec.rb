@@ -774,14 +774,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     context 'with an HTTP error response' do
       let(:response) { Net::HTTPNotFound.new('1.1', '404', 'Not Found') }
 
-      it 'checks the streamed body size before raising the HTTP error' do
-        allow(response).to receive(:read_body).and_yield(image).and_yield('a')
+      it 'checks the declared body size before raising the HTTP error' do
+        response['Content-Length'] = (image.bytesize + 1).to_s
+        expect(response).not_to receive(:read_body)
 
         expect { TerminalImage.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
       end
 
-      it 'consumes the body and propagates the HTTP error when it is within the limit' do
-        expect(response).to receive(:read_body).and_yield('Not Found')
+      it 'propagates the HTTP error before reading the body' do
+        expect(response).not_to receive(:read_body)
         expect(TerminalImage).not_to receive(:encode)
 
         expect { TerminalImage.encode_url(url) }.to raise_error(Net::HTTPClientException) { |error|
