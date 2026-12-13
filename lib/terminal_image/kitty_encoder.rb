@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-require 'base64'
 require 'fastimage'
 require 'stringio'
+require 'terminal_image/base64_payload'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_preview_decoder'
 require 'terminal_image/preview_size'
@@ -38,10 +38,9 @@ module TerminalImage
     def self.each_frame(file)
       file.rewind
       metadata = 'a=T,f=100,t=d,q=2,'
-      # A length-limited read returns raw bytes even when IO transcoding is enabled.
-      while (chunk = file.read(RAW_CHUNK_SIZE))
-        more = file.eof? ? 0 : 1
-        yield "\e_G#{metadata}m=#{more};#{Base64.strict_encode64(chunk)}\e\\"
+      Base64Payload.each_chunk(file, RAW_CHUNK_SIZE, check_eof: true) do |payload, final|
+        more = final ? 0 : 1
+        yield "\e_G#{metadata}m=#{more};#{payload}\e\\"
         metadata = ''
       end
     end
