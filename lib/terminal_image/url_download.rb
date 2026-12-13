@@ -13,12 +13,15 @@ module TerminalImage
     MAX_TIMEOUT = (2**31) - 1
 
     class HTTP < Net::HTTP
+      MAX_CHUNK_FRAMING_BYTES = MAX_BYTES
+      private_constant :MAX_CHUNK_FRAMING_BYTES
+
       attr_writer :download_deadline
 
       def get_image(path, reused:)
         request(Net::HTTP::Get.new(path, 'Accept-Encoding' => 'identity')) do |response|
           reused = false
-          yield response
+          with_chunk_framing(response) { yield response }
         end
       rescue EOFError, Errno::ECONNRESET, Errno::EPIPE
         # A keep-alive socket can close between Net::HTTP's EOF check and the request.
@@ -28,8 +31,8 @@ module TerminalImage
         retry
       end
 
-      module DeadlineRead
-        attr_writer :download_deadline
+      module BoundedRead
+        attr_writer :download_deadline, :chunk_framing_remaining
 
         def read(...)
           # Net::HTTP may try to read the chunk terminator after a failed body read.
@@ -38,10 +41,38 @@ module TerminalImage
 
           super
         end
+
+        # During a chunked body, Net::HTTP uses readuntil for chunk-size and trailer lines.
+        def readuntil(terminator, *, limit: nil)
+          return super unless @chunk_framing_remaining
+
+          reject_chunk_framing unless @chunk_framing_remaining.positive?
+          line = super(terminator, *, limit: [limit, @chunk_framing_remaining].compact.min)
+          @chunk_framing_remaining -= line.bytesize
+          line
+        rescue Net::ReadLimitExceeded
+          raise if !@chunk_framing_remaining || (limit && limit < @chunk_framing_remaining)
+
+          reject_chunk_framing
+        end
+
+        private
+
+        def reject_chunk_framing
+          close
+          raise ImageTooLarge, "HTTP chunk framing exceeds the #{MAX_CHUNK_FRAMING_BYTES}-byte limit"
+        end
       end
-      private_constant :DeadlineRead
+      private_constant :BoundedRead
 
       private
+
+      def with_chunk_framing(response)
+        @socket&.chunk_framing_remaining = MAX_CHUNK_FRAMING_BYTES if response.chunked?
+        yield
+      ensure
+        @socket&.chunk_framing_remaining = nil
+      end
 
       def connect
         remaining = @download_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -53,7 +84,7 @@ module TerminalImage
 
       def on_connect
         super
-        @socket.extend(DeadlineRead)
+        @socket.extend(BoundedRead)
         @socket.download_deadline = @download_deadline
       end
     end
