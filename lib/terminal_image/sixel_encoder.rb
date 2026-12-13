@@ -1,13 +1,19 @@
 # frozen_string_literal: true
 
-require 'English'
 require 'fastimage'
 require 'strscan'
 require 'tempfile'
+require 'timeout'
 require 'terminal_image/preview_size'
+require 'terminal_image/raster_limit'
+require 'terminal_image/sixel_input_size'
 
 module TerminalImage
   module SixelEncoder
+    CONVERSION_TIMEOUT = 10
+    UNPROBED_HEADER = Object.new.freeze
+    private_constant :UNPROBED_HEADER
+
     class Backend
       def initialize(executable)
         @executable = executable
@@ -19,50 +25,91 @@ module TerminalImage
         bounds = PreviewSize.pixel_bounds(size)
         return unless bounds
 
-        dimensions = image_dimensions(file)
+        header = PNMHeader.read(file)
+        dimensions = header ? header.dimensions : image_dimensions(file)
         fitted = PreviewSize.fit(*dimensions, *bounds)
-        fitted == dimensions ? [file] : [file, fitted]
+        [file, (fitted unless fitted == dimensions), header]
       end
 
-      def encode(file, *dimensions) = SixelEncoder.render(file, @executable, nil, *dimensions)
+      def encode(file, *) = SixelEncoder.render(file, @executable, nil, *)
 
-      def show(file, output, *dimensions) = SixelEncoder.render(file, @executable, output, *dimensions)
+      def show(file, output, *) = SixelEncoder.render(file, @executable, output, *)
 
       private
 
       def image_dimensions(file)
         position = file.pos
-        width, height = SixelEncoder.ppm_dimensions(file) || FastImage.size(file)
+        width, height = probe_dimensions(file)
         return [width, height] if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
       ensure
         file.pos = position if position
       end
+
+      def probe_dimensions(file)
+        raster_dimensions(file) || SixelInputSize.sixel_dimensions(file) || SixelInputSize.tga_dimensions(file)
+      end
+
+      def raster_dimensions(file)
+        file.rewind
+        image = FastImage.new(file)
+        dimensions = image.size
+        # img2sixel renders JPEGs in stored raster order.
+        return dimensions.reverse if dimensions && image.type == :jpeg && image.orientation >= 5
+
+        dimensions
+      end
     end
 
     class << self
-      def ppm_dimensions(file)
-        position = file.pos
-        file.rewind
-        PPMHeader.new(file).dimensions
-      ensure
-        file.pos = position
-      end
+      def pnm_dimensions(file) = PNMHeader.read(file)&.dimensions
 
-      def render(file, executable, destination, dimensions = nil)
+      def ppm_dimensions(file) = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC)&.dimensions
+
+      def render(file, executable, destination, dimensions = nil, header = UNPROBED_HEADER)
         position = file.pos
-        file.rewind
+        check_gif_canvas(file)
+        header = PNMHeader.read(file, PNMHeader::BINARY_SAMPLE_MAGIC) if header.equal?(UNPROBED_HEADER)
         command = [[executable, 'img2sixel'], '-S']
         command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-        with_converter_input(file) { |input| convert(input, command, destination) }
+        with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
       ensure
         file.pos = position if position
       end
 
       private
 
-      def with_converter_input(file)
+      def check_gif_canvas(file)
+        file.rewind
+        header = file.read(10)&.b
+        return unless header&.bytesize == 10 && header.start_with?('GIF87a', 'GIF89a')
+
+        RasterLimit.check(*header.unpack('v2', offset: 6))
+      end
+
+      def with_converter_input(file, header, &)
+        return normalize_pnm(file, header, &) if header&.raster_position && header.maximum > 255
+
+        sixel_header = SixelInputSize.sixel_header(file) unless header
+        return with_normalized_sixel(file, sixel_header, &) if sixel_header&.include?(' ')
+
+        file.rewind
+        with_file_input(file, &)
+      end
+
+      def with_normalized_sixel(file, header)
+        Tempfile.create do |buffer|
+          buffer.binmode
+          # Older img2sixel versions reject spaces in the DCS parameters.
+          buffer.write(header.delete(' '))
+          IO.copy_stream(file, buffer)
+          buffer.rewind
+          yield buffer
+        end
+      end
+
+      def with_file_input(file)
         input = IO.try_convert(file)
         return yield input if input
 
@@ -73,55 +120,211 @@ module TerminalImage
           yield buffer
         end
       end
+    end
 
-      def convert(file, command, destination)
-        Tempfile.create do |error|
-          result = IO.popen(command, 'rb', in: file, err: error) do |output|
-            destination ? write_sixel(output, destination) : (output.read unless output.eof?)
-          end
-          unless (status = $CHILD_STATUS).success? && !result.nil?
-            raise ConversionError,
-                  "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
-          end
+    module PNMNormalization
+      private
 
-          destination ? (destination.puts unless result) : result
+      def normalize_pnm(file, header)
+        width, height = header.dimensions
+        channels = header.magic == 'P5' ? 1 : 3
+        file.pos = header.raster_position
+        Tempfile.create do |buffer|
+          buffer.binmode
+          buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
+          write_pnm_samples(file, buffer, width * height * channels, header)
+          buffer.rewind
+          yield buffer
         end
       end
 
-      def write_sixel(output, destination)
+      def write_pnm_samples(file, buffer, remaining, header)
+        format = header.magic == 'P5' ? 'PGM' : 'PPM'
+        while remaining.positive?
+          count = [remaining, 8192].min
+          samples = file.read(count * 2)
+          raise ConversionError, "Truncated 16-bit #{format} raster" unless samples&.bytesize == count * 2
+
+          buffer.write(scale_pnm_samples(samples, header.maximum))
+          remaining -= count
+        end
+      end
+
+      def scale_pnm_samples(samples, maximum)
+        half = maximum / 2
+        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
+      end
+    end
+
+    private_constant :PNMNormalization
+    extend PNMNormalization
+
+    class Converter
+      def self.run(file, command, destination)
+        stream = SixelStream.new(destination) if destination
+        Tempfile.create { |error| run_converter(file, command, stream, error) }
+      rescue ConversionError
+        stream&.close_sequence
+        raise
+      end
+
+      class << self
+        private
+
+        def convert_with_deadline(output, wait, stream, error)
+          Timeout.timeout(CONVERSION_TIMEOUT, Timeout::Error) do
+            result = stream ? stream.copy_from(output) : (output.read unless output.eof?)
+            check_conversion(result, wait.value, error)
+            stream ? stream.finish(result) : result
+          end
+        rescue Timeout::Error
+          raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+        end
+
+        def check_conversion(result, status, error)
+          return if status.success? && !result.nil?
+
+          raise ConversionError, "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
+        end
+
+        def run_converter(file, command, stream, error)
+          IO.pipe(binmode: true) do |output, writer|
+            wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+            writer.close
+            convert_with_deadline(output, wait, stream, error)
+          ensure
+            terminate(wait) if wait&.alive?
+          end
+        end
+
+        def terminate(wait)
+          Process.kill('KILL', wait.pid)
+        rescue Errno::ESRCH
+          nil
+        ensure
+          wait.join
+        end
+      end
+    end
+    private_constant :Converter
+
+    class SixelStream
+      DCS = /\eP|\x90/n
+      CONTROL = /#{DCS}|\e\\|[\x9c\x18\x1a]/n
+      TERMINATOR_TIMEOUT = 0.1
+
+      def initialize(destination)
+        @destination = destination
+      end
+
+      def copy_from(output)
         chunk = String.new
-        ends_with_newline = nil
         until output.eof?
           output.readpartial(16 * 1024, chunk)
-          destination.write(chunk)
-          destination.flush
+          write(chunk)
           ends_with_newline = chunk.end_with?("\n")
         end
         ends_with_newline
       end
+
+      def write(chunk)
+        @destination.flush if @destination.is_a?(IO)
+        until chunk.empty?
+          written = write_bytes(chunk)
+          chunk = chunk.byteslice(written..)
+        end
+        @destination.flush
+      end
+
+      def close_sequence
+        return unless @sequence_open
+
+        Timeout.timeout(TERMINATOR_TIMEOUT, Timeout::Error) { write(@trailing_escape ? '\\' : "\e\\") }
+      rescue Timeout::Error, IOError, SystemCallError
+        # A blocked or closed destination may be unable to accept the terminator.
+      end
+
+      def finish(ends_with_newline)
+        @destination.puts unless ends_with_newline
+      end
+
+      private
+
+      def write_bytes(chunk)
+        unless @destination.is_a?(IO)
+          written = @destination.write(chunk)
+          track_sequence(chunk.byteslice(0, written)) if written.positive?
+          return written
+        end
+
+        loop do
+          written = write_nonblock(chunk)
+          return written unless written == :wait_writable
+
+          @destination.wait_writable
+        end
+      end
+
+      def write_nonblock(chunk)
+        # Defer the timeout only while recording the bytes accepted by a nonblocking write.
+        Thread.handle_interrupt(Timeout::Error => :never) do
+          written = @destination.nonblock { @destination.write_nonblock(chunk, exception: false) }
+          track_sequence(chunk.byteslice(0, written)) if written.is_a?(Integer) && written.positive?
+          written
+        end
+      end
+
+      def track_sequence(chunk)
+        controls = @trailing_escape ? "\e#{chunk}" : chunk
+        controls.scan(CONTROL) { |control| @sequence_open = DCS.match?(control) }
+        @trailing_escape = chunk.end_with?("\e")
+      end
     end
 
-    class PPMHeader
+    class PNMHeader
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic)
+      MAGIC = /P([1-6])[ \t\r\n\v\f]/
+      BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
+      BINARY_SAMPLE_MAGIC = /P([56])[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
       MAX_DIMENSION = (2**31) - 1
+
+      def self.read(file, magic = MAGIC)
+        position = file.pos
+        file.rewind
+        new(file).read(magic)
+      ensure
+        file.pos = position
+      end
 
       def initialize(file)
         @file = file
         @buffer = StringScanner.new(''.b)
       end
 
-      def dimensions
-        return unless buffered? && @buffer.skip(/P6[ \t\r\n\v\f]/)
+      def read(magic)
+        return unless buffered? && @buffer.scan(magic)
 
+        format = @buffer[1]
         dimensions = Array.new(2) { number }
-        return unless dimensions.all? && (1..65_535).cover?(number)
+        return unless dimensions.all?
+        return Metadata.new(dimensions) if %w[1 4].include?(format)
 
-        dimensions
+        maximum = number
+        return unless (1..65_535).cover?(maximum)
+
+        offset = raster_position if %w[5 6].include?(format)
+        Metadata.new(dimensions, maximum, offset, "P#{format}")
       end
 
       private
+
+      def raster_position
+        skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
+        @file.pos - @buffer.rest_size
+      end
 
       def number
         skip_separators
@@ -163,6 +366,6 @@ module TerminalImage
         true
       end
     end
-    private_constant :PPMHeader
+    private_constant :SixelStream, :PNMHeader
   end
 end

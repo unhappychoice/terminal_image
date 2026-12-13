@@ -7,6 +7,9 @@ require 'terminal_image/raster_limit'
 
 module TerminalImage
   class BoundedPngDatastream < ChunkyPNG::Datastream
+    SCANLINE_MEMORY_BUDGET = 32 * 1024 * 1024
+    private_constant :SCANLINE_MEMORY_BUDGET
+
     def self.from_io(io)
       verify_signature!(io)
 
@@ -55,7 +58,9 @@ module TerminalImage
 
     def store_chunk(chunk)
       case chunk.type
-      when 'IHDR' then self.header_chunk = chunk
+      when 'IHDR'
+        RasterLimit.check(chunk.width, chunk.height)
+        self.header_chunk = chunk
       when 'PLTE' then self.palette_chunk = chunk
       when 'tRNS' then self.transparency_chunk = chunk
       when 'IEND' then self.end_chunk = chunk
@@ -72,15 +77,23 @@ module TerminalImage
 
     def scanline_passes
       header = header_chunk
-      RasterLimit.check(header.width, header.height)
       depth = header.depth
       raise ChunkyPNG::NotSupported, "Unsupported bit depth: #{depth}" unless [1, 2, 4, 8, 16].include?(depth)
 
       pass_sizes(header).filter_map.with_index do |(width, height), pass|
         next if width.zero? || height.zero?
 
-        [pass, 1 + ChunkyPNG::Color.scanline_bytesize(header.color, depth, width), height]
+        line_size = 1 + ChunkyPNG::Color.scanline_bytesize(header.color, depth, width)
+        check_scanline_budget(line_size)
+        [pass, line_size, height]
       end
+    end
+
+    def check_scanline_budget(line_size)
+      # One inflated scanline plus two scanlines of unfilter scratch space.
+      return if line_size * 3 <= SCANLINE_MEMORY_BUDGET
+
+      raise ImageTooLarge, "PNG scanline exceeds the #{SCANLINE_MEMORY_BUDGET}-byte decoding budget"
     end
 
     def consume_scanlines(buffer, pending, row, offset: 0, &)

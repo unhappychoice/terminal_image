@@ -16,6 +16,6 @@ RSpec.describe 'README release guidance' do
 
     download_limits = readme[/^#### Download limits on master\n.*?(?=^### )/m]
     expect(download_limits).to match(git_link)
-    expect(download_limits).to include('10 MiB', 'download_timeout:')
+    expect(download_limits).to include('10 MiB', 'download_timeout:', 'redirect bodies')
   end
 end

@@ -1,9 +1,12 @@
 # frozen_string_literal: true
 
+require 'fastimage'
 require 'open3'
 require 'stringio'
 require 'timeout'
 require 'terminal_image/image_magick_policy'
+require 'terminal_image/raster_limit'
+require 'terminal_image/renderer'
 
 module TerminalImage
   class ImageMagickValidation
@@ -83,9 +86,9 @@ module TerminalImage
   private_constant :ImageMagickValidation
 
   # Converts images to PNG with the ImageMagick CLI, reading the first frame only.
-  module PngConverter
+  module PngConverter # rubocop:disable Metrics/ModuleLength
     COMMANDS = %w[magick convert].freeze
-    DECODERS = { jpeg: 'jpeg', gif: 'gif', webp: 'webp' }.freeze
+    DECODERS = { jpeg: 'JPEG', gif: 'GIF', webp: 'WebP' }.freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
     GIF_HEADER_SIZE = 13
     GIF_GLOBAL_COLOR_TABLE = 0x80
@@ -95,30 +98,65 @@ module TerminalImage
 
     @validations = ImageMagickValidation.new
 
-    class << self
-      def convert(file, type:, command:, bounds:, executable: command)
-        args = conversion_args(file, executable, DECODERS.fetch(type), bounds)
-        png, status = ImageMagickPolicy.with_verified_policy(policy_probe(executable)) do |env|
-          pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
-        rescue SystemCallError => e
-          raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
+    class << self # rubocop:disable Metrics/ClassLength
+      def prepare(file, type:, bounds:)
+        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
+        validate_raster(file)
+        unavailable = "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
+        image_magick_command do |command, executable|
+          ImageMagickPolicy.with_verified_policy(policy_probe(executable), required: false) do |env|
+            return convert(file, decoder: decoder, converter: [command, executable], bounds: bounds, env: env)
+          end
+
+          unavailable = ImageMagickPolicy::ERROR_MESSAGE
         end
+        raise UnsupportedFormat, unavailable
+      end
+
+      private
+
+      def supported_format_message
+        formats = ['PNG', *DECODERS.values]
+        last = formats.pop
+        "The ANSI fallback supports only #{formats.join(', ')}, and #{last} images"
+      end
+
+      def validate_raster(file)
+        width, height = FastImage.size(file)
+        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+        RasterLimit.check(width, height)
+      end
+
+      def image_magick_command
+        COMMANDS.each do |name|
+          Renderer.which(name) do |candidate|
+            next false unless validated_image_magick?(candidate)
+            return [name, candidate] unless block_given?
+
+            yield(name, candidate)
+            false
+          end
+        end
+        nil
+      end
+
+      def convert(file, decoder:, converter:, bounds:, env:)
+        command, executable = converter
+        args = conversion_args(file, executable, decoder, bounds)
+        png, status = pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
+      rescue SystemCallError => e
+        raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
       rescue Timeout::Error
         raise ConversionTimeout, "#{command} conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def image_magick?(command)
-        probe_version(command) == true
-      end
-
-      def validated_image_magick?(_name, path)
+      def validated_image_magick?(path)
         @validations.fetch(path) { probe_version(path) }
       end
-
-      private
 
       def probe_version(path)
         output, status = pipe([path, '-version'], PROBE_TIMEOUT, err: %i[child out])

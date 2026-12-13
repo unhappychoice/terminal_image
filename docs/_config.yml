@@ -1,0 +1,19 @@
+title: TerminalImage
+url: https://unhappychoice.github.io
+baseurl: /terminal_image
+theme: minima
+header_pages:
+  - getting-started.md
+  - usage.md
+  - architecture.md
+  - troubleshooting.md
+plugins:
+  - jekyll-optional-front-matter
+  - jekyll-relative-links
+optional_front_matter:
+  remove_originals: true
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default

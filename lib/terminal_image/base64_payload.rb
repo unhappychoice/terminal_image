@@ -1,0 +1,26 @@
+# frozen_string_literal: true
+
+require 'base64'
+
+module TerminalImage
+  module Base64Payload
+    # The read limit must be a multiple of three.
+    def self.each_chunk(file, read_limit, check_eof: false)
+      pending = ''.b
+      # Length-limited reads return raw bytes even when IO transcoding is enabled.
+      while (bytes = file.read(read_limit - pending.bytesize))
+        pending << bytes
+        # Kitty needs to identify the final chunk before writing its frame.
+        break if check_eof && file.eof?
+
+        yield Base64.strict_encode64(take_groups(pending)), false if pending.bytesize >= 3
+      end
+      yield Base64.strict_encode64(pending), true unless pending.empty?
+    end
+
+    def self.take_groups(pending)
+      pending.slice!(0, pending.bytesize / 3 * 3)
+    end
+    private_class_method :take_groups
+  end
+end

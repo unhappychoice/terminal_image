@@ -11,8 +11,12 @@ module TerminalImage
                       end
 
     def self.pixel_bounds(size)
-      cells = cell_pixels
-      size.zip(cells).map { |count, pixels| count * pixels } if cells
+      rows, columns, width, height = window_size
+      return unless rows&.positive? && columns.positive?
+
+      requested_columns, requested_rows = size
+      bounds = [width * requested_columns / columns, height * requested_rows / rows]
+      bounds if bounds.all?(&:positive?)
     end
 
     def self.validate(size)
@@ -27,14 +31,6 @@ module TerminalImage
 
       scale = [1, Rational(max_width, width), (Rational(max_height, height) if max_height)].compact.min
       [[(width * scale).round, 1].max, [(height * scale).round, 1].max]
-    end
-
-    def self.cell_pixels
-      rows, columns, width, height = window_size
-      return unless rows&.positive? && columns.positive?
-
-      pixels = [width / columns, height / rows]
-      pixels if pixels.all?(&:positive?)
     end
 
     def self.window_size

@@ -114,11 +114,11 @@ cannot be determined. In that case, `show` and `show_url` write nothing to stdou
 These limits require [installing from Git](#install-from-git). Both URL methods allow
 30 seconds for the entire download, including redirects.
 Pass `download_timeout: 10` to set a different deadline in seconds. The value must
-be finite and positive. If the deadline expires, the methods raise
+be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
-Both methods also cap HTTP and HTTPS responses at 10 MiB.
-Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
+Each HTTP(S) download has a 10 MiB body limit, including any redirect bodies read along the way.
+Exceeding the limit raises `TerminalImage::ImageTooLarge` before rendering.
 
 ### Preview dimensions
 
@@ -144,6 +144,9 @@ Kitty support is unreleased. Use the [Git installation](#install-from-git) to en
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When Kitty resizes a PNG locally, a source image over 50 million pixels (width × height) raises
 `TerminalImage::ImageTooLarge` before decoding.
+Local PNG decoding also checks a 32 MiB budget for each pass's source scanline and two scanlines
+of filter reconstruction space. Exceeding this budget raises `TerminalImage::ImageTooLarge`
+before inflating image data.
 
 ## Fallback
 
@@ -154,6 +157,9 @@ With the default settings, both versions try iTerm2 when `TERM_PROGRAM` is `iTer
 then sixel if `img2sixel` is available, then ANSI. The unreleased version tries Kitty
 before iTerm2 for PNG images under the conditions above.
 
+With the unreleased version from [Git](#install-from-git), sixel conversions have a 10-second deadline
+and raise `TerminalImage::ConversionError` if it expires.
+
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
 uses the top pixel as its foreground color and the bottom pixel as its background color if the bottom pixel is visible.
@@ -163,6 +169,10 @@ terminal's default background.
 The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
 The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exceeds 50 million pixels (width × height)
 before resizing, even if the resized image would fit.
+
+With the unreleased version from [Git](#install-from-git), PNG decoding for ANSI uses the same
+scanline budget as Kitty resizing. ANSI `show` streams non-interlaced PNGs, so malformed image data
+can raise after some rows have been written.
 
 Supported formats:
 
