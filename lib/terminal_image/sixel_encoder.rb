@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'chunky_png'
 require 'fastimage'
 require 'strscan'
 require 'tempfile'
@@ -96,7 +97,7 @@ module TerminalImage
         position = file.pos
         with_conversion_deadline do
           header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC)
-          check_gif_canvas(file) unless header
+          check_raster(file) unless header
           dimensions = yield(header) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
@@ -117,6 +118,20 @@ module TerminalImage
         Timeout.timeout(CONVERSION_TIMEOUT, DeadlineExceeded, &)
       rescue DeadlineExceeded
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+      end
+
+      def check_raster(file)
+        check_png_raster(file)
+        check_gif_canvas(file)
+      end
+
+      def check_png_raster(file)
+        file.rewind
+        header = file.read(24)&.b
+        return unless header&.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
+        return unless header.byteslice(12, 4) == 'IHDR'
+
+        RasterLimit.check(*header.unpack('NN', offset: 16))
       end
 
       def check_gif_canvas(file)
