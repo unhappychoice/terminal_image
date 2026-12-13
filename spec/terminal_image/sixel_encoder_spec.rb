@@ -6,6 +6,38 @@ require 'timeout'
 require 'tmpdir'
 
 RSpec.describe TerminalImage::SixelEncoder do
+  context 'when the GIF logical canvas exceeds the source pixel limit' do
+    let(:gif_path) { 'spec/files/offset-opaque.gif' }
+    let(:url) { 'https://example.com/offset-opaque.gif' }
+
+    before do
+      stub_const('TerminalImage::RasterLimit::MAX_PIXELS', 99)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+      expect(Process).not_to receive(:spawn)
+    end
+
+    [nil, [1, 1]].product(%i[encode show]).each do |size, method|
+      it "rejects the file before #{method} starts the converter with size #{size.inspect}" do
+        File.open(gif_path, 'rb') do |file|
+          file.pos = 3
+          expect { TerminalImage.public_send(method, file, sixel: true, size: size) }
+            .to raise_error(TerminalImage::ImageTooLarge, /10x10 exceeds the 99 pixel limit/)
+          expect(file.pos).to eq(3)
+        end
+      end
+
+      it "rejects the download before #{method}_url starts the converter with size #{size.inspect}" do
+        allow(TerminalImage::URLDownload).to receive(:write) do |_, file, **|
+          file.write(File.binread(gif_path))
+        end
+
+        expect { TerminalImage.public_send(:"#{method}_url", url, sixel: true, size: size) }
+          .to raise_error(TerminalImage::ImageTooLarge, /10x10 exceeds the 99 pixel limit/)
+      end
+    end
+  end
+
   context 'with a test converter' do
     around do |example|
       Dir.mktmpdir do |directory|
@@ -214,7 +246,7 @@ RSpec.describe TerminalImage::SixelEncoder do
     source = StringIO.new(image)
     source.pos = 3
 
-    expect(described_class).to receive(:convert) do |input, command, _|
+    expect(described_class.const_get(:Converter)).to receive(:run) do |input, command, _|
       expect(input.read).to eq(image)
       expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S', '-w', '1', '-h', '1'])
       'preview'
@@ -244,13 +276,10 @@ RSpec.describe TerminalImage::SixelEncoder do
             header_reads += 1 if source.pos.zero? && args.first == 4096
             read.call(*args)
           end
-          expect(described_class).to receive(:convert) do |input, command, stream|
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, command, destination|
             expect(input.read).to eq(expected_input)
             expect(command).to eq([['/stub/img2sixel', 'img2sixel'], '-S'])
-            next 'preview' unless stream
-
-            stream.write('preview')
-            stream.finish(false)
+            destination ? destination.puts('preview') : 'preview'
           end
 
           if method == :show
