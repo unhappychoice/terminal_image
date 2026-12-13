@@ -68,6 +68,20 @@ module TerminalImage
       end
     end
 
+    module ConversionTempfile
+      private
+
+      def with_conversion_tempfile
+        Thread.handle_interrupt(DeadlineExceeded => :never) do
+          Tempfile.create do |file|
+            Thread.handle_interrupt(DeadlineExceeded => :immediate) { yield file }
+          end
+        end
+      end
+    end
+    private_constant :ConversionTempfile
+    extend ConversionTempfile
+
     class << self
       def pnm_dimensions(file) = PNMHeader.read(file)&.dimensions
 
@@ -77,10 +91,10 @@ module TerminalImage
         position = file.pos
         with_conversion_deadline do
           header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_PPM_MAGIC)
+          check_gif_canvas(file) unless header
           dimensions = yield(header) if block_given?
-          command = [[executable, 'img2sixel'], '-S']
-          command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
-          with_converter_input(file, header) { |input| convert(input, command, destination) }
+          command = converter_command(executable, dimensions)
+          with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
         end
       ensure
         file.pos = position if position
@@ -88,10 +102,24 @@ module TerminalImage
 
       private
 
+      def converter_command(executable, dimensions)
+        command = [[executable, 'img2sixel'], '-S']
+        command.push('-w', dimensions[0].to_s, '-h', dimensions[1].to_s) if dimensions
+        command
+      end
+
       def with_conversion_deadline(&)
         Timeout.timeout(CONVERSION_TIMEOUT, DeadlineExceeded, &)
       rescue DeadlineExceeded
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+      end
+
+      def check_gif_canvas(file)
+        file.rewind
+        header = file.read(10)&.b
+        return unless header&.bytesize == 10 && header.start_with?('GIF87a', 'GIF89a')
+
+        RasterLimit.check(*header.unpack('v2', offset: 6))
       end
 
       def with_converter_input(file, header, &)
@@ -126,23 +154,15 @@ module TerminalImage
           yield buffer
         end
       end
-
-      def with_conversion_tempfile
-        Thread.handle_interrupt(DeadlineExceeded => :never) do
-          Tempfile.create do |file|
-            Thread.handle_interrupt(DeadlineExceeded => :immediate) { yield file }
-          end
-        end
-      end
     end
 
     private_constant :PPMNormalization
     extend PPMNormalization
 
-    module Conversion
-      private
+    class Converter
+      extend ConversionTempfile
 
-      def convert(file, command, destination)
+      def self.run(file, command, destination)
         with_conversion_tempfile do |error|
           result, status = run_converter(file, command, destination, error)
           unless status.success? && !result.nil?
@@ -154,40 +174,47 @@ module TerminalImage
         end
       end
 
-      def run_converter(file, command, destination, error)
-        IO.pipe(binmode: true) do |output, writer|
-          wait = nil
-          Thread.handle_interrupt(DeadlineExceeded => :never) do
-            wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+      class << self
+        private
+
+        def run_converter(file, command, destination, error)
+          IO.pipe(binmode: true) do |output, writer|
+            wait = nil
+            Thread.handle_interrupt(DeadlineExceeded => :never) do
+              wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
+            end
+            writer.close
+            read_conversion(output, destination, wait)
+          ensure
+            terminate(wait) if wait&.alive?
           end
-          writer.close
+        end
+
+        def read_conversion(output, destination, wait)
           [destination ? write_sixel(output, destination) : (output.read unless output.eof?), wait.value]
+        end
+
+        def terminate(wait)
+          Process.kill('KILL', wait.pid)
+        rescue Errno::ESRCH
+          nil
         ensure
-          terminate(wait) if wait&.alive?
+          wait.join
         end
-      end
 
-      def terminate(wait)
-        Process.kill('KILL', wait.pid)
-      rescue Errno::ESRCH
-        nil
-      ensure
-        wait.join
-      end
-
-      def write_sixel(output, destination)
-        chunk = String.new
-        until output.eof?
-          output.readpartial(16 * 1024, chunk)
-          destination.write(chunk)
-          destination.flush
-          ends_with_newline = chunk.end_with?("\n")
+        def write_sixel(output, destination)
+          chunk = String.new
+          until output.eof?
+            output.readpartial(16 * 1024, chunk)
+            destination.write(chunk)
+            destination.flush
+            ends_with_newline = chunk.end_with?("\n")
+          end
+          ends_with_newline
         end
-        ends_with_newline
       end
     end
-    private_constant :Conversion
-    extend Conversion
+    private_constant :Converter
 
     module PPMNormalizer
       def self.write(file, buffer, width, height, maximum)
