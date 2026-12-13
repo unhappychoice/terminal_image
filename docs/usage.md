@@ -67,12 +67,17 @@ With `sixel: nil` (the default), TerminalImage selects the initial backend in th
 Pass `sixel: false` to use ANSI, or `sixel: true` to select Sixel initially when
 `img2sixel` is available and ANSI otherwise.
 
-If terminal cell pixel dimensions are unavailable, a preview requested with
-`size:` or `--size` uses ANSI even when the initial selection is Kitty, iTerm2,
-or Sixel. This includes `sixel: true` with `img2sixel` installed. The preview
-then follows the ANSI fallback format requirements below.
+With `size:` or `--size`, Kitty, iTerm2, and Sixel use the console's total
+pixel dimensions and its column and row counts to calculate the preview's
+pixel limits. The current source reads those values on Linux, macOS, and BSD.
+When it cannot calculate positive limits, such as when the console reports
+zero pixel dimensions or the process has no controlling terminal, it uses
+ANSI. This also applies to `sixel: true` with `img2sixel` installed. Omit the
+size option to use the normal renderer selection without this check.
 
 For ANSI output, TerminalImage uses the console
-width if positive, then a positive `COLUMNS` value, then 80 columns. It looks
+width if positive, then a positive `COLUMNS` value, then 80 columns. With a
+size limit, it uses the smaller of that width and the requested number of
+columns, with up to two image pixel rows per requested terminal row. It looks
 for ImageMagick on `PATH` to convert JPEG, GIF, and WebP images. See the
 [ANSI fallback format requirements](https://github.com/unhappychoice/terminal_image/blob/master/README.md#fallback) for conversion restrictions.

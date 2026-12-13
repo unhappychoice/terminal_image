@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
-require 'base64'
 require 'fastimage'
+require 'terminal_image/base64_payload'
 require 'terminal_image/preview_size'
 
 module TerminalImage
   module Iterm2Encoder
-    READ_SIZE = 3 * 16_384 # Encode complete Base64 groups until the final read.
+    READ_SIZE = 3 * 16_384
     private_constant :READ_SIZE
 
     class << self
@@ -20,7 +20,7 @@ module TerminalImage
       def show(file, output, dimensions = nil)
         output.write(iterm2_header(file, dimensions))
         begin
-          each_encoded_chunk(file) { |chunk| output.write(chunk) }
+          Base64Payload.each_chunk(file, READ_SIZE) { |chunk| output.write(chunk) }
         ensure
           output.puts "\a"
         end
@@ -28,7 +28,7 @@ module TerminalImage
 
       def encode(file, dimensions = nil)
         frame = iterm2_header(file, dimensions)
-        each_encoded_chunk(file) { |chunk| frame << chunk }
+        Base64Payload.each_chunk(file, READ_SIZE) { |chunk| frame << chunk }
         frame << "\a"
       end
 
@@ -41,13 +41,6 @@ module TerminalImage
       end
 
       private
-
-      def each_encoded_chunk(file)
-        # A length-limited read returns raw bytes even when IO transcoding is enabled.
-        while (chunk = file.read(READ_SIZE))
-          yield Base64.strict_encode64(chunk)
-        end
-      end
 
       def iterm2_header(file, dimensions)
         width, height = dimensions || image_dimensions(file)
