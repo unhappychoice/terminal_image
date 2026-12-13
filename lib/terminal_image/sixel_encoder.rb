@@ -123,6 +123,16 @@ module TerminalImage
       def check_raster(file)
         check_png_raster(file)
         check_gif_canvas(file)
+        validate_jpeg_source(file)
+      end
+
+      def validate_jpeg_source(file)
+        return unless FastImage.type(file) == :jpeg
+
+        width, height = FastImage.size(file)
+        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
+
+        RasterLimit.check(width, height)
       end
 
       def check_png_raster(file)
