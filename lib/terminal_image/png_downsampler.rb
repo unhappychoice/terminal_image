@@ -19,14 +19,30 @@ module TerminalImage
       @unscaled = width == @header.width && height == @header.height
       @pixel_size = ChunkyPNG::Color.pixel_bytesize(@header.color, @header.depth)
       @keyed_decoder = PngTransparencyKey16.read(stream)
-      return if unscaled_noninterlaced?
+      return if @unscaled && @header.interlace == ChunkyPNG::INTERLACING_NONE
 
       @pixel_decoder = PngPixelDecoder.new(stream, @pixel_size) unless @keyed_decoder
     end
 
     def decode
-      return decode_unscaled if unscaled_noninterlaced?
+      pixels = @header.interlace == ChunkyPNG::INTERLACING_NONE ? each_row.flat_map(&:itself) : decode_adam7
+      ChunkyPNG::Canvas.new(@width, @height, pixels)
+    end
 
+    def each_row(&emit)
+      return enum_for(__method__) unless emit
+
+      columns = steps(@header.width, @width) unless @unscaled
+      PngRowSampler.new(@stream, @height, @pixel_size).each_row do |buffer, offset, line_size|
+        @pixel_decoder ||= PngPixelDecoder.new(@stream, @pixel_size) unless @keyed_decoder
+        row = columns ? sample_row_pixels(buffer, offset, columns) : full_row(buffer, offset, line_size, @width)
+        emit.call(row)
+      end
+    end
+
+    private
+
+    def decode_adam7
       @columns = steps(@header.width, @width) unless @unscaled
       pixels = Array.new(@width * @height)
       decode_line = nil
@@ -34,34 +50,15 @@ module TerminalImage
         decode_line = pass_decoder(pass, pixels, line_size) if y.zero?
         decode_line.call(source, source_offset, y)
       end
-      ChunkyPNG::Canvas.new(@width, @height, pixels)
-    end
-
-    private
-
-    def unscaled_noninterlaced?
-      @unscaled && !@keyed_decoder && @header.interlace == ChunkyPNG::INTERLACING_NONE
-    end
-
-    def decode_unscaled
-      pixels = []
-      scanline = nil
-      @stream.each_scanline do |_, source, source_offset, line_size, y|
-        scanline ||= PngScanline.new(line_size, @pixel_size)
-        @pixel_decoder ||= PngPixelDecoder.new(@stream, @pixel_size)
-        scanline.decode(source, source_offset, y, true) do |buffer, offset|
-          pixels.concat(@pixel_decoder.decode_full_row(buffer, offset, line_size, @width))
-        end
-      end
-      ChunkyPNG::Canvas.new(@width, @height, pixels)
+      pixels
     end
 
     def pass_decoder(pass, pixels, line_size)
-      offsets = @header.interlace.zero? ? [0, 0, 0, 0] : ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
+      offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
       return decode_full_pass(pixels, offsets, line_size) if @unscaled
 
       columns = pass_samples(@columns, *offsets.first(2))
-      return method(:validate_filter) if columns.empty?
+      return PngScanline.method(:validate_filter) if columns.empty?
 
       decode_pass(pixels, columns.transpose, offsets.last(2), line_size)
     end
@@ -91,11 +88,11 @@ module TerminalImage
 
     def decode_pass(pixels, columns, offsets, line_size)
       rows = PngPassRows.new(@header.height, @height, offsets)
-      return method(:validate_filter) unless rows.pass_row
+      return PngScanline.method(:validate_filter) unless rows.pass_row
 
       scanline = PngScanline.new(line_size, @pixel_size)
       lambda do |source, source_offset, y|
-        next validate_filter(source, source_offset, y) unless rows.pass_row
+        next PngScanline.validate_filter(source, source_offset, y) unless rows.pass_row
 
         scanline.decode(source, source_offset, y, y == rows.pass_row) do |data, offset|
           write_row(pixels, rows.target, data, offset, columns)
@@ -104,24 +101,50 @@ module TerminalImage
       end
     end
 
-    def validate_filter(source, source_offset, _row)
-      filter = source.getbyte(source_offset)
-
-      raise ChunkyPNG::NotSupported, "Unknown filter type: #{filter}!" if filter > ChunkyPNG::FILTER_PAETH
+    def write_row(pixels, row, buffer, offset, (source, target))
+      sample = sample_row_pixels(buffer, offset, source)
+      target.each_with_index { |x, index| pixels[(row * @width) + x] = sample[index] }
     end
 
-    def write_row(pixels, row, buffer, offset, (source, target))
-      sample = if @keyed_decoder
-                 @keyed_decoder.decode_row(buffer, offset, source)
-               else
-                 @pixel_decoder.decode_sample(buffer, offset, source)
-               end
-      target.each_with_index { |x, index| pixels[(row * @width) + x] = sample[index] }
+    def sample_row_pixels(buffer, offset, columns)
+      return @keyed_decoder.decode_row(buffer, offset, columns) if @keyed_decoder
+
+      @pixel_decoder.decode_sample(buffer, offset, columns)
     end
 
     def pass_samples(samples, shift, offset)
       mask = (1 << shift) - 1
       samples.filter_map.with_index { |source, target| [source >> shift, target] if (source & mask) == offset }
+    end
+  end
+
+  class PngRowSampler
+    def initialize(stream, height, pixel_size)
+      @stream = stream
+      @source_height = stream.header_chunk.height
+      @height = height
+      @pixel_size = pixel_size
+    end
+
+    def each_row
+      target = 0
+      scanline = nil
+      @stream.each_scanline do |_, source, offset, line_size, y|
+        next PngScanline.validate_filter(source, offset, y) if target == @height
+
+        scanline ||= PngScanline.new(line_size, @pixel_size)
+        scanline.decode(source, offset, y, y == sample_row(target)) do |data, start|
+          yield data, start, line_size
+          target += 1
+        end
+      end
+    end
+
+    private
+
+    def sample_row(target)
+      # Match ChunkyPNG's nearest-neighbor sampling at the center of each output pixel.
+      (((2 * target) + 1) * @source_height) / (2 * @height)
     end
   end
 
@@ -229,6 +252,12 @@ module TerminalImage
   class PngScanline
     include ChunkyPNG::Canvas::PNGDecoding
 
+    def self.validate_filter(source, source_offset, _row)
+      filter = source.getbyte(source_offset)
+
+      raise ChunkyPNG::NotSupported, "Unknown filter type: #{filter}!" if filter > ChunkyPNG::FILTER_PAETH
+    end
+
     def initialize(line_size, pixel_size)
       @line_size = line_size
       @pixel_size = pixel_size
@@ -304,5 +333,5 @@ module TerminalImage
     end
   end
 
-  private_constant :PngPassRows, :PngPixelDecoder, :PngScanline, :PngTransparencyKey16
+  private_constant :PngRowSampler, :PngPassRows, :PngPixelDecoder, :PngScanline, :PngTransparencyKey16
 end

@@ -111,8 +111,8 @@ Pass `download_timeout: 10` to set a different deadline in seconds. The value mu
 be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
-`show_url` and `encode_url` accept HTTP and HTTPS responses up to 10 MiB.
-Larger responses raise `TerminalImage::ImageTooLarge` before rendering.
+`show_url` and `encode_url` share a 10 MiB body limit across each download, including any redirect bodies they read.
+Exceeding the limit raises `TerminalImage::ImageTooLarge` before rendering.
 
 ### Preview dimensions
 
@@ -161,6 +161,7 @@ before resizing, even if the resized image would fit.
 PNG decoding for ANSI uses the same scanline budget as Kitty resizing.
 When using ANSI, `encode` and `encode_url` raise `TerminalImage::ImageTooLarge` if the encoded
 string would exceed 10 MiB, including escape sequences and newlines.
+ANSI `show` streams non-interlaced PNGs, so malformed image data can raise after some rows have been written.
 
 Supported formats:
 

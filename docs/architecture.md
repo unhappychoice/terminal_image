@@ -61,7 +61,7 @@ the fitted dimensions differently:
   the requested columns at the terminal width and allows two pixel rows per
   requested terminal row. It passes those bounds to the converter for
   supported non-PNG inputs and hands the PNG and bounds to the encoder.
-  [`AnsiEncoder.decode`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L51) uses
+  [`AnsiEncoder.each_row`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb) uses
   `PreviewSize.fit` to fit PNGs, including when only the terminal width sets
   the bounds.
 
@@ -77,9 +77,10 @@ ANSI PNG decoding and Kitty PNG resizing both use
 limit inflated scanline data.
 [`PngDownsampler`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_downsampler.rb)
 decodes supported non-interlaced and Adam7 PNGs scanline by scanline, including
-ANSI previews that already fit. It samples scanlines into an output-sized
-raster when resizing. For PNGs with a 16-bit grayscale or truecolor
-transparency key, it compares the original 16-bit samples.
+ANSI previews that already fit. ANSI streams non-interlaced rows in pairs.
+Adam7 decoding and Kitty resizing assemble an output-sized raster. For PNGs
+with a 16-bit grayscale or truecolor transparency key, the decoder compares
+the original 16-bit samples.
 
 ## Where to look for tests
 
