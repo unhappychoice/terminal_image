@@ -205,26 +205,39 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(rows).to be_empty
   end
 
-  it 'matches full decode when Average and Paeth need full rows after Up runs' do
-    # Each 40,005-byte row spans several inflate blocks.
-    source = image.resample_nearest_neighbor(10_001, image.height)
-    mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
-    stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
-    data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-    filters = %i[none up up average sub up paeth up sub up none]
-    line_size = (source.width * 4) + 1
+  { 'within' => nil, 'beyond' => 60_000 }.each do |position, byte_limit|
+    it "matches full decode when Average and Paeth follow Up runs #{position} the replay budget" do
+      # Each 40,005-byte row spans several inflate blocks.
+      source = image.resample_nearest_neighbor(10_001, image.height)
+      mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
+      stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
+      data = Zlib.inflate(stream.data_chunks.map(&:content).join)
+      filters = %i[none up up average sub up up paeth up sub none]
+      line_size = (source.width * 4) + 1
 
-    filters.each_with_index.reverse_each do |filter, y|
-      offset = y * line_size
-      previous = y.zero? ? nil : offset - line_size
-      source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+      filters.each_with_index.reverse_each do |filter, y|
+        offset = y * line_size
+        previous = y.zero? ? nil : offset - line_size
+        source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+      end
+      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+      if byte_limit
+        stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', byte_limit)
+        scanline_class = TerminalImage.const_get(:PngScanline)
+        expect(scanline_class).to receive(:new).and_wrap_original do |build, *args|
+          build.call(*args).tap do |scanline|
+            expect(scanline).to receive(:replay_up_rows).with(2).ordered.and_call_original
+            expect(scanline).to receive(:replay_up_rows).with(6).ordered.and_call_original
+          end
+        end
+      end
+
+      blob = stream.to_blob
+      bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 10)
+      expect(TerminalImage::PngDownsampler.new(bounded_stream, 7, 10).decode.pixels).to eq(expected.pixels)
     end
-    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
-
-    blob = stream.to_blob
-    bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
-    expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 6)
-    expect(TerminalImage::PngDownsampler.new(bounded_stream, 7, 6).decode.pixels).to eq(expected.pixels)
   end
 
   it 'renders a million-pixel-wide 16-bit RGBA scanline at 80 columns' do

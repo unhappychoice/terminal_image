@@ -244,17 +244,18 @@ module TerminalImage
       @line_size = line_size
       @pixel_size = pixel_size
       @sample_positions = sample_positions
-      @up_blocks = []
+      @up_replay = PngUpReplay.new if sample_positions
     end
 
     def decode(source, source_offset, row, sampled, &)
       filter = source.getbyte(source_offset)
-      if filter == ChunkyPNG::FILTER_UP && @sample_positions
+      if filter == ChunkyPNG::FILTER_UP && @up_replay&.fits?(source)
         decode_up(source, source_offset, row)
         yield @sample_buffer, 0 if sampled
         return
       end
 
+      # Replay before decoding an Up row over budget so later rows can sample from a full row.
       finish_up_run(row, filter)
       decode_full(source, source_offset, row, filter, sampled, &)
     end
@@ -280,11 +281,11 @@ module TerminalImage
         value = source.getbyte(source_offset + position) + previous.getbyte(offset + position)
         @sample_buffer.setbyte(position, value & 0xff)
       end
-      retain_up_row(source, source_offset)
+      @up_replay.retain(source, source_offset)
     end
 
     def up_reference(row)
-      return [@sample_buffer, 0] if row.zero? || !@up_blocks.empty?
+      return [@sample_buffer, 0] if row.zero? || !@up_replay.empty?
       return [@previous_source, @previous_offset] if previous_unfiltered?
 
       @buffer ||= "\x00".b * (2 * @line_size)
@@ -296,31 +297,16 @@ module TerminalImage
       @previous_source&.getbyte(@previous_offset)&.zero?
     end
 
-    def retain_up_row(source, offset)
-      # The inflater retains each yielded buffer unchanged. Group adjacent rows in it.
-      last = @up_blocks.last
-      if last && last[0].equal?(source)
-        last[2] = offset
-      else
-        @up_blocks << [source, offset, offset]
-      end
-    end
-
     def finish_up_run(row, filter)
-      return if @up_blocks.empty?
+      return if !@up_replay || @up_replay.empty?
 
       replay_up_rows(row) if filter > ChunkyPNG::FILTER_SUB
-      @up_blocks.clear
+      @up_replay.clear
     end
 
     def replay_up_rows(row)
-      count = @up_blocks.sum { |_, first, last| ((last - first) / @line_size) + 1 }
-      y = row - count
-      @up_blocks.each do |source, first, last|
-        first.step(last, @line_size) do |offset|
-          reconstruct(source, offset, y, ChunkyPNG::FILTER_UP)
-          y += 1
-        end
+      @up_replay.each_row(row, @line_size) do |source, offset, y|
+        reconstruct(source, offset, y, ChunkyPNG::FILTER_UP)
       end
     end
 
@@ -346,6 +332,52 @@ module TerminalImage
       @buffer.bytesplice(offset, @line_size, source, source_offset, @line_size)
       decode_png_str_scanline(@buffer, offset, row.zero? ? nil : @line_size - offset, @line_size - 1, @pixel_size)
       offset
+    end
+  end
+
+  class PngUpReplay
+    BYTE_LIMIT = 1024 * 1024
+    private_constant :BYTE_LIMIT
+
+    def initialize
+      @blocks = []
+      @bytes = 0
+    end
+
+    def fits?(source)
+      # A retained row keeps its entire inflate buffer alive.
+      @blocks.last&.first.equal?(source) || @bytes + source.bytesize <= BYTE_LIMIT
+    end
+
+    def retain(source, offset)
+      # Group adjacent rows from the same buffer.
+      last = @blocks.last
+      if last && last[0].equal?(source)
+        last[2] = offset
+      else
+        @blocks << [source, offset, offset]
+        @bytes += source.bytesize
+      end
+    end
+
+    def empty?
+      @blocks.empty?
+    end
+
+    def clear
+      @blocks.clear
+      @bytes = 0
+    end
+
+    def each_row(next_row, line_size)
+      count = @blocks.sum { |_, first, last| ((last - first) / line_size) + 1 }
+      row = next_row - count
+      @blocks.each do |source, first, last|
+        first.step(last, line_size) do |offset|
+          yield source, offset, row
+          row += 1
+        end
+      end
     end
   end
 
@@ -379,5 +411,5 @@ module TerminalImage
     end
   end
 
-  private_constant :PngPassRows, :PngPixelDecoder, :PngScanline, :PngTransparencyKey16
+  private_constant :PngPassRows, :PngPixelDecoder, :PngScanline, :PngUpReplay, :PngTransparencyKey16
 end
