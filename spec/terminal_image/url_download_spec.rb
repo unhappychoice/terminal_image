@@ -204,7 +204,7 @@ RSpec.describe 'URL downloads' do
           worker = Thread.new do
             respond(server) do |socket|
               socket.write(chunked_image_response(**options))
-              IO.select([socket], nil, nil, 2) && socket.eof?
+              socket.wait_readable(2) && socket.eof?
             end
           rescue Errno::ECONNRESET, Errno::EPIPE
             true
