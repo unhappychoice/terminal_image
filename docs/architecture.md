@@ -2,8 +2,16 @@
 
 Start with [`lib/terminal_image.rb`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image.rb) for the Ruby
 API and rendering dispatch. For the command line, start with
-[`exe/terminal_image`](https://github.com/unhappychoice/terminal_image/blob/master/exe/terminal_image), which parses a single path or
-HTTP(S) URL and calls `TerminalImage.show` or `TerminalImage.show_url`.
+[`exe/terminal_image`](https://github.com/unhappychoice/terminal_image/blob/master/exe/terminal_image), which accepts one or more local
+file paths or HTTP(S) URLs. It dispatches each input in argument order, opening
+local files for `TerminalImage.show` and passing URLs to `TerminalImage.show_url`.
+
+The CLI reports input failures on stderr. For a single input, it exits with
+status 0 on success or 1 on failure. In a batch, it continues processing the
+remaining inputs after a failure and exits with status 0 if all inputs succeeded
+or 1 if any input failed, even when other previews succeeded.
+See the [command-line usage reference](usage.md#command-line) for labels and
+separators.
 
 ## From input to terminal output
 
@@ -11,7 +19,7 @@ The local methods take an open image file. The URL methods use
 [`URLDownload`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/url_download.rb) to fetch the image into
 a temporary file, then rewind it and pass it to the same local methods.
 `show` and `show_url` write to stdout. `encode` and `encode_url` return the
-encoded string. The CLI reports errors on stderr and exits with status 1.
+encoded string.
 
 With the default `sixel: nil`, the renderer selects the first applicable backend
 as its initial choice:
