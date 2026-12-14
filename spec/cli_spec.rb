@@ -168,14 +168,13 @@ RSpec.describe 'terminal_image command' do
     expect(stderr).to be_empty
   end
 
-  def serve_image
+  def serve_response(response)
     TCPServer.open('127.0.0.1', 0) do |server|
-      png = File.binread(image)
       responder = Thread.new do
         client = server.accept
         begin
           client.each_line { |line| break if line == "\r\n" }
-          client.write("HTTP/1.1 200 OK\r\nContent-Length: #{png.bytesize}\r\nConnection: close\r\n\r\n", png)
+          client.write(response)
         ensure
           client.close
         end
@@ -187,6 +186,12 @@ RSpec.describe 'terminal_image command' do
         responder.kill.join
       end
     end
+  end
+
+  def serve_image(&block)
+    png = File.binread(image)
+    headers = "HTTP/1.1 200 OK\r\nContent-Length: #{png.bytesize}\r\nConnection: close\r\n\r\n"
+    serve_response(headers.b + png, &block)
   end
 
   it 'downloads and renders an HTTP image to stdout' do
@@ -246,6 +251,24 @@ RSpec.describe 'terminal_image command' do
     expect(status.exitstatus).to eq(1)
     expect(stdout).to eq("[1] Invalid image URL\n\n[2] #{image}\n#{preview}")
     expect(stderr).to eq("terminal_image: [1] Invalid image URL: Invalid image URL\n")
+  end
+
+  [false, true].each do |batch|
+    mode = batch ? 'batch' : 'single-image'
+    it "reports HTTP status without the reason phrase in #{mode} mode" do
+      query = 'token=private-token'
+      headers = "HTTP/1.1 403 Denied /sample.png?#{query}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+      serve_response(headers) do |url|
+        args = ["#{url}?#{query}"]
+        args << image if batch
+        stdout, stderr, status = run_command(*args)
+
+        expect(status.exitstatus).to eq(1)
+        expect(stdout).not_to include('private-token')
+        context = "[1] #{url}: " if batch
+        expect(stderr).to eq("terminal_image: #{context}Image download failed (HTTP 403)\n")
+      end
+    end
   end
 
   it 'omits the signature from malformed redirect errors' do
