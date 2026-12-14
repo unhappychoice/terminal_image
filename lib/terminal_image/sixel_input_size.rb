@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'strscan'
-
 module TerminalImage
   module SixelInputSize
     DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
@@ -9,28 +7,36 @@ module TerminalImage
     private_constant :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
 
     def self.sixel_dimensions(file)
-      return unless sixel_header(file)
+      return unless sixel_header(file, capture: false)
 
-      data = ''.b
-      while (chunk = file.read(16 * 1024))
-        data << chunk
+      buffer = ''.b
+      raster = SixelRaster.new
+      while file.read(16 * 1024, buffer)
+        break if buffer.empty? || raster.terminated_in?(buffer)
       end
-      SixelRaster.new.dimensions(data)
+      raster.dimensions
     end
 
-    def self.sixel_header(file)
+    def self.sixel_header(file, capture: true)
       DCS_PREFIXES.each do |prefix|
         file.rewind
         next unless file.read(prefix.bytesize)&.b == prefix
 
-        header = prefix.dup
-        while (byte = file.getbyte) && HEADER_PARAMETER_BYTES.include?(byte)
-          header << byte
-        end
-        return header << byte if byte == 'q'.ord
+        header = prefix.dup if capture
+        next unless read_header_parameters?(file, header)
+
+        return capture ? header << 'q' : true
       end
       nil
     end
+
+    def self.read_header_parameters?(file, header)
+      while (byte = file.getbyte) && HEADER_PARAMETER_BYTES.include?(byte)
+        header&.concat(byte)
+      end
+      byte == 'q'.ord
+    end
+    private_class_method :read_header_parameters?
 
     def self.tga_dimensions(file)
       file.rewind
@@ -53,57 +59,111 @@ module TerminalImage
     private_class_method :tga_pixel_format?
 
     class SixelRaster
+      MAX_PARAMETER = (2**63) - 1
+      PARAMETER_STATES = { 0x21 => :repeat, 0x22 => :attributes, 0x23 => :palette }.freeze
+
       def initialize
         @column = @row = 0
         @width = @height = 1
         @declared_width = @declared_height = 0
         @repeat_count = 1
+        @state = :raster
       end
 
-      def dimensions(data)
-        # libsixel skips bare 0x9c bytes while decoding the raster.
-        scanner = StringScanner.new(data)
-        while scanner.skip_until(/\e|"[0-9;]*|#[0-9;]*|![0-9]*|[?-~$-]/n)
-          command = scanner.matched
-          if command == "\e"
-            break unless resume_raster?(scanner)
-          # libsixel discards pending raster attributes and repeats at ESC or end of input.
-          elsif !command.start_with?('"', '!') || ![nil, 0x1b].include?(data.getbyte(scanner.pos))
-            measure(command)
+      def terminated_in?(chunk)
+        chunk.each_byte do |byte|
+          case @state
+          when :escape then return true if escape_terminator?(byte)
+          when :resume then resume(byte)
+          when :raster then measure(byte)
+          else consume_parameter(byte)
           end
         end
+        false
+      end
+
+      def dimensions
         [[@width, @declared_width].max, [@height, @declared_height].max]
       end
 
       private
 
-      def resume_raster?(scanner)
-        # A new DCS resumes painting with the existing cursor and bounds.
-        while scanner.skip_until(/[P\\\x9c]/n) && scanner.matched == 'P'
-          return false unless scanner.skip_until(/[q\e]/n)
-          return true if scanner.matched == 'q'
-        end
-        false
+      def escape_terminator?(byte)
+        @state = :resume if byte == 0x50
+        [0x5c, 0x9c].include?(byte)
       end
 
-      def measure(command)
-        case command[0]
-        when '"' then measure_attributes(command)
-        when '#' then nil
-        # Only the digits immediately after ! set the count for the next raster character.
-        when '!' then @repeat_count = [command.delete_prefix('!').to_i, 1].max
-        when '$' then @column = 0
-        when '-' then next_band
-        else measure_run(command)
+      def resume(byte)
+        @state = :raster if byte == 0x71
+        @state = :escape if byte == 0x1b
+      end
+
+      def measure(byte)
+        # Bare 0x9c is ignored while painting, matching libsixel.
+        case byte
+        when 0x1b then @state = :escape
+        when 0x21..0x23 then start_parameter(PARAMETER_STATES.fetch(byte))
+        when 0x24 then @column = 0
+        when 0x2d then next_band
+        when 0x3f..0x7e then measure_run(byte - 0x3f)
         end
       end
 
-      def measure_attributes(command)
-        fields = command.delete_prefix('"').split(';', 5)
-        width = fields[2].to_i
-        height = fields[3].to_i
-        @declared_width = width if width.positive?
-        @declared_height = height if height.positive?
+      def start_parameter(state)
+        @field = @number = @attribute_width = @attribute_height = 0
+        @state = state
+      end
+
+      def consume_parameter(byte)
+        case byte
+        when 0x30..0x39
+          accumulate_digit(byte - 0x30) if measured_parameter?
+        when 0x3b
+          return advance_field if @state == :attributes
+          return if @state == :palette
+
+          finish_parameter(byte)
+        else finish_parameter(byte)
+        end
+      end
+
+      def measured_parameter?
+        @state == :repeat || (@state == :attributes && (2..3).cover?(@field))
+      end
+
+      def accumulate_digit(digit)
+        # Bound numeric state even when malformed parameters span many chunks.
+        return if @number == MAX_PARAMETER
+
+        @number = [(@number * 10) + digit, MAX_PARAMETER].min
+      end
+
+      def advance_field
+        record_attribute
+        @field += 1 if @field < 4
+        @number = 0
+      end
+
+      def record_attribute
+        @attribute_width = @number if @field == 2
+        @attribute_height = @number if @field == 3
+      end
+
+      def finish_parameter(byte)
+        # ESC and EOF discard pending raster attributes and repeats.
+        apply_parameter unless byte == 0x1b
+        @state = :raster
+        measure(byte)
+      end
+
+      def apply_parameter
+        case @state
+        when :attributes
+          record_attribute
+          @declared_width = @attribute_width if @attribute_width.positive?
+          @declared_height = @attribute_height if @attribute_height.positive?
+        when :repeat then @repeat_count = [@number, 1].max
+        end
       end
 
       def next_band
@@ -111,10 +171,9 @@ module TerminalImage
         @row += 6
       end
 
-      def measure_run(command)
+      def measure_run(pixels)
         @column += @repeat_count
         @repeat_count = 1
-        pixels = command.getbyte(-1) - '?'.ord
         # Blank columns advance the cursor without extending the painted bounds.
         return if pixels.zero?
 
