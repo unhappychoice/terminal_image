@@ -145,8 +145,10 @@ RSpec.describe 'ANSI PNG downsampling' do
       expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(1, 1)
 
       expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
-        expect(args.last.size).to eq(1)
         build.call(*args).tap do |scanline|
+          expect(scanline).to receive(:sample_byte_positions).once.and_wrap_original do |positions|
+            positions.call.tap { |bytes| expect(bytes.size).to eq(1) }
+          end
           expect(scanline).not_to receive(:unfilter)
           expect(scanline).to receive(:decode_up).exactly(rows).times.and_call_original
         end
@@ -164,8 +166,10 @@ RSpec.describe 'ANSI PNG downsampling' do
     expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(1, 1)
 
     expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
-      expect(args.last.size).to eq(4)
       build.call(*args).tap do |scanline|
+        expect(scanline).to receive(:sample_byte_positions).once.and_wrap_original do |positions|
+          positions.call.tap { |bytes| expect(bytes.size).to eq(4) }
+        end
         expect(scanline).not_to receive(:unfilter)
         expect(scanline).to receive(:decode_up).exactly(73).times.and_call_original
       end
@@ -187,14 +191,17 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(TerminalImage::PngPreviewDecoder.each_row(stream, 7, 5).first).to eq(expected.row(0))
   end
 
-  it 'samples filter-0 rows without allocating a reconstruction buffer' do
+  it 'samples filter-0 rows without building the Up byte map, replay state, or reconstruction buffer' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
     sampler = TerminalImage::PngDownsampler.new(stream, 7, 5)
     scanline = nil
     expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
       scanline = build.call(*args)
+      expect(scanline).not_to receive(:sample_byte_positions)
+      scanline
     end
+    expect(TerminalImage.const_get(:PngUpReplay)).not_to receive(:new)
     expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
 
     expect(sampler.decode.pixels).to eq(expected.pixels)
@@ -258,6 +265,7 @@ RSpec.describe 'ANSI PNG downsampling' do
         scanline_class = TerminalImage.const_get(:PngScanline)
         expect(scanline_class).to receive(:new).and_wrap_original do |build, *args|
           build.call(*args).tap do |scanline|
+            expect(scanline).to receive(:sample_byte_positions).once.and_call_original
             expect(scanline).to receive(:replay_up_rows).with(4).ordered.and_call_original
             expect(scanline).to receive(:replay_up_rows).with(8).ordered.and_call_original
           end
