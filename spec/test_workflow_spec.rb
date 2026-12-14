@@ -26,18 +26,18 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(actions).to all(match(/@[0-9a-f]{40}\z/))
   end
 
-  it 'runs RuboCop lint checks on the RSpec suite' do
+  it 'runs RuboCop lint and formatting checks on the RSpec suite' do
     steps = jobs.fetch('lint').fetch('steps')
 
-    expect(steps).to include('name' => 'Lint RSpec specs', 'run' => 'bundle exec rubocop --only Lint spec')
+    expect(steps).to include(a_hash_including('run' => 'bundle exec rubocop --only Lint,Layout spec'))
   end
 
   it 'disables Git credential persistence in every test workflow job' do
     jobs.each_value do |job|
       expect(job.fetch('steps')).to include(a_hash_including(
-        'uses' => a_string_starting_with('actions/checkout@'),
-        'with' => a_hash_including('persist-credentials' => false)
-      ))
+                                              'uses' => a_string_starting_with('actions/checkout@'),
+                                              'with' => a_hash_including('persist-credentials' => false)
+                                            ))
     end
   end
 
@@ -54,9 +54,10 @@ RSpec.describe 'GitHub Actions test workflow' do
   it 'uses the locked Bundler version and caches gems for lint and test jobs' do
     jobs.values_at('lint', 'test').each do |job|
       expect(job.fetch('steps')).to include(a_hash_including(
-        'uses' => a_string_starting_with('ruby/setup-ruby@'),
-        'with' => a_hash_including('bundler' => 'Gemfile.lock', 'bundler-cache' => true)
-      ))
+                                              'uses' => a_string_starting_with('ruby/setup-ruby@'),
+                                              'with' => a_hash_including('bundler' => 'Gemfile.lock',
+                                                                         'bundler-cache' => true)
+                                            ))
       expect(job.fetch('steps')).not_to include(a_hash_including('run' => 'gem install bundler'))
       expect(job.fetch('steps')).not_to include(a_hash_including('run' => a_string_starting_with('bundle install')))
     end
@@ -65,9 +66,8 @@ RSpec.describe 'GitHub Actions test workflow' do
   it 'runs the Ruby test matrix on pull requests with read-only permissions' do
     expect(workflow.fetch(true).fetch('pull_request').fetch('branches')).to eq(['master'])
     expect(test_job['if']).to be_nil
-    expect(test_job.fetch('steps')).to include(a_hash_including(
-      'run' => 'bundle exec rspec', 'env' => a_hash_including('COVERAGE' => true)
-    ))
+    rspec_step = a_hash_including('run' => 'bundle exec rspec', 'env' => a_hash_including('COVERAGE' => true))
+    expect(test_job.fetch('steps')).to include(rspec_step)
     expect(workflow.fetch('permissions')).to eq('contents' => 'read')
     expect(jobs.fetch('lint')).not_to have_key('permissions')
     expect(test_job).not_to have_key('permissions')
@@ -125,7 +125,8 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(coverage_job).not_to have_key('permissions')
 
     upload = coverage_job.fetch('steps').find { |step| step.fetch('uses', '').start_with?('codecov/codecov-action@') }
-    expect(upload.fetch('with')).to include('token' => '${{ secrets.CODECOV_TOKEN }}', 'files' => 'coverage/coverage.xml')
+    expect(upload.fetch('with')).to include('token' => '${{ secrets.CODECOV_TOKEN }}',
+                                            'files' => 'coverage/coverage.xml')
     expect(upload.fetch('with')).not_to have_key('use_oidc')
     expect(workflow.to_s.scan('CODECOV_TOKEN').size).to eq(1)
   end
