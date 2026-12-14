@@ -73,7 +73,7 @@ end
 
 begin
   # OptionParser also matches arguments with regular expressions.
-  arguments = parser.parse(ARGV.map { |arg| arg.valid_encoding? ? arg : arg.b })
+  arguments = parser.permute(ARGV.map { |arg| arg.valid_encoding? ? arg : arg.b })
   raise OptionParser::MissingArgument, 'PATH_OR_URL' if arguments.empty?
 rescue OptionParser::ParseError => e
   warn "terminal_image: #{escape_terminal_text(e.message)}"
