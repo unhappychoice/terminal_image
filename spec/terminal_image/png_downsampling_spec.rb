@@ -3,7 +3,7 @@
 require 'stringio'
 require 'terminal_image'
 
-RSpec.describe 'ANSI PNG downsampling' do
+RSpec.describe 'PNG preview decoding' do
   let(:encoder) { TerminalImage::AnsiEncoder }
   let(:colors) do
     [
@@ -27,6 +27,68 @@ RSpec.describe 'ANSI PNG downsampling' do
 
     expect { TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(stream.to_blob)) }
       .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
+  end
+
+  %i[width height].each do |dimension|
+    it "rejects a zero PNG source #{dimension} before starting the preview decoder" do
+      stream = image.to_datastream
+      stream.header_chunk.public_send("#{dimension}=", 0)
+      expect(TerminalImage::PngDownsampler).not_to receive(:new)
+      expect(Zlib::Inflate).not_to receive(:new)
+
+      expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
+        .to raise_error(ChunkyPNG::ExpectationFailed, /Invalid PNG dimensions/)
+    end
+  end
+
+  it 'rejects unsupported PNG interlace metadata before decoding ANSI and Kitty previews' do
+    stream = image.to_datastream
+    stream.header_chunk.interlace = 2
+    blob = stream.to_blob
+    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
+    expect(TerminalImage::PngDownsampler).not_to receive(:new)
+    expect(ChunkyPNG::Image).not_to receive(:from_datastream)
+    expect(Zlib::Inflate).not_to receive(:new)
+
+    expect { encoder.encode(StringIO.new(blob), width: 1) }
+      .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
+    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1]) }
+      .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
+  end
+
+  it 'rejects invalid target dimensions before starting the preview decoder' do
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(image.to_blob))
+    expect(TerminalImage::PngDownsampler).not_to receive(:new)
+
+    expect { TerminalImage::PngPreviewDecoder.each_row(stream, 0, 1).to_a }
+      .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid PNG preview dimensions: 0x1')
+    expect { TerminalImage::PngPreviewDecoder.decode(stream, 1, 0) }
+      .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid PNG preview dimensions: 1x0')
+  end
+
+  [false, true].each do |interlace|
+    it "preserves ANSI and Kitty previews (interlace: #{interlace})" do
+      options = { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA }
+      blob = image.to_blob(**options, interlace: interlace)
+      resized = image.resample_nearest_neighbor(4, 3)
+      expected = [[15, image], [4, resized]].map do |width, reference|
+        encoder.encode(StringIO.new(reference.to_blob(**options)), width: width)
+      end
+      stream_class = TerminalImage.const_get(:BoundedPngDatastream)
+      expect(stream_class).to receive(:from_io).exactly(3).times.and_wrap_original do |read, io|
+        read.call(io).tap do |stream|
+          expect(stream).not_to respond_to(:imagedata)
+          expect(stream).to receive(:each_scanline).once.and_call_original
+        end
+      end
+
+      expect(encoder.encode(StringIO.new(blob), width: 15)).to eq(expected.first)
+      expect(encoder.encode(StringIO.new(blob), width: 4)).to eq(expected.last)
+      expect_kitty_resize(blob, image)
+
+      source = StringIO.new(blob)
+      expect(TerminalImage::KittyEncoder.prepare(source, [8, 6])).to eq([source])
+    end
   end
 
   { 'non-interlaced' => false, 'Adam7' => true }.each do |format, interlace|
@@ -90,10 +152,6 @@ RSpec.describe 'ANSI PNG downsampling' do
       reference = ChunkyPNG::Image.from_blob(blob)
       expect_kitty_resize(blob, reference)
       expected = encoder.encode(StringIO.new(reference.to_blob), width: 80)
-      stream_class = TerminalImage.const_get(:BoundedPngDatastream)
-      bounded_stream = stream_class.from_io(StringIO.new(blob))
-      allow(stream_class).to receive(:from_io).and_return(bounded_stream)
-      expect(bounded_stream).not_to receive(:imagedata)
       expect_any_instance_of(TerminalImage::PngDownsampler).not_to receive(:steps)
 
       expect(encoder.encode(StringIO.new(blob), width: 80)).to eq(expected)
@@ -555,9 +613,6 @@ RSpec.describe 'ANSI PNG downsampling' do
       end
       input = StringIO.new(stream.to_blob)
 
-      expect(TerminalImage.const_get(:BoundedPngDatastream)).to receive(:from_io).with(input).and_wrap_original do |read, io|
-        read.call(io).tap { |datastream| expect(datastream).not_to receive(:imagedata) }
-      end
       expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
       expect(ChunkyPNG::Image).not_to receive(:from_datastream)
       if interlace
