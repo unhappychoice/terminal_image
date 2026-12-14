@@ -1,0 +1,53 @@
+# frozen_string_literal: true
+
+require 'stringio'
+
+RSpec.describe TerminalImage::SixelInputSize do
+  describe '.sixel_dimensions' do
+    it 'stops reading after the raster terminator' do
+      source = StringIO.new("\ePq~\e\\" + (' ' * (1024 * 1024)))
+
+      expect(described_class.sixel_dimensions(source)).to eq([1, 6])
+      expect(source.pos).to be <= 3 + (16 * 1024)
+    end
+
+    {
+      'raster attribute width' => ['"1;1;1', '7;11$' + "~\e\\", [17, 11]],
+      'raster attribute height' => ['"1;1;17;1', "1~\e\\", [17, 11]],
+      'palette parameters' => ['#1;2;1', "00;0;0!12~\e\\", [12, 6]],
+      'repeat count' => ['!1', "2~\e\\", [12, 6]],
+      'resumed DCS introducer' => ["!8~\e", "P0;0q!9~-^\e\\", [17, 11]],
+      'resumed DCS parameters' => ["!8~\eP0;", "0q!9~-^\e\\", [17, 11]],
+      'terminator' => ["~\e", '\\!100~', [1, 6]],
+      'attributes discarded at ESC' => ['~"1;1;17;11', "\e\\", [1, 6]]
+    }.each do |boundary, (first, second, dimensions)|
+      it "preserves dimensions with #{boundary} split across blocks" do
+        padding = ' ' * ((16 * 1024) - first.bytesize)
+        source = StringIO.new("\ePq#{padding}#{first}#{second}")
+
+        expect(described_class.sixel_dimensions(source)).to eq(dimensions)
+        expect(source.pos).to eq(source.size)
+      end
+    end
+
+    it 'skips oversized palette and unused attribute fields' do
+      digits = '9' * (64 * 1024)
+      source = StringIO.new("\x90q\"#{digits};#{digits};17;11;#{digits}##{digits}!12~\x9c".b)
+
+      expect(described_class.sixel_dimensions(source)).to eq([17, 11])
+    end
+
+    it 'bounds significant numeric parameters even when they span several blocks' do
+      digits = '9' * (64 * 1024)
+      source = StringIO.new("\ePq!#{digits}~\e\\")
+
+      expect(described_class.sixel_dimensions(source)).to eq([(2**63) - 1, 6])
+    end
+
+    it 'discards pending attributes at end of input' do
+      source = StringIO.new("\ePq~\"1;1;17;11")
+
+      expect(described_class.sixel_dimensions(source)).to eq([1, 6])
+    end
+  end
+end

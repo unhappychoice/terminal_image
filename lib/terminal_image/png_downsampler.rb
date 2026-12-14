@@ -86,7 +86,7 @@ module TerminalImage
     end
 
     def decode_pass(pixels, columns, rows, line_size)
-      @pass_scanline = PngScanline.for_samples(line_size, @pixel_size, @header.depth, columns.first)
+      @pass_scanline = PngScanline.new(line_size, @pixel_size, @header.depth, columns.first)
       lambda do |source, source_offset, y|
         next PngScanline.validate_filter(source, source_offset, y) unless rows.pass_row
 
@@ -138,18 +138,12 @@ module TerminalImage
     private
 
     def decode_row(source, offset, line_size, row)
-      @scanline ||= build_scanline(line_size)
+      @scanline ||= PngScanline.new(line_size, @pixel_size, @depth, @columns)
       @scanline.decode(source, offset, row, row == sample_row(@target)) do |data, start|
         yield data, start, line_size
         @target += 1
         @scanline = @scanline.close if @target == @height
       end
-    end
-
-    def build_scanline(line_size)
-      return PngScanline.new(line_size, @pixel_size) unless @columns
-
-      PngScanline.for_samples(line_size, @pixel_size, @depth, @columns)
     end
 
     def sample_row(target)
@@ -268,28 +262,17 @@ module TerminalImage
       raise ChunkyPNG::NotSupported, "Unknown filter type: #{filter}!" if filter > ChunkyPNG::FILTER_PAETH
     end
 
-    def self.for_samples(line_size, pixel_size, depth, columns)
-      positions = if depth < 8
-                    columns.map { |x| 1 + ((x * depth) / 8) }.uniq
-                  else
-                    columns.uniq.flat_map do |x|
-                      start = 1 + (x * pixel_size)
-                      (start...(start + pixel_size)).to_a
-                    end
-                  end
-      new(line_size, pixel_size, positions.size == line_size - 1 ? nil : positions)
-    end
-
-    def initialize(line_size, pixel_size, sample_positions = nil)
+    def initialize(line_size, pixel_size, depth = nil, columns = nil)
       @line_size = line_size
       @pixel_size = pixel_size
-      @sample_positions = sample_positions
-      @up_replay = PngUpReplay.new(line_size) if sample_positions
+      @depth = depth
+      @columns = columns
     end
 
     def decode(source, source_offset, row, sampled, &)
       filter = source.getbyte(source_offset)
-      if filter == ChunkyPNG::FILTER_UP && @up_replay && (buffer = decode_up(source, source_offset, row))
+      if filter == ChunkyPNG::FILTER_UP && (@up_replay || start_up_replay) &&
+         (buffer = decode_up(source, source_offset, row))
         yield buffer, 0 if sampled
         return
       end
@@ -304,6 +287,21 @@ module TerminalImage
     end
 
     private
+
+    def start_up_replay
+      return unless @columns
+
+      positions = sample_byte_positions
+      @columns = nil
+      @sample_positions = positions unless positions.size == @line_size - 1
+      @up_replay = PngUpReplay.new(@line_size) if @sample_positions
+    end
+
+    def sample_byte_positions
+      return @columns.map { |x| 1 + ((x * @depth) / 8) }.uniq if @depth < 8
+
+      @columns.uniq.flat_map { |x| (1..@pixel_size).map { |byte| (x * @pixel_size) + byte } }
+    end
 
     def decode_full(source, source_offset, row, filter, sampled)
       if filter.zero? || (filter == ChunkyPNG::FILTER_SUB && !sampled)

@@ -178,7 +178,9 @@ ANSI `show` streams non-interlaced PNGs, so malformed image data can raise after
 
 Supported formats:
 
-- **PNG** is decoded with the pure-Ruby [chunky_png](https://github.com/wvanbergen/chunky_png) gem and needs nothing else.
+- **PNG** is decoded in Ruby without external tools. Version `1.1.0` decodes the image with
+  [chunky_png](https://github.com/wvanbergen/chunky_png). The current source decodes PNG scanlines
+  incrementally, including for resized previews.
 - **JPEG, GIF, and WebP** are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.

@@ -223,7 +223,8 @@ RSpec.describe 'bounded previews' do
         expect(TerminalImage::PngDownsampler).not_to receive(:new)
 
         expect { TerminalImage.encode(StringIO.new(stream.to_blob), size: [3, 10]) }
-          .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
+          .to raise_error(TerminalImage::ImageTooLarge,
+                          '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
       end
 
       it 'rejects duplicate headers before fitting a preview' do
