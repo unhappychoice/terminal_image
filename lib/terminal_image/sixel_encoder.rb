@@ -97,7 +97,7 @@ module TerminalImage
         position = file.pos
         with_conversion_deadline do
           header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC)
-          check_raster(file) unless header
+          check_raster(file, header)
           dimensions = yield(header) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
@@ -120,7 +120,9 @@ module TerminalImage
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def check_raster(file)
+      def check_raster(file, header)
+        return RasterLimit.check(*header.dimensions) if header
+
         check_png_raster(file)
         check_gif_canvas(file)
         validate_jpeg_source(file)
@@ -190,8 +192,6 @@ module TerminalImage
       private
 
       def normalize_pnm(file, header)
-        width, height = header.dimensions
-        RasterLimit.check(width, height)
         file.pos = header.raster_position
         with_conversion_tempfile do |buffer|
           write_normalized_pnm(file, buffer, header)

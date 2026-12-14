@@ -363,20 +363,21 @@ RSpec.describe TerminalImage::SixelEncoder do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
       end
 
-      { 'P5' => 'PGM', 'P6' => 'PPM' }.each do |magic, format|
-        it "rejects an oversized 16-bit #{format} from its header before normalizing" do
+      %w[P5 P6].product([255, 65_535], %i[encode show]).each do |magic, maximum, method|
+        it "rejects oversized #{magic} with maximum #{maximum} before fitting or converting via #{method}" do
           allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
           prefix = "#{magic}\n#"
-          dimensions = "\n20000 20000\n65535\n"
+          dimensions = "\n8000 8000\n#{maximum}\n"
           header = prefix + ('x' * (4096 - prefix.bytesize - dimensions.bytesize)) + dimensions
           source = StringIO.new(header.b + "\xff\xff\0\0\0\0".b)
           source.pos = 3
           expect(source).to receive(:read).with(4096).once.and_call_original
+          expect(TerminalImage::PreviewSize).not_to receive(:fit)
           expect(Tempfile).not_to receive(:create)
           expect(Process).not_to receive(:spawn)
 
-          expect { TerminalImage.encode(source, **options) }
-            .to raise_error(TerminalImage::ImageTooLarge, /20000x20000/)
+          expect { TerminalImage.public_send(method, source, **options) }
+            .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
           expect(source.pos).to eq(3)
         end
       end
