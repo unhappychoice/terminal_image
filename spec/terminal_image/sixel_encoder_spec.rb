@@ -1,11 +1,32 @@
 # frozen_string_literal: true
 
 require 'terminal_image'
+require 'open3'
+require 'rbconfig'
 require 'stringio'
 require 'timeout'
 require 'tmpdir'
 
 RSpec.describe TerminalImage::SixelEncoder do
+  it 'streams a complete Sixel preview through TerminalImage.show in a fresh Ruby process' do
+    lib = File.expand_path('../../lib', __dir__)
+    image = File.expand_path('../files/sample.png', __dir__)
+    script = <<~'RUBY'
+      require 'net/http'
+      # FastImage loads HTTPS support, which can preload io/nonblock through OpenSSL.
+      # The local image needs no HTTPS support.
+      $LOADED_FEATURES << 'net/https.rb'
+      require 'terminal_image'
+      File.open(ARGV.fetch(0), 'rb') { |file| TerminalImage.show(file, sixel: true) }
+    RUBY
+    stdout, stderr, status = Open3.capture3({ 'RUBYOPT' => nil }, RbConfig.ruby,
+                                            '-rbundler/setup', '-I', lib, '-e', script, image)
+
+    expect(status).to be_success, stderr
+    expect(stderr).to be_empty
+    expect(stdout).to start_with("\eP").and end_with("\e\\\n")
+  end
+
   context 'when the GIF logical canvas exceeds the source pixel limit' do
     let(:gif_path) { 'spec/files/offset-opaque.gif' }
     let(:url) { 'https://example.com/offset-opaque.gif' }

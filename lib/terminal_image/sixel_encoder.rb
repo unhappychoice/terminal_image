@@ -2,6 +2,7 @@
 
 require 'chunky_png'
 require 'fastimage'
+require 'io/nonblock'
 require 'strscan'
 require 'tempfile'
 require 'timeout'
