@@ -250,6 +250,17 @@ RSpec.describe TerminalImage::PngConverter do
         .to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
       markers.each { |marker| expect(File).not_to exist(marker) }
     end
+
+    it 'reports a policy setup error before probing the policy or converting the GIF' do
+      write_policy_converter('magick', probe: 'exit 1', conversion: 'exit 1')
+      executable = File.join(@converter_directory, 'magick')
+      allow(ENV).to receive(:values_at).with('XDG_CONFIG_HOME', 'HOME').and_return([nil, nil])
+      expect(Dir).to receive(:mktmpdir).with('terminal-image').and_raise(Errno::EACCES)
+      expect(Open3).to receive(:popen2).with({}, executable, '-version', err: %i[child out]).once.and_call_original
+
+      expect { TerminalImage.encode(StringIO.new(gif_bytes), sixel: false) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
+    end
   end
 
   describe 'conversion policy errors' do
