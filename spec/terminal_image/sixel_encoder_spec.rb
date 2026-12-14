@@ -1,11 +1,32 @@
 # frozen_string_literal: true
 
 require 'terminal_image'
+require 'open3'
+require 'rbconfig'
 require 'stringio'
 require 'timeout'
 require 'tmpdir'
 
 RSpec.describe TerminalImage::SixelEncoder do
+  it 'streams a complete Sixel preview through TerminalImage.show in a fresh Ruby process' do
+    lib = File.expand_path('../../lib', __dir__)
+    image = File.expand_path('../files/sample.png', __dir__)
+    script = <<~'RUBY'
+      require 'net/http'
+      # FastImage loads HTTPS support, which can preload io/nonblock through OpenSSL.
+      # The local image needs no HTTPS support.
+      $LOADED_FEATURES << 'net/https.rb'
+      require 'terminal_image'
+      File.open(ARGV.fetch(0), 'rb') { |file| TerminalImage.show(file, sixel: true) }
+    RUBY
+    stdout, stderr, status = Open3.capture3({ 'RUBYOPT' => nil }, RbConfig.ruby,
+                                            '-rbundler/setup', '-I', lib, '-e', script, image)
+
+    expect(status).to be_success, stderr
+    expect(stderr).to be_empty
+    expect(stdout).to start_with("\eP").and end_with("\e\\\n")
+  end
+
   context 'when the GIF logical canvas exceeds the source pixel limit' do
     let(:gif_path) { 'spec/files/offset-opaque.gif' }
     let(:url) { 'https://example.com/offset-opaque.gif' }
@@ -383,20 +404,21 @@ RSpec.describe TerminalImage::SixelEncoder do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
       end
 
-      { 'P5' => 'PGM', 'P6' => 'PPM' }.each do |magic, format|
-        it "rejects an oversized 16-bit #{format} from its header before normalizing" do
+      %w[P5 P6].product([255, 65_535], %i[encode show]).each do |magic, maximum, method|
+        it "rejects oversized #{magic} with maximum #{maximum} before fitting or converting via #{method}" do
           allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
           prefix = "#{magic}\n#"
-          dimensions = "\n20000 20000\n65535\n"
+          dimensions = "\n8000 8000\n#{maximum}\n"
           header = prefix + ('x' * (4096 - prefix.bytesize - dimensions.bytesize)) + dimensions
           source = StringIO.new(header.b + "\xff\xff\0\0\0\0".b)
           source.pos = 3
           expect(source).to receive(:read).with(4096).once.and_call_original
+          expect(TerminalImage::PreviewSize).not_to receive(:fit)
           expect(Tempfile).not_to receive(:create)
           expect(Process).not_to receive(:spawn)
 
-          expect { TerminalImage.encode(source, **options) }
-            .to raise_error(TerminalImage::ImageTooLarge, /20000x20000/)
+          expect { TerminalImage.public_send(method, source, **options) }
+            .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
           expect(source.pos).to eq(3)
         end
       end

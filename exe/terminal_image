@@ -32,6 +32,12 @@ rescue URI::Error
   'Invalid image URL'
 end
 
+def error_message(error)
+  return "Image download failed (HTTP #{error.response.code})" if error.is_a?(Net::HTTPExceptions)
+
+  error.message
+end
+
 def render_preview(source, size, label)
   if remote_source?(source)
     TerminalImage.show_url(source, size: size)
@@ -41,7 +47,7 @@ def render_preview(source, size, label)
   true
 rescue StandardError => e
   context = "#{label}: " if label
-  warn "terminal_image: #{context}#{escape_terminal_text(e.message)}"
+  warn "terminal_image: #{context}#{escape_terminal_text(error_message(e))}"
   false
 end
 
@@ -73,7 +79,7 @@ end
 
 begin
   # OptionParser also matches arguments with regular expressions.
-  arguments = parser.parse(ARGV.map { |arg| arg.valid_encoding? ? arg : arg.b })
+  arguments = parser.permute(ARGV.map { |arg| arg.valid_encoding? ? arg : arg.b })
   raise OptionParser::MissingArgument, 'PATH_OR_URL' if arguments.empty?
 rescue OptionParser::ParseError => e
   warn "terminal_image: #{escape_terminal_text(e.message)}"

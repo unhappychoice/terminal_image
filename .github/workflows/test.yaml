@@ -24,8 +24,8 @@ jobs:
           bundler-cache: true
       - name: Run RuboCop
         run: bundle exec rubocop lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec
-      - name: Lint RSpec specs
-        run: bundle exec rubocop --only Lint spec
+      - name: Lint and check formatting for RSpec specs
+        run: bundle exec rubocop --only Lint,Layout spec
       - name: Run actionlint
         env:
           ACTIONLINT_VERSION: 1.7.12
@@ -56,8 +56,8 @@ jobs:
         run: sudo apt-get install libjpeg-dev libpng-dev
       - name: Install ImageMagick 7
         env:
-          IMAGEMAGICK_VERSION: 7.1.2-37
-          IMAGEMAGICK_SHA256: 177989988faf438d0b0f111ade3ebba1365ff9b72ea96d76d2cfae4a1b8b17e8
+          IMAGEMAGICK_VERSION: 7.1.2-38
+          IMAGEMAGICK_SHA256: 078e637e979648c10bcfc59efe3d45fec8ee3322bfd83cb688a7d988b68eb7a1
         working-directory: ${{ runner.temp }}
         run: |
           package="ImageMagick-${IMAGEMAGICK_VERSION}-portable-Q16-linux-x64"

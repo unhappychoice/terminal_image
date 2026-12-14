@@ -8,7 +8,8 @@ RSpec.describe TerminalImage::PngConverter do
     expect(TerminalImage::Renderer).not_to receive(:which)
 
     expect { described_class.prepare(StringIO.new, type: :svg, bounds: [80, nil]) }
-      .to raise_error(TerminalImage::UnsupportedFormat, 'The ANSI fallback supports only PNG, JPEG, GIF, WebP, and BMP images')
+      .to raise_error(TerminalImage::UnsupportedFormat,
+                      'The ANSI fallback supports only PNG, JPEG, GIF, WebP, and BMP images')
   end
 
   def write_converter(directory, script, name: 'magick')
@@ -88,7 +89,8 @@ RSpec.describe TerminalImage::PngConverter do
             <policy domain="path" rights="read" pattern="@*" />
           </policymap>
         XML
-        expect(TerminalImage::ImageMagickPolicy).to receive(:policy_loaded_last?).and_wrap_original do |verify, output, bundled_policy|
+        policy = TerminalImage::ImageMagickPolicy
+        expect(policy).to receive(:policy_loaded_last?).and_wrap_original do |verify, output, bundled_policy|
           expect(output.index("Path: #{host_policy}")).to be < output.index("Path: #{bundled_policy}")
           verify.call(output, bundled_policy)
         end
@@ -175,7 +177,7 @@ RSpec.describe TerminalImage::PngConverter do
       it description do
         image = File.open("spec/files/#{filename}", 'rb') do |jpeg|
           png = convert_with_policy(jpeg, decoder: 'jpeg', command: command, executable: executable,
-                                    bounds: [dimensions.first])
+                                          bounds: [dimensions.first])
           ChunkyPNG::Image.from_io(png)
         end
 
@@ -250,6 +252,17 @@ RSpec.describe TerminalImage::PngConverter do
         .to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
       markers.each { |marker| expect(File).not_to exist(marker) }
     end
+
+    it 'reports a policy setup error before probing the policy or converting the GIF' do
+      write_policy_converter('magick', probe: 'exit 1', conversion: 'exit 1')
+      executable = File.join(@converter_directory, 'magick')
+      allow(ENV).to receive(:values_at).with('XDG_CONFIG_HOME', 'HOME').and_return([nil, nil])
+      expect(Dir).to receive(:mktmpdir).with('terminal-image').and_raise(Errno::EACCES)
+      expect(Open3).to receive(:popen2).with({}, executable, '-version', err: %i[child out]).once.and_call_original
+
+      expect { TerminalImage.encode(StringIO.new(gif_bytes), sixel: false) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'Could not verify the ImageMagick conversion policy')
+    end
   end
 
   describe 'conversion policy errors' do
@@ -268,7 +281,8 @@ RSpec.describe TerminalImage::PngConverter do
 
         expect do
           convert_with_policy(StringIO.new, decoder: 'gif', command: 'magick', executable: executable, bounds: [80])
-        end.to raise_error(TerminalImage::UnsupportedFormat, 'magick conversion process failed (Errno::ENOENT)') { |error|
+        end.to raise_error(TerminalImage::UnsupportedFormat,
+                           'magick conversion process failed (Errno::ENOENT)') { |error|
           expect(error.cause).to be_a(Errno::ENOENT)
         }
         expect(File).not_to exist(File.read(policy_path))
@@ -366,11 +380,11 @@ RSpec.describe TerminalImage::PngConverter do
           sleep 5
         RUBY
         expect(Open3).to receive(:popen2).with(kind_of(Hash), executable, '-list', 'policy', err: File::NULL)
-          .once.and_call_original
+                                         .once.and_call_original
 
         expect do
           convert_with_policy(StringIO.new('image contents'), decoder: 'gif', command: 'magick',
-                              executable: executable, bounds: [80])
+                                                              executable: executable, bounds: [80])
         end.to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
         expect { Process.kill(0, File.read(pid_path).to_i) }.to raise_error(Errno::ESRCH)
       end
@@ -395,7 +409,7 @@ RSpec.describe TerminalImage::PngConverter do
         expect do
           Timeout.timeout(3) do
             convert_with_policy(StringIO.new('image contents'), decoder: 'gif', command: 'magick',
-                                executable: executable, bounds: [80])
+                                                                executable: executable, bounds: [80])
           end
         end.to raise_error(TerminalImage::ConversionTimeout, /magick conversion timed out/)
         expect { Process.kill(0, File.read(pid_path).to_i) }.to raise_error(Errno::ESRCH)

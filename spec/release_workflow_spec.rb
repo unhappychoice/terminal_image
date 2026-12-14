@@ -15,8 +15,8 @@ RSpec.describe 'Release workflow' do
 
   it 'publishes only on tag pushes' do
     expect(workflow.fetch(true)).to eq('push' => { 'tags' => ['v*'] })
-    expect(steps.index { |step| step['run'] == script }).to be <
-      steps.index { |step| step.fetch('uses', '').start_with?('rubygems/release-gem@') }
+    publish_index = steps.index { |step| step.fetch('uses', '').start_with?('rubygems/release-gem@') }
+    expect(steps.index { |step| step['run'] == script }).to be < publish_index
   end
 
   it 'pins every action to a full commit SHA' do

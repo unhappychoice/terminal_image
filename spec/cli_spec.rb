@@ -9,11 +9,11 @@ RSpec.describe 'terminal_image command' do
   let(:executable) { File.expand_path('../exe/terminal_image', __dir__) }
   let(:image) { File.expand_path('files/sample.png', __dir__) }
 
-  def run_command(*args, **env)
+  def run_command(*args, chdir: '.', **env)
     terminal_env = { 'TERM_PROGRAM' => 'iTerm.app', 'TERM' => 'xterm', 'TMUX' => nil, 'STY' => nil }
     # A new session keeps IO.console from opening the parent terminal.
     Open3.capture3(terminal_env.merge(env), RbConfig.ruby, '-e', 'Process.setsid; exec(*ARGV)', '--',
-                   RbConfig.ruby, executable, *args)
+                   RbConfig.ruby, executable, *args, chdir: chdir)
   end
 
   def run_ansi_command(*args, **env)
@@ -114,6 +114,27 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  {
+    'after the first path' => 1,
+    'before the first path' => 0
+  }.each do |position, separator_index|
+    it "honors the option separator #{position} with POSIXLY_CORRECT set" do
+      Dir.mktmpdir do |directory|
+        second = '-second.png'
+        second_path = File.join(directory, second)
+        ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::WHITE).save(second_path)
+        first_preview, = run_command(image)
+        second_preview, = run_command(second_path)
+        arguments = [image, second].insert(separator_index, '--')
+        stdout, stderr, status = run_command(*arguments, chdir: directory, 'POSIXLY_CORRECT' => '1')
+
+        expect(status.exitstatus).to eq(0)
+        expect(stderr).to be_empty
+        expect(stdout).to eq("[1] #{image}\n#{first_preview}\n[2] #{second}\n#{second_preview}")
+      end
+    end
+  end
+
   it 'escapes control characters and invalid bytes in batch labels', if: RUBY_PLATFORM.include?('linux') do
     Dir.mktmpdir do |directory|
       path = File.join(directory, "preview\e\n\xff.png".b)
@@ -140,11 +161,11 @@ RSpec.describe 'terminal_image command' do
     Dir.mktmpdir do |directory|
       path = File.join(directory, 'sample image.png')
       File.binwrite(path, File.binread(image))
-      stdout, stderr, status = run_command(path, 'TERM_PROGRAM' => nil)
+      stdout, stderr, status = run_command(path, 'TERM_PROGRAM' => nil, 'RUBYOPT' => '-rbundler/setup')
 
-      expect(status).to be_success
-      expect(stdout).to start_with("\eP")
       expect(stderr).to be_empty
+      expect(status).to be_success
+      expect(stdout).to start_with("\eP").and end_with("\e\\\n")
     end
   end
 
@@ -168,14 +189,13 @@ RSpec.describe 'terminal_image command' do
     expect(stderr).to be_empty
   end
 
-  def serve_image
+  def serve_response(response)
     TCPServer.open('127.0.0.1', 0) do |server|
-      png = File.binread(image)
       responder = Thread.new do
         client = server.accept
         begin
           client.each_line { |line| break if line == "\r\n" }
-          client.write("HTTP/1.1 200 OK\r\nContent-Length: #{png.bytesize}\r\nConnection: close\r\n\r\n", png)
+          client.write(response)
         ensure
           client.close
         end
@@ -187,6 +207,12 @@ RSpec.describe 'terminal_image command' do
         responder.kill.join
       end
     end
+  end
+
+  def serve_image(&block)
+    png = File.binread(image)
+    headers = "HTTP/1.1 200 OK\r\nContent-Length: #{png.bytesize}\r\nConnection: close\r\n\r\n"
+    serve_response(headers.b + png, &block)
   end
 
   it 'downloads and renders an HTTP image to stdout' do
@@ -248,6 +274,24 @@ RSpec.describe 'terminal_image command' do
     expect(stderr).to eq("terminal_image: [1] Invalid image URL: Invalid image URL\n")
   end
 
+  [false, true].each do |batch|
+    mode = batch ? 'batch' : 'single-image'
+    it "reports HTTP status without the reason phrase in #{mode} mode" do
+      query = 'token=private-token'
+      headers = "HTTP/1.1 403 Denied /sample.png?#{query}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+      serve_response(headers) do |url|
+        args = ["#{url}?#{query}"]
+        args << image if batch
+        stdout, stderr, status = run_command(*args)
+
+        expect(status.exitstatus).to eq(1)
+        expect(stdout).not_to include('private-token')
+        context = "[1] #{url}: " if batch
+        expect(stderr).to eq("terminal_image: #{context}Image download failed (HTTP 403)\n")
+      end
+    end
+  end
+
   it 'omits the signature from malformed redirect errors' do
     TCPServer.open('127.0.0.1', 0) do |server|
       responder = Thread.new do
@@ -273,8 +317,8 @@ RSpec.describe 'terminal_image command' do
 
   it 'reports malformed proxy configuration without exposing credentials on stderr' do
     stdout, stderr, status = run_command('http://192.0.2.1/sample.png',
-                                        'http_proxy' => 'http://proxy-user:placeholder-secret@proxy host:3128',
-                                        'HTTP_PROXY' => nil, 'no_proxy' => '', 'NO_PROXY' => nil)
+                                         'http_proxy' => 'http://proxy-user:placeholder-secret@proxy host:3128',
+                                         'HTTP_PROXY' => nil, 'no_proxy' => '', 'NO_PROXY' => nil)
 
     expect(status.exitstatus).to eq(1)
     expect(stdout).to be_empty

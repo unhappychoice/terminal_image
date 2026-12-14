@@ -26,7 +26,8 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(Zlib::Inflate).not_to receive(:new)
 
     expect { TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(stream.to_blob)) }
-      .to raise_error(TerminalImage::ImageTooLarge, '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
+      .to raise_error(TerminalImage::ImageTooLarge,
+                      '8000x8000 exceeds the 50000000 pixel limit for local raster processing')
   end
 
   { 'non-interlaced' => false, 'Adam7' => true }.each do |format, interlace|
@@ -145,8 +146,10 @@ RSpec.describe 'ANSI PNG downsampling' do
       expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(1, 1)
 
       expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
-        expect(args.last.size).to eq(1)
         build.call(*args).tap do |scanline|
+          expect(scanline).to receive(:sample_byte_positions).once.and_wrap_original do |positions|
+            positions.call.tap { |bytes| expect(bytes.size).to eq(1) }
+          end
           expect(scanline).not_to receive(:unfilter)
           expect(scanline).to receive(:decode_up).exactly(rows).times.and_call_original
         end
@@ -164,8 +167,10 @@ RSpec.describe 'ANSI PNG downsampling' do
     expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(1, 1)
 
     expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
-      expect(args.last.size).to eq(4)
       build.call(*args).tap do |scanline|
+        expect(scanline).to receive(:sample_byte_positions).once.and_wrap_original do |positions|
+          positions.call.tap { |bytes| expect(bytes.size).to eq(4) }
+        end
         expect(scanline).not_to receive(:unfilter)
         expect(scanline).to receive(:decode_up).exactly(73).times.and_call_original
       end
@@ -187,14 +192,17 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(TerminalImage::PngPreviewDecoder.each_row(stream, 7, 5).first).to eq(expected.row(0))
   end
 
-  it 'samples filter-0 rows without allocating a reconstruction buffer' do
+  it 'samples filter-0 rows without building the Up byte map, replay state, or reconstruction buffer' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
     sampler = TerminalImage::PngDownsampler.new(stream, 7, 5)
     scanline = nil
     expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
       scanline = build.call(*args)
+      expect(scanline).not_to receive(:sample_byte_positions)
+      scanline
     end
+    expect(TerminalImage.const_get(:PngUpReplay)).not_to receive(:new)
     expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
 
     expect(sampler.decode.pixels).to eq(expected.pixels)
@@ -258,6 +266,7 @@ RSpec.describe 'ANSI PNG downsampling' do
         scanline_class = TerminalImage.const_get(:PngScanline)
         expect(scanline_class).to receive(:new).and_wrap_original do |build, *args|
           build.call(*args).tap do |scanline|
+            expect(scanline).to receive(:sample_byte_positions).once.and_call_original
             expect(scanline).to receive(:replay_up_rows).with(4).ordered.and_call_original
             expect(scanline).to receive(:replay_up_rows).with(8).ordered.and_call_original
           end
@@ -509,7 +518,7 @@ RSpec.describe 'ANSI PNG downsampling' do
 
   it 'rejects excess inflated data when downsampling Adam7' do
     stream = ChunkyPNG::Image.new(2, 1, colors.first)
-                      .to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, interlace: true)
+                             .to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, interlace: true)
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\0".b * 32_768)
 
     expect { encoder.encode(StringIO.new(stream.to_blob), width: 1) }
@@ -535,7 +544,7 @@ RSpec.describe 'ANSI PNG downsampling' do
   { 'non-interlaced Sub-filtered' => false, 'Adam7' => true }.each do |format, interlace|
     it "streams a 4000 × 4000 #{format} PNG into an 80 × 80 raster" do
       stream = ChunkyPNG::Image.new(1, 1, colors.first)
-                        .to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, interlace: interlace)
+                               .to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, interlace: interlace)
       stream.header_chunk.width = stream.header_chunk.height = 4_000
       passes = interlace ? ChunkyPNG::Canvas.adam7_pass_sizes(4_000, 4_000) : [[4_000, 4_000]]
       deflater = Zlib::Deflate.new
@@ -555,7 +564,8 @@ RSpec.describe 'ANSI PNG downsampling' do
       end
       input = StringIO.new(stream.to_blob)
 
-      expect(TerminalImage.const_get(:BoundedPngDatastream)).to receive(:from_io).with(input).and_wrap_original do |read, io|
+      bounded_datastream = TerminalImage.const_get(:BoundedPngDatastream)
+      expect(bounded_datastream).to receive(:from_io).with(input).and_wrap_original do |read, io|
         read.call(io).tap { |datastream| expect(datastream).not_to receive(:imagedata) }
       end
       expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
