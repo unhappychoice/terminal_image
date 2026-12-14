@@ -9,11 +9,11 @@ RSpec.describe 'terminal_image command' do
   let(:executable) { File.expand_path('../exe/terminal_image', __dir__) }
   let(:image) { File.expand_path('files/sample.png', __dir__) }
 
-  def run_command(*args, **env)
+  def run_command(*args, chdir: '.', **env)
     terminal_env = { 'TERM_PROGRAM' => 'iTerm.app', 'TERM' => 'xterm', 'TMUX' => nil, 'STY' => nil }
     # A new session keeps IO.console from opening the parent terminal.
     Open3.capture3(terminal_env.merge(env), RbConfig.ruby, '-e', 'Process.setsid; exec(*ARGV)', '--',
-                   RbConfig.ruby, executable, *args)
+                   RbConfig.ruby, executable, *args, chdir: chdir)
   end
 
   def run_ansi_command(*args, **env)
@@ -111,6 +111,27 @@ RSpec.describe 'terminal_image command' do
       expect(stdout).to eq("[1] #{image}\n#{large_preview}\n[2] #{small}\n#{small_preview}")
       expect(large_preview.lines.count).to eq(3)
       expect(small_preview.gsub(/\e\[[0-9;]*m/, '')).to eq("▀\n")
+    end
+  end
+
+  {
+    'after the first path' => 1,
+    'before the first path' => 0
+  }.each do |position, separator_index|
+    it "honors the option separator #{position} with POSIXLY_CORRECT set" do
+      Dir.mktmpdir do |directory|
+        second = '-second.png'
+        second_path = File.join(directory, second)
+        ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::WHITE).save(second_path)
+        first_preview, = run_command(image)
+        second_preview, = run_command(second_path)
+        arguments = [image, second].insert(separator_index, '--')
+        stdout, stderr, status = run_command(*arguments, chdir: directory, 'POSIXLY_CORRECT' => '1')
+
+        expect(status.exitstatus).to eq(0)
+        expect(stderr).to be_empty
+        expect(stdout).to eq("[1] #{image}\n#{first_preview}\n[2] #{second}\n#{second_preview}")
+      end
     end
   end
 
