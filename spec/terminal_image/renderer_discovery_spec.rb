@@ -77,9 +77,9 @@ RSpec.describe TerminalImage, 'renderer discovery' do
       [current, later].each { |path| write_executable(path) }
       allow(ENV).to receive(:[]).with('PATH').and_return(['', 'bin'].join(File::PATH_SEPARATOR))
       expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with(current)
-        .ordered.and_return(false)
+                                                                              .ordered.and_return(false)
       expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with(later)
-        .ordered.and_return(true)
+                                                                              .ordered.and_return(true)
 
       expect(TerminalImage::PngConverter.send(:image_magick_command)).to eq(['convert', later])
     end

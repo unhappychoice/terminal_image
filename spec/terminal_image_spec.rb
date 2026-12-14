@@ -190,8 +190,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   shared_examples 'a bounded URL renderer' do |method, render_method|
     it 'downloads the image before passing it to the renderer' do
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
-        .ordered.and_yield(response).and_return(response)
-      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil, size: nil).ordered do |file|
+                                       .ordered.and_yield(response).and_return(response)
+      expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: nil,
+                                                                                 size: nil).ordered do |file|
         expect(file.read).to eq(image)
       end
 
@@ -199,7 +200,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     it 'accepts a preview size and a download deadline together' do
-      expect(TerminalImage::URLDownload).to receive(:write).with(url, an_instance_of(File), timeout: 5).and_call_original
+      expect(TerminalImage::URLDownload).to receive(:write).with(url, an_instance_of(File),
+                                                                 timeout: 5).and_call_original
       expect(TerminalImage).to receive(render_method).with(an_instance_of(File), sixel: false, size: [40, 12])
 
       TerminalImage.public_send(method, url, sixel: false, size: [40, 12], download_timeout: 5)
@@ -231,9 +233,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       allow(first_redirect).to receive(:read_body)
       allow(second_redirect).to receive(:read_body)
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
-        .once.ordered.and_yield(first_redirect).and_return(first_redirect)
+                                       .once.ordered.and_yield(first_redirect).and_return(first_redirect)
       expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
-        .once.ordered.and_yield(second_redirect).and_return(second_redirect)
+                                       .once.ordered.and_yield(second_redirect).and_return(second_redirect)
 
       expect { TerminalImage.public_send(method, url) }
         .to raise_error(ArgumentError, 'HTTP redirect loop').and output('').to_stdout
@@ -245,7 +247,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         redirect['Location'] = '#preview'
         allow(redirect).to receive(:read_body)
         expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
-          .once.and_yield(redirect).and_return(redirect)
+                                         .once.and_yield(redirect).and_return(redirect)
 
         expect { TerminalImage.public_send(method, "#{url}#{fragment}") }
           .to raise_error(ArgumentError, 'HTTP redirect loop').and output('').to_stdout
@@ -260,7 +262,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = 'https://direct.example/final.png'
       allow(redirect).to receive(:read_body)
-      allow(http).to receive(:request).with(have_attributes(path: '/sample.png')).and_yield(redirect).and_return(redirect)
+      allow(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+                                      .and_yield(redirect).and_return(redirect)
 
       expect(download_http).to receive(:start)
         .with('proxied.example', 443, 'proxy.example', 8080, 'user', 'pass',
@@ -357,7 +360,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       TCPServer.open('127.0.0.1', 0) do |server|
         allow(ENV).to receive(:[]).with('http_proxy')
-          .and_return("http://us%65r+:p%40ss+@127.0.0.1:#{server.addr[1]}")
+                                  .and_return("http://us%65r+:p%40ss+@127.0.0.1:#{server.addr[1]}")
         peer = Thread.new do
           socket = server.accept
           headers = socket.each_line.take_while { |line| line != "\r\n" }
@@ -807,11 +810,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       redirect['Location'] = '/redirected.png'
       allow(redirect).to receive(:read_body)
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
-        .ordered.and_yield(redirect).and_return(redirect)
+                                       .ordered.and_yield(redirect).and_return(redirect)
       expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
-        .ordered.and_raise(EOFError)
+                                       .ordered.and_raise(EOFError)
       expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
-        .ordered.and_yield(response).and_return(response)
+                                       .ordered.and_yield(response).and_return(response)
       expect(TerminalImage).to receive(:encode).with(an_instance_of(File), sixel: nil, size: nil) do |file|
         expect(file.read).to eq(image)
       end
@@ -826,9 +829,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       redirect['Location'] = '/redirected.png?signature=redirect%2Fsignature'
       allow(redirect).to receive(:read_body).and_yield(redirect_body)
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png?token=image%2Ftoken'))
-        .ordered.and_yield(redirect).and_return(redirect)
+                                       .ordered.and_yield(redirect).and_return(redirect)
       expect(http).to receive(:request).with(have_attributes(path: redirect['Location']))
-        .ordered.and_yield(response).and_return(response)
+                                       .ordered.and_yield(response).and_return(response)
       allow(response).to receive(:read_body).and_yield(image)
       allow(TerminalImage::URLDownload).to receive(:write).and_wrap_original do |write, url, file, timeout:|
         expect(timeout).to eq(30)
@@ -901,7 +904,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           redirect['Location'] = "/image-#{index + 1}.png"
           allow(redirect).to receive(:read_body)
           expect(http).to receive(:request).with(have_attributes(path: "/image-#{index}.png")).ordered
-            .and_yield(redirect).and_return(redirect)
+                                           .and_yield(redirect).and_return(redirect)
         end
       end
 
@@ -910,7 +913,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         it 'fetches and renders the final image' do
           expect(http).to receive(:request).with(have_attributes(path: '/image-64.png')).ordered
-            .and_yield(response).and_return(response)
+                                           .and_yield(response).and_return(response)
           expect(TerminalImage).to receive(:encode) { |file| expect(file.read).to eq(image) }
 
           TerminalImage.encode_url(url)
@@ -1051,7 +1054,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
 
       it 'selects sixel for an explicit sixel destination' do
-        expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter, nil).and_return('sixel output')
+        expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter,
+                                                                     nil).and_return('sixel output')
         expect(TerminalImage.encode(file, sixel: true)).to eq('sixel output')
       end
 
@@ -1062,7 +1066,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'keeps Sixel available for non-PNG files' do
         File.open('spec/files/sample.gif', 'rb') do |gif|
-          expect(TerminalImage::SixelEncoder).to receive(:render).with(gif, sixel_converter, nil).and_return('sixel output')
+          expect(TerminalImage::SixelEncoder).to receive(:render).with(gif, sixel_converter,
+                                                                       nil).and_return('sixel output')
           expect(TerminalImage.encode(gif)).to eq('sixel output')
         end
       end
@@ -1070,7 +1075,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       %w[TMUX STY].each do |key|
         it "keeps Sixel available when #{key} identifies a multiplexer" do
           allow(ENV).to receive(:[]).with(key).and_return('session')
-          expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter, nil).and_return('sixel output')
+          expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter,
+                                                                       nil).and_return('sixel output')
           expect(TerminalImage.encode(file)).to eq('sixel output')
         end
       end
@@ -1335,7 +1341,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage::PngConverter).not_to have_received(:pipe)
           .with([convert, '-version'], probe_timeout, err: %i[child out])
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif, env: policy_env).twice
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS,
+                 *gif_options], conversion_timeout, input: gif, env: policy_env).twice
       end
 
       it 'uses the same terminal width for GIF conversion and ANSI row output' do
@@ -1345,7 +1352,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
         expect { TerminalImage.show(gif) }.to output("#{expected}\n").to_stdout
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif, env: policy_env).once
+          .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS,
+                 *gif_options], conversion_timeout, input: gif, env: policy_env).once
       end
 
       it 'retries a failed magick probe and caches the successful retry' do
@@ -1379,7 +1387,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           expect(TerminalImage::PngConverter).to have_received(:pipe)
             .with([new_magick, '-version'], probe_timeout, err: %i[child out]).once
           expect(TerminalImage::PngConverter).to have_received(:pipe)
-            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif, env: policy_env)
+            .with([new_magick, *TerminalImage::PngConverter::RESOURCE_LIMITS,
+                   *gif_options], conversion_timeout, input: gif, env: policy_env)
         end
       end
 
@@ -1400,7 +1409,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage::PngConverter).to have_received(:pipe)
           .with([executable, '-version'], probe_timeout, err: %i[child out]).once
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif, env: policy_env)
+          .with([executable, *TerminalImage::PngConverter::RESOURCE_LIMITS,
+                 *gif_options], conversion_timeout, input: gif, env: policy_env)
       end
 
       it 'revalidates convert when its contents change at the same path' do
@@ -1422,7 +1432,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         stub_command(convert)
         TerminalImage.encode(gif)
         expect(TerminalImage::PngConverter).to have_received(:pipe)
-          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS, *gif_options], conversion_timeout, input: gif, env: policy_env)
+          .with([convert, *TerminalImage::PngConverter::RESOURCE_LIMITS,
+                 *gif_options], conversion_timeout, input: gif, env: policy_env)
       end
 
       context 'with two convert executables on PATH' do
