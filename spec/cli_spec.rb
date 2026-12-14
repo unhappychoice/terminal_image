@@ -140,11 +140,11 @@ RSpec.describe 'terminal_image command' do
     Dir.mktmpdir do |directory|
       path = File.join(directory, 'sample image.png')
       File.binwrite(path, File.binread(image))
-      stdout, stderr, status = run_command(path, 'TERM_PROGRAM' => nil)
+      stdout, stderr, status = run_command(path, 'TERM_PROGRAM' => nil, 'RUBYOPT' => '-rbundler/setup')
 
-      expect(status).to be_success
-      expect(stdout).to start_with("\eP")
       expect(stderr).to be_empty
+      expect(status).to be_success
+      expect(stdout).to start_with("\eP").and end_with("\e\\\n")
     end
   end
 
