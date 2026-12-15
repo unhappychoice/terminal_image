@@ -6,20 +6,16 @@ require 'terminal_image/png_chunk_reader'
 require 'terminal_image/raster_limit'
 
 module TerminalImage
-  class BoundedPngDatastream < ChunkyPNG::Datastream
+  class BoundedPngDatastream
     SCANLINE_MEMORY_BUDGET = 32 * 1024 * 1024
     private_constant :SCANLINE_MEMORY_BUDGET
 
+    attr_reader :header_chunk, :palette_chunk, :transparency_chunk
+
     def self.from_io(io)
-      verify_signature!(io)
+      ChunkyPNG::Datastream.verify_signature!(io)
 
       new.tap { |stream| stream.send(:read_chunks, io) }
-    end
-
-    def imagedata
-      data = ''.b
-      each_inflated_block(scanline_passes) { |chunk| data << chunk }
-      data
     end
 
     def each_scanline(&block)
@@ -59,20 +55,28 @@ module TerminalImage
     def store_chunk(chunk)
       case chunk.type
       when 'IHDR'
-        RasterLimit.check(chunk.width, chunk.height)
-        self.header_chunk = chunk
-      when 'PLTE' then self.palette_chunk = chunk
-      when 'tRNS' then self.transparency_chunk = chunk
-      when 'IEND' then self.end_chunk = chunk
+        validate_header!(chunk)
+        @header_chunk = chunk
+      when 'PLTE' then @palette_chunk = chunk
+      when 'tRNS' then @transparency_chunk = chunk
       end
     end
 
-    def pass_sizes(header)
-      case header.interlace
-      when ChunkyPNG::INTERLACING_NONE then [[header.width, header.height]]
-      when ChunkyPNG::INTERLACING_ADAM7 then ChunkyPNG::Canvas.adam7_pass_sizes(header.width, header.height)
-      else raise ChunkyPNG::NotSupported, "Invalid PNG interlace method: #{header.interlace}"
+    def validate_header!(header)
+      unless header.width.positive? && header.height.positive?
+        raise ChunkyPNG::ExpectationFailed, "Invalid PNG dimensions: #{header.width}x#{header.height}"
       end
+
+      RasterLimit.check(header.width, header.height)
+      return if [ChunkyPNG::INTERLACING_NONE, ChunkyPNG::INTERLACING_ADAM7].include?(header.interlace)
+
+      raise ChunkyPNG::NotSupported, "Invalid PNG interlace method: #{header.interlace}"
+    end
+
+    def pass_sizes(header)
+      return [[header.width, header.height]] if header.interlace == ChunkyPNG::INTERLACING_NONE
+
+      ChunkyPNG::Canvas.adam7_pass_sizes(header.width, header.height)
     end
 
     def scanline_passes

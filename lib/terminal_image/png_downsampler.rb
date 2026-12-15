@@ -7,11 +7,6 @@ module TerminalImage
   class PngDownsampler
     include ChunkyPNG::Canvas::Resampling
 
-    def self.supports?(header, width)
-      header.height.positive? && width.positive? &&
-        [ChunkyPNG::INTERLACING_NONE, ChunkyPNG::INTERLACING_ADAM7].include?(header.interlace)
-    end
-
     def initialize(stream, width, height)
       @stream = stream
       @header = stream.header_chunk

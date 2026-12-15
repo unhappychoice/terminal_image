@@ -101,11 +101,6 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
       paired_line = "#{fg(0, 0, 255)}\e[49m▄#{fg(255, 0, 0)}▀\e[0m\n"
       last_line = "#{fg(255, 0, 0)}\e[49m▀ \e[0m"
-      stream_class = TerminalImage.const_get(:BoundedPngDatastream)
-      stream = stream_class.from_io(StringIO.new(blob))
-      allow(stream_class).to receive(:from_io).and_return(stream)
-      expect(stream).not_to receive(:imagedata)
-
       expected = (paired_line * 500) + last_line
       expect(described_class.encode(StringIO.new(blob), width: 80)).to eq(expected)
     end
