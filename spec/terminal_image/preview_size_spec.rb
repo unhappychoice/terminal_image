@@ -263,6 +263,23 @@ RSpec.describe 'bounded previews' do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
       end
 
+      { [4, 2] => '3;1', [2, 1] => '2;1' }.each do |size, dimensions|
+        context "with a JPEG and size #{size.inspect}" do
+          let(:source) { StringIO.new(File.binread('spec/files/orientation-6.jpg')) }
+          let(:expected) { /"1;1;#{dimensions}(?!\d)/ }
+
+          before { expect_any_instance_of(FastImage).to receive(:size).once.and_call_original }
+
+          it 'encodes the preview with one dimension probe' do
+            expect(TerminalImage.encode(source, sixel: true, size: size)).to match(expected)
+          end
+
+          it 'streams the preview with one dimension probe' do
+            expect { TerminalImage.show(source, sixel: true, size: size) }.to output(expected).to_stdout
+          end
+        end
+      end
+
       it 'fits a JPEG without EXIF orientation' do
         File.open('spec/files/orientation-none.jpg', 'rb') do |source|
           output = TerminalImage.encode(source, sixel: true, size: [2, 1])
