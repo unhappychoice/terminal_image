@@ -144,6 +144,7 @@ module TerminalImage
       def convert(file, decoder:, converter:, bounds:, env:)
         command, executable = converter
         args = conversion_args(file, executable, decoder, bounds)
+        file.rewind
         png, status = pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
@@ -166,12 +167,12 @@ module TerminalImage
       end
 
       def conversion_args(file, executable, decoder, bounds)
-        options = canvas_options(file)
+        options = decoder == 'gif' ? gif_canvas_options(file) : []
         geometry = "#{bounds[0]}x#{bounds[1]}>"
         [executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", *options, '-auto-orient', '-sample', geometry, 'png:-']
       end
 
-      def canvas_options(file)
+      def gif_canvas_options(file)
         file.rewind
         header = file.read(GIF_HEADER_SIZE + GIF_MAX_PALETTE_SIZE).to_s
         return [] unless header.start_with?('GIF87a', 'GIF89a')
@@ -180,8 +181,6 @@ module TerminalImage
         return %w[-alpha set -background none -coalesce] unless background
 
         ['-background', background, '-coalesce']
-      ensure
-        file.rewind
       end
 
       def gif_background(header)
