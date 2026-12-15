@@ -251,16 +251,35 @@ RSpec.describe 'bounded previews' do
       end
     end
 
-    it 'fits a Sixel whose repeat count is interrupted by a newline' do
-      source = StringIO.new("\eP0;0;0q#0;2;100;0;0!8~$!8\n2?~\e\\")
+    { 'newline' => "\n", 'semicolon' => ';' }.each do |name, separator|
+      it "fits a Sixel whose repeat count is interrupted by a #{name}" do
+        source = StringIO.new("\eP0;0;0q#0;2;100;0;0!8~$!8#{separator}2?~\e\\")
 
-      expect(TerminalImage.encode(source, sixel: true)).to include('"1;1;9;6#')
-      expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;5#')
+        expect(TerminalImage.encode(source, sixel: true)).to include('"1;1;9;6#')
+        expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;5#')
+      end
     end
 
     context 'with one pixel per cell' do
       before do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+      end
+
+      { [4, 2] => '3;1', [2, 1] => '2;1' }.each do |size, dimensions|
+        context "with a JPEG and size #{size.inspect}" do
+          let(:source) { StringIO.new(File.binread('spec/files/orientation-6.jpg')) }
+          let(:expected) { /"1;1;#{dimensions}(?!\d)/ }
+
+          before { expect_any_instance_of(FastImage).to receive(:size).once.and_call_original }
+
+          it 'encodes the preview with one dimension probe' do
+            expect(TerminalImage.encode(source, sixel: true, size: size)).to match(expected)
+          end
+
+          it 'streams the preview with one dimension probe' do
+            expect { TerminalImage.show(source, sixel: true, size: size) }.to output(expected).to_stdout
+          end
+        end
       end
 
       it 'fits a JPEG without EXIF orientation' do
@@ -331,6 +350,10 @@ RSpec.describe 'bounded previews' do
     end
 
     {
+      '24-bit BMP' => -> {
+        pixels = (("\x00\x00\xff".b * 17) + "\0") * 11
+        'BM'.b + [54 + pixels.bytesize, 0, 54, 40, 17, 11, 1, 24].pack('V6v2x24') + pixels
+      },
       'true-color TGA' => -> {
         [0, 0, 2, 0, 0, 0, 0, 0, 17, 11, 24, 0].pack('CCCvvCvvvvCC') + ("\x00\x00\xff".b * 187)
       },
@@ -368,6 +391,13 @@ RSpec.describe 'bounded previews' do
           expect { TerminalImage.show(source, sixel: true, size: [3, 1]) }.to output("#{original}\n").to_stdout
         end
       end
+    end
+
+    it 'scans the Sixel raster once when fitting a preview' do
+      source = StringIO.new("\ePq!17~-!17^\e\\")
+      expect(TerminalImage::SixelInputSize).to receive(:sixel_dimensions).once.and_call_original
+
+      expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;5#')
     end
 
     context 'with raster attributes after the painted Sixel data' do

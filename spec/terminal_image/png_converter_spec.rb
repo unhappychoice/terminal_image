@@ -38,6 +38,32 @@ RSpec.describe TerminalImage::PngConverter do
   let(:command) { image_magick.first }
   let(:executable) { image_magick.last }
 
+  describe 'conversion input' do
+    %w[jpeg webp].each do |decoder|
+      it "builds #{decoder.upcase} arguments without reading the source" do
+        file = StringIO.new
+        expect(file).not_to receive(:read)
+
+        described_class.send(:conversion_args, file, 'magick', decoder, [80])
+      end
+    end
+
+    { jpg: 'jpeg', gif: 'gif', webp: 'webp' }.each do |extension, decoder|
+      it "sends the complete #{decoder.upcase} source from a nonzero position" do
+        bytes = File.binread("spec/files/sample.#{extension}")
+        file = StringIO.new(bytes)
+        file.pos = 4
+
+        Dir.mktmpdir do |directory|
+          path = write_converter(directory, 'STDOUT.binmode.write(STDIN.binmode.read)')
+          result = described_class.send(:convert, file, decoder: decoder, converter: ['magick', path],
+                                                        bounds: [80], env: {})
+          expect(result.read).to eq(bytes)
+        end
+      end
+    end
+  end
+
   describe 'conversion with ImageMagick' do
     before { skip 'ImageMagick is not installed' unless image_magick }
 

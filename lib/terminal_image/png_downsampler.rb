@@ -7,11 +7,6 @@ module TerminalImage
   class PngDownsampler
     include ChunkyPNG::Canvas::Resampling
 
-    def self.supports?(header, width)
-      header.height.positive? && width.positive? &&
-        [ChunkyPNG::INTERLACING_NONE, ChunkyPNG::INTERLACING_ADAM7].include?(header.interlace)
-    end
-
     def initialize(stream, width, height)
       @stream = stream
       @header = stream.header_chunk
@@ -390,7 +385,8 @@ module TerminalImage
 
   class PngUpReplay
     BYTE_LIMIT = 1024 * 1024
-    private_constant :BYTE_LIMIT
+    WRITE_SIZE = 16 * 1024
+    private_constant :BYTE_LIMIT, :WRITE_SIZE
 
     def initialize(line_size)
       @line_size = line_size
@@ -402,7 +398,7 @@ module TerminalImage
     def retain(source, offset)
       if @file || !fits?(source)
         spill unless @file
-        @file.write(source.byteslice(offset, @line_size))
+        return false unless append(source, offset)
       else
         retain_in_memory(source, offset)
       end
@@ -418,7 +414,7 @@ module TerminalImage
 
     def clear
       @file&.close!
-      @file = nil
+      @file = @pending = @write_failed = nil
       @blocks.clear
       @bytes = 0
       @count = 0
@@ -438,9 +434,31 @@ module TerminalImage
 
     private
 
+    def append(source, offset)
+      return @file.write(source.byteslice(offset, @line_size)) if @line_size >= WRITE_SIZE
+      return false if @pending.bytesize + @line_size > WRITE_SIZE && !flush_pending
+
+      @pending.bytesplice(@pending.bytesize, 0, source, offset, @line_size)
+    end
+
+    def flush_pending
+      return true if @pending.empty?
+
+      @file.write(@pending)
+      @pending.clear
+    rescue SystemCallError, IOError, ArgumentError
+      @write_failed = true
+      false
+    end
+
     def each_spilled_row(first_row)
+      flush_pending unless @write_failed
+      # Ignore any partial write and replay the entire failed batch from memory.
+      pending_rows = @pending.bytesize / @line_size
+      written = @count - pending_rows
       @file.rewind
-      @count.times { |index| yield @file.read(@line_size), 0, first_row + index }
+      written.times { |index| yield @file.read(@line_size), 0, first_row + index }
+      pending_rows.times { |index| yield @pending, index * @line_size, first_row + written + index }
     end
 
     def fits?(source)
@@ -464,6 +482,7 @@ module TerminalImage
       file.sync = true
       @blocks.each { |source, first, last| file.write(source.byteslice(first, last - first + @line_size)) }
       @file = file
+      @pending = ''.b
       @blocks.clear
       @bytes = 0
     ensure

@@ -77,6 +77,15 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         .to eq(expected)
     end
 
+    it 'stops at the first cell that cannot fit with the row reset' do
+      two_cells = "#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀▀\e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', two_cells.bytesize - 1)
+      expect(described_class).to receive(:cell_glyph).twice.and_call_original
+
+      expect { described_class.encode(png([[red, red, blue], [blue, blue, red]]), width: 80) }
+        .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
+    end
+
     it 'stops rendering when the next row and its separator would exceed the byte limit' do
       row = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m"
       stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', row.bytesize * 2)
@@ -92,11 +101,6 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
       paired_line = "#{fg(0, 0, 255)}\e[49m▄#{fg(255, 0, 0)}▀\e[0m\n"
       last_line = "#{fg(255, 0, 0)}\e[49m▀ \e[0m"
-      stream_class = TerminalImage.const_get(:BoundedPngDatastream)
-      stream = stream_class.from_io(StringIO.new(blob))
-      allow(stream_class).to receive(:from_io).and_return(stream)
-      expect(stream).not_to receive(:imagedata)
-
       expected = (paired_line * 500) + last_line
       expect(described_class.encode(StringIO.new(blob), width: 80)).to eq(expected)
     end
