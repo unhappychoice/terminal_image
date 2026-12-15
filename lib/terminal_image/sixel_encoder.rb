@@ -33,19 +33,19 @@ module TerminalImage
       def encode(file, bounds = nil)
         return SixelEncoder.render(file, @executable, nil) unless bounds
 
-        SixelEncoder.render(file, @executable, nil) { |header| fitted_dimensions(file, bounds, header) }
+        SixelEncoder.render(file, @executable, nil) { |dimensions| fitted_dimensions(file, bounds, dimensions) }
       end
 
       def show(file, output, bounds = nil)
         return SixelEncoder.render(file, @executable, output) unless bounds
 
-        SixelEncoder.render(file, @executable, output) { |header| fitted_dimensions(file, bounds, header) }
+        SixelEncoder.render(file, @executable, output) { |dimensions| fitted_dimensions(file, bounds, dimensions) }
       end
 
       private
 
-      def fitted_dimensions(file, bounds, header)
-        dimensions = header ? header.dimensions : image_dimensions(file)
+      def fitted_dimensions(file, bounds, dimensions)
+        dimensions ||= image_dimensions(file)
         fitted = PreviewSize.fit(*dimensions, *bounds)
         fitted unless fitted == dimensions
       end
@@ -61,17 +61,8 @@ module TerminalImage
       end
 
       def probe_dimensions(file)
-        raster_dimensions(file) || SixelInputSize.sixel_dimensions(file) || SixelInputSize.tga_dimensions(file)
-      end
-
-      def raster_dimensions(file)
         file.rewind
-        image = FastImage.new(file)
-        dimensions = image.size
-        # img2sixel renders JPEGs in stored raster order.
-        return dimensions.reverse if dimensions && image.type == :jpeg && image.orientation >= 5
-
-        dimensions
+        FastImage.size(file) || SixelInputSize.sixel_dimensions(file) || SixelInputSize.tga_dimensions(file)
       end
     end
 
@@ -98,8 +89,8 @@ module TerminalImage
         position = file.pos
         with_conversion_deadline do
           header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC)
-          check_raster(file, header)
-          dimensions = yield(header) if block_given?
+          source_dimensions = check_raster(file, header)
+          dimensions = yield(source_dimensions) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
         end
@@ -122,7 +113,10 @@ module TerminalImage
       end
 
       def check_raster(file, header)
-        return RasterLimit.check(*header.dimensions) if header
+        if header
+          RasterLimit.check(*header.dimensions)
+          return header.dimensions
+        end
 
         check_png_raster(file)
         check_gif_canvas(file)
@@ -130,12 +124,15 @@ module TerminalImage
       end
 
       def validate_jpeg_source(file)
-        return unless FastImage.type(file) == :jpeg
+        image = FastImage.new(file)
+        return unless image.type == :jpeg
 
-        width, height = FastImage.size(file)
+        width, height = image.size
         raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
 
         RasterLimit.check(width, height)
+        # img2sixel renders JPEGs in stored raster order.
+        image.orientation >= 5 ? [height, width] : [width, height]
       end
 
       def check_png_raster(file)
