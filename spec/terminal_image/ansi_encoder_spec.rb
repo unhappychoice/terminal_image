@@ -77,6 +77,15 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         .to eq(expected)
     end
 
+    it 'stops at the first cell that cannot fit with the row reset' do
+      two_cells = "#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀▀\e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', two_cells.bytesize - 1)
+      expect(described_class).to receive(:cell_glyph).twice.and_call_original
+
+      expect { described_class.encode(png([[red, red, blue], [blue, blue, red]]), width: 80) }
+        .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
+    end
+
     it 'stops rendering when the next row and its separator would exceed the byte limit' do
       row = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m"
       stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', row.bytesize * 2)
