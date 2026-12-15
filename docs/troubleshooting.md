@@ -13,8 +13,14 @@ Colored half-blocks are expected with the ANSI renderer. For inline graphics,
 see the [renderer selection rules](usage.md#renderer-selection) and check that
 the terminal where you view the output supports the selected protocol. Having
 `img2sixel` on `PATH` can select Sixel output even if the terminal cannot
-display it. If you are using the Ruby API, pass `sixel: false` to render
-with ANSI in a truecolor terminal.
+display it.
+
+With RubyGems version `1.1.0`, run Ruby with a `PATH` that excludes
+`img2sixel` to avoid automatic Sixel selection. TerminalImage then uses ANSI
+unless `TERM_PROGRAM` is `iTerm.app`.
+
+To force ANSI output in a truecolor terminal, [install from Git](https://github.com/unhappychoice/terminal_image/blob/master/README.md#install-from-git)
+and pass `sixel: false` to the Ruby API. This keyword is unreleased.
 
 ## Why does a PNG work when a JPEG, GIF, or WebP fails?
 
