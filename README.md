@@ -118,7 +118,9 @@ be finite and positive and at most 2,147,483,647 seconds. If the deadline expire
 `Timeout::Error` before rendering.
 
 Each HTTP(S) download has a 10 MiB body limit, including any redirect bodies read along the way.
-Exceeding the limit raises `TerminalImage::ImageTooLarge` before rendering.
+For each chunked HTTP response, a separate 10 MiB limit applies to the combined size of
+chunk-size lines (including extensions) and trailer lines.
+Exceeding either limit raises `TerminalImage::ImageTooLarge` before rendering.
 
 ### Preview dimensions
 
