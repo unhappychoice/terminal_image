@@ -350,6 +350,10 @@ RSpec.describe 'bounded previews' do
     end
 
     {
+      '24-bit BMP' => -> {
+        pixels = (("\x00\x00\xff".b * 17) + "\0") * 11
+        'BM'.b + [54 + pixels.bytesize, 0, 54, 40, 17, 11, 1, 24].pack('V6v2x24') + pixels
+      },
       'true-color TGA' => -> {
         [0, 0, 2, 0, 0, 0, 0, 0, 17, 11, 24, 0].pack('CCCvvCvvvvCC') + ("\x00\x00\xff".b * 187)
       },
@@ -387,6 +391,13 @@ RSpec.describe 'bounded previews' do
           expect { TerminalImage.show(source, sixel: true, size: [3, 1]) }.to output("#{original}\n").to_stdout
         end
       end
+    end
+
+    it 'scans the Sixel raster once when fitting a preview' do
+      source = StringIO.new("\ePq!17~-!17^\e\\")
+      expect(TerminalImage::SixelInputSize).to receive(:sixel_dimensions).once.and_call_original
+
+      expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;5#')
     end
 
     context 'with raster attributes after the painted Sixel data' do
