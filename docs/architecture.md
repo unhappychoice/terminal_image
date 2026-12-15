@@ -31,7 +31,7 @@ as its initial choice:
 | Sixel | `img2sixel` is executable on `PATH` | [`SixelEncoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb) passes the image to `img2sixel` on stdin. `show` and `show_url` write and flush chunks to stdout as the converter runs. `encode` and `encode_url` collect the converter's output and return it as a string on success. |
 | ANSI | None of the preceding checks match | [`AnsiEncoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
 
-[`Renderer#with_preview`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/renderer.rb#L29) validates
+[`Renderer#with_preview`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/renderer.rb#L34) validates
 `size`, selects a backend, and calls its `prepare(file, size)` method. For
 sized previews, Kitty, iTerm2, and Sixel use
 [`PreviewSize.pixel_bounds`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L13) to
@@ -41,27 +41,27 @@ renderer retries preparation with ANSI using the original file and requested
 size. This also applies when `sixel: true` selects Sixel explicitly. Unsized
 previews use the initially selected backend.
 
-[`PreviewSize.fit`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L25) preserves the
+[`PreviewSize.fit`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L29) preserves the
 image's aspect ratio when shrinking it to fit the bounds. Each backend uses
 the fitted dimensions differently:
 
 - [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L15) keeps
   the original PNG if it fits. When the image needs to shrink,
-  [`KittyEncoder.resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L57)
+  [`KittyEncoder.resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L56)
   computes the fitted dimensions, decodes the image at that size with
   [`PngPreviewDecoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_decoder.rb),
   and encodes the result as a new PNG for transmission.
 - [`Iterm2Encoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/iterm2_encoder.rb#L13) keeps
   the original image data and supplies the fitted dimensions for the inline
   image header.
-- [`SixelEncoder::Backend#prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L19)
+- [`SixelEncoder::Backend#prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L24)
   keeps the original image data and supplies dimensions for `img2sixel`'s
   `-w` and `-h` options when the image needs to shrink.
-- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L105) caps
+- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L99) caps
   the requested columns at the terminal width and allows two pixel rows per
   requested terminal row. It passes those bounds to the converter for
   supported non-PNG inputs and hands the PNG and bounds to the encoder.
-  [`AnsiEncoder.each_row`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb) uses
+  [`AnsiEncoder.each_row`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L37) uses
   `PreviewSize.fit` to fit PNGs, including when only the terminal width sets
   the bounds.
 
