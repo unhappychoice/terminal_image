@@ -3,6 +3,14 @@
 require 'terminal_image'
 
 RSpec.describe TerminalImage::PngConverter do
+  it 'rejects BMP before looking for ImageMagick' do
+    expect(TerminalImage::Renderer).not_to receive(:which)
+
+    expect { described_class.prepare(StringIO.new, type: :bmp, bounds: [80, nil]) }
+      .to raise_error(TerminalImage::UnsupportedFormat,
+                      'The ANSI fallback supports only PNG, JPEG, GIF, and WebP images')
+  end
+
   it 'advertises a newly registered format before looking for ImageMagick' do
     stub_const('TerminalImage::PngConverter::DECODERS', described_class::DECODERS.merge(bmp: 'BMP'))
     expect(TerminalImage::Renderer).not_to receive(:which)
