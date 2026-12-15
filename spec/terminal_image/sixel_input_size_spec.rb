@@ -3,6 +3,21 @@
 require 'stringio'
 
 RSpec.describe TerminalImage::SixelInputSize do
+  describe '.sixel_header' do
+    { '0' => :plain, ' ' => :spaced }.each do |last, format|
+      it "returns only the format of a long #{format} header" do
+        source = StringIO.new("\eP#{'0' * (64 * 1024)}#{last}q~")
+
+        expect(described_class.sixel_header(source)).to eq(format)
+        expect(source.getbyte).to eq('~'.ord)
+      end
+    end
+
+    it 'ignores spaced parameters followed by a different command' do
+      expect(described_class.sixel_header(StringIO.new("\eP0 p"))).to be_nil
+    end
+  end
+
   describe '.sixel_dimensions' do
     it 'stops reading after the raster terminator' do
       source = StringIO.new("\ePq~\e\\" + (' ' * (1024 * 1024)))

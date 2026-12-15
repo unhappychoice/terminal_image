@@ -155,33 +155,34 @@ module TerminalImage
       def with_converter_input(file, header, &)
         return normalize_pnm(file, header, &) if header&.raster_position && header.maximum > 255
 
-        sixel_header = SixelInputSize.sixel_header(file) unless header
-        return with_normalized_sixel(file, sixel_header, &) if sixel_header&.include?(' ')
-
+        header_size = file.pos if !header && SixelInputSize.sixel_header(file) == :spaced
         file.rewind
-        with_file_input(file, &)
+        with_file_input(file, header_size, &)
       end
 
-      def with_normalized_sixel(file, header)
+      def with_file_input(file, header_size)
+        input = IO.try_convert(file) unless header_size
+        return yield input if input
+
         with_conversion_tempfile do |buffer|
           buffer.binmode
-          # Older img2sixel versions reject spaces in the DCS parameters.
-          buffer.write(header.delete(' '))
+          copy_sixel_header(file, buffer, header_size) if header_size
           IO.copy_stream(file, buffer)
           buffer.rewind
           yield buffer
         end
       end
 
-      def with_file_input(file)
-        input = IO.try_convert(file)
-        return yield input if input
+      # Older img2sixel versions reject spaces in the DCS parameters.
+      def copy_sixel_header(file, buffer, remaining)
+        chunk = ''.b
+        while remaining.positive?
+          file.read([remaining, 16 * 1024].min, chunk)
+          raise ConversionError, 'Truncated Sixel header' if chunk.empty?
 
-        with_conversion_tempfile do |buffer|
-          buffer.binmode
-          IO.copy_stream(file, buffer)
-          buffer.rewind
-          yield buffer
+          remaining -= chunk.bytesize
+          chunk.delete!(' ')
+          buffer.write(chunk)
         end
       end
     end
