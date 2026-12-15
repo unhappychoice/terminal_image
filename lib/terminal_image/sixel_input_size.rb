@@ -7,7 +7,7 @@ module TerminalImage
     private_constant :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
 
     def self.sixel_dimensions(file)
-      return unless sixel_header(file, capture: false)
+      return unless sixel_header(file)
 
       buffer = ''.b
       raster = SixelRaster.new
@@ -17,26 +17,22 @@ module TerminalImage
       raster.dimensions
     end
 
-    def self.sixel_header(file, capture: true)
+    def self.sixel_header(file)
       DCS_PREFIXES.each do |prefix|
         file.rewind
-        next unless file.read(prefix.bytesize)&.b == prefix
-
-        header = prefix.dup if capture
-        next unless read_header_parameters?(file, header)
-
-        return capture ? header << 'q' : true
+        return read_header_parameters(file) if file.read(prefix.bytesize)&.b == prefix
       end
       nil
     end
 
-    def self.read_header_parameters?(file, header)
+    def self.read_header_parameters(file)
+      format = :plain
       while (byte = file.getbyte) && HEADER_PARAMETER_BYTES.include?(byte)
-        header&.concat(byte)
+        format = :spaced if byte == 32
       end
-      byte == 'q'.ord
+      format if byte == 'q'.ord
     end
-    private_class_method :read_header_parameters?
+    private_class_method :read_header_parameters
 
     def self.tga_dimensions(file)
       file.rewind
