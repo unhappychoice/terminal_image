@@ -19,6 +19,12 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(lint_job.fetch('steps')).to include(a_hash_including('run' => "bundle exec rubocop #{targets.join(' ')}"))
   end
 
+  it 'lints the Bash setup script with ShellCheck' do
+    steps = jobs.fetch('lint').fetch('steps')
+
+    expect(steps).to include(a_hash_including('run' => 'shellcheck bin/setup'))
+  end
+
   it 'pins every action to a full commit SHA' do
     actions = jobs.values.flat_map { |job| job.fetch('steps').filter_map { |step| step['uses'] } }
 
