@@ -5,7 +5,7 @@ PATH
       base64 (~> 0.3)
       chunky_png (~> 1.4)
       fastimage (>= 2.0.0)
-      net-http (~> 0.10.0)
+      net-http (>= 0.10, < 0.12)
       uri (>= 0.12.0)
 
 GEM
@@ -58,7 +58,7 @@ GEM
     lumberjack (1.4.2)
     method_source (1.1.0)
     nenv (0.3.0)
-    net-http (0.10.0)
+    net-http (0.11.0)
       net-protocol (>= 0.3.0)
       uri (>= 0.11.1)
     net-protocol (0.4.0)
