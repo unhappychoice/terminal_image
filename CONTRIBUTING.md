@@ -30,6 +30,9 @@ bundle exec rake build
 RuboCop checks lint and formatting for the library, CLI, and Ruby development and packaging files.
 The spec command runs RuboCop's Lint and Layout cops on the RSpec suite.
 
+Install [ShellCheck](https://www.shellcheck.net/) and run `shellcheck bin/setup`
+to lint the Bash setup script.
+
 Install [actionlint](https://github.com/rhysd/actionlint) and run `actionlint`
 from the repository root to check the GitHub Actions workflows.
 

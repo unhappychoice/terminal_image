@@ -23,25 +23,16 @@ module TerminalImage
     class << self
       def encode(file, width: terminal_width, height: nil)
         output = +''
-        each_row(file, width: width, height: height) do |row|
+        each_row_pair(file, width, height) do |top, bottom|
           separator = output.empty? ? '' : "\n"
-          if output.bytesize + separator.bytesize + row.bytesize > MAX_OUTPUT_BYTES
-            raise ImageTooLarge, "ANSI output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
-          end
-
-          output << separator << row
+          remaining = MAX_OUTPUT_BYTES - output.bytesize - separator.bytesize
+          output << separator << encode_line(top, bottom, remaining)
         end
         output
       end
 
       def each_row(file, width: terminal_width, height: nil)
-        file.rewind
-        stream = BoundedPngDatastream.from_io(file)
-        header = stream.header_chunk
-        fitted = PreviewSize.fit(header.width, header.height, width, height)
-        PngPreviewDecoder.each_row(stream, *fitted).each_slice(2) do |top, bottom|
-          yield encode_line(top, bottom || [])
-        end
+        each_row_pair(file, width, height) { |top, bottom| yield encode_line(top, bottom) }
       end
 
       def terminal_width
@@ -56,17 +47,45 @@ module TerminalImage
         nil
       end
 
-      def encode_line(top, bottom)
-        active_fg = active_bg = :unknown
+      def each_row_pair(file, width, height)
+        file.rewind
+        stream = BoundedPngDatastream.from_io(file)
+        header = stream.header_chunk
+        fitted = PreviewSize.fit(header.width, header.height, width, height)
+        PngPreviewDecoder.each_row(stream, *fitted).each_slice(2) do |top, bottom|
+          yield top, bottom || []
+        end
+      end
+
+      def encode_line(top, bottom, remaining = nil)
         output = +''
-        each_cell(top, bottom) do |fg, bg, glyph|
-          output << color_sequence(38, fg) if fg && fg != active_fg
-          output << (bg ? color_sequence(48, bg) : DEFAULT_BACKGROUND) if bg != active_bg
-          active_fg = fg || active_fg
-          active_bg = bg
-          output << glyph
+        remaining = consume_bytes(remaining, RESET.bytesize) if remaining
+        each_styled_cell(top, bottom) do |foreground, background, glyph|
+          remaining = consume_bytes(remaining, foreground.bytesize + background.bytesize + glyph.bytesize) if remaining
+          output << foreground << background << glyph
         end
         output << RESET
+      end
+
+      def consume_bytes(remaining, bytes)
+        raise ImageTooLarge, "ANSI output exceeds the #{MAX_OUTPUT_BYTES} byte limit" if bytes > remaining
+
+        remaining - bytes
+      end
+
+      def each_styled_cell(top, bottom)
+        active_fg = active_bg = :unknown
+        each_cell(top, bottom) do |fg, bg, glyph|
+          foreground = fg && fg != active_fg ? color_sequence(38, fg) : ''
+          background = bg == active_bg ? '' : background_sequence(bg)
+          yield foreground, background, glyph
+          active_fg = fg || active_fg
+          active_bg = bg
+        end
+      end
+
+      def background_sequence(color)
+        color ? color_sequence(48, color) : DEFAULT_BACKGROUND
       end
 
       def each_cell(top, bottom)

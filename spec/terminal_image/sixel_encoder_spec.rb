@@ -79,6 +79,38 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  context 'with long Sixel headers' do
+    it 'passes a file without header spaces directly to the converter' do
+      Tempfile.create do |file|
+        file.write("\eP#{'0' * (64 * 1024)}q~\e\\")
+        expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+          expect(input).to equal(file)
+          expect(input.pos).to eq(0)
+        end
+
+        described_class.render(file, 'img2sixel', nil)
+      end
+    end
+
+    [0, 1].each do |offset|
+      it "removes only header spaces when q ends #{offset} bytes past a block boundary" do
+        prefix = "\x90 0;\t".b
+        padding = '0' * ((48 * 1024) + offset - prefix.bytesize - 2)
+        raster = " ~\e\\ \xFF".b
+        source = StringIO.new(prefix + padding + ' q' + raster)
+        allow(source).to receive(:read).and_wrap_original do |read, length, *args|
+          expect(length).to be <= 16 * 1024
+          read.call(length, *args)
+        end
+        expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+          expect(input.read).to eq("\x900;\t".b + padding + 'q' + raster)
+        end
+
+        described_class.render(source, 'img2sixel', nil)
+      end
+    end
+  end
+
   context 'with a test converter' do
     around do |example|
       Dir.mktmpdir do |directory|
@@ -402,6 +434,26 @@ RSpec.describe TerminalImage::SixelEncoder do
 
       before do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      end
+
+      {
+        'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
+        'Sixel raster attributes' => "\ePq\"1;1;8000;8000~\e\\",
+        'Sixel painted bounds' => "\ePq\"1;1;1;1!8000~#{'-' * 1333}A\e\\"
+      }.each do |format, data|
+        %i[encode show].each do |method|
+          it "rejects oversized #{format} before fitting or converting via #{method}" do
+            allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+            source = StringIO.new(data.b)
+            source.pos = 3
+            expect(TerminalImage::PreviewSize).not_to receive(:fit)
+            expect(described_class).not_to receive(:with_converter_input)
+
+            expect { TerminalImage.public_send(method, source, **options) }
+              .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
+            expect(source.pos).to eq(3)
+          end
+        end
       end
 
       %w[P5 P6].product([255, 65_535], %i[encode show]).each do |magic, maximum, method|

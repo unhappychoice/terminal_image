@@ -118,7 +118,9 @@ be finite and positive and at most 2,147,483,647 seconds. If the deadline expire
 `Timeout::Error` before rendering.
 
 Each HTTP(S) download has a 10 MiB body limit, including any redirect bodies read along the way.
-Exceeding the limit raises `TerminalImage::ImageTooLarge` before rendering.
+For each chunked HTTP response, a separate 10 MiB limit applies to the combined size of
+chunk-size lines (including extensions) and trailer lines.
+Exceeding either limit raises `TerminalImage::ImageTooLarge` before rendering.
 
 ### Preview dimensions
 
@@ -184,7 +186,13 @@ Supported formats:
 - **JPEG, GIF, and WebP** are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
-- Other formats raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
+
+For other non-PNG inputs, version `1.1.0` checks the image dimensions, then lets ImageMagick
+detect the format and attempt conversion. Formats such as BMP may work depending on your ImageMagick installation.
+
+The unreleased version from [Git](#install-from-git) accepts only PNG, JPEG, GIF, and WebP for ANSI output.
+If you upgrade from `1.1.0`, other formats raise `TerminalImage::UnsupportedFormat` before conversion,
+even if ImageMagick can read them.
 
 With the unreleased version from [Git](#install-from-git), ImageMagick conversion has these safeguards:
 

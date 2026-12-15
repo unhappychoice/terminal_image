@@ -579,6 +579,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         end.to output("#{encoding}\n").to_stdout
       end
 
+      it 'streams rows larger than the retained output limit' do
+        stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', 1)
+        image = ChunkyPNG::Image.new(2, 3, ChunkyPNG::Color::TRANSPARENT)
+
+        expect { TerminalImage.show(StringIO.new(image.to_blob)) }.to output("\e[49m  \e[0m\n" * 2).to_stdout
+      end
+
       it 'prints one newline when no rows are yielded' do
         allow(ansi_encoder).to receive(:each_row)
 

@@ -26,6 +26,8 @@ jobs:
         run: bundle exec rubocop lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec
       - name: Lint and check formatting for RSpec specs
         run: bundle exec rubocop --only Lint,Layout spec
+      - name: Lint the setup script
+        run: shellcheck bin/setup
       - name: Run actionlint
         env:
           ACTIONLINT_VERSION: 1.7.12
