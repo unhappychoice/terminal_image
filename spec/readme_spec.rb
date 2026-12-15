@@ -19,6 +19,16 @@ RSpec.describe 'README release guidance' do
     expect(download_limits).to include('10 MiB', 'download_timeout:', 'redirect bodies')
   end
 
+  it 'distinguishes ANSI format detection in 1.1.0 from the unreleased format restriction' do
+    paragraphs = readme.split("\n\n")
+    released = paragraphs.find { |paragraph| paragraph.include?('detect the format') }
+    unreleased = paragraphs.find { |paragraph| paragraph.include?('accepts only PNG') }
+
+    expect(released).to include('`1.1.0`', 'image dimensions', 'ImageMagick', 'attempt conversion')
+    expect(unreleased).to match(git_link)
+    expect(unreleased).to include('PNG, JPEG, GIF, and WebP', 'ANSI output', '`TerminalImage::UnsupportedFormat`')
+  end
+
   it 'labels the ANSI encoded output limit as unreleased' do
     ansi_limits = readme.split("\n\n").find { |paragraph| paragraph.include?('PNG decoding for ANSI') }
     expect(ansi_limits).to start_with('With the unreleased version from [Git](#install-from-git)')
