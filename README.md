@@ -176,7 +176,7 @@ When using ANSI, `encode` and `encode_url` raise `TerminalImage::ImageTooLarge` 
 string would exceed 10 MiB, including escape sequences and newlines.
 ANSI `show` streams non-interlaced PNGs, so malformed image data can raise after some rows have been written.
 
-Supported formats:
+Both versions support these formats for ANSI output:
 
 - **PNG** is decoded in Ruby without external tools. Version `1.1.0` decodes the image with
   [chunky_png](https://github.com/wvanbergen/chunky_png). The current source decodes PNG scanlines
@@ -184,7 +184,14 @@ Supported formats:
 - **JPEG, GIF, and WebP** are converted to PNG with the [ImageMagick](https://imagemagick.org/) CLI
   (`magick`, or `convert` for ImageMagick 6) when it is installed. Only the first frame of an animated image is shown.
   Without ImageMagick they raise `TerminalImage::UnsupportedFormat`, a subclass of `TerminalImage::UnsupportedTerminal`.
-- Other formats raise `TerminalImage::UnsupportedFormat` in the ANSI fallback.
+
+For non-PNG images, version `1.1.0` checks the image dimensions, then lets ImageMagick
+detect the format and attempt conversion. Additional formats such as BMP may work,
+but conversion depends on the local ImageMagick installation.
+
+The unreleased version from [Git](#install-from-git) accepts only PNG, JPEG, GIF, and WebP
+for ANSI output. If you upgrade from `1.1.0`, other formats raise
+`TerminalImage::UnsupportedFormat` even if ImageMagick could previously convert them.
 
 With the unreleased version from [Git](#install-from-git), ImageMagick conversion has these safeguards:
 
