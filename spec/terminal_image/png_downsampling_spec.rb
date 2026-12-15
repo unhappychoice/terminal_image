@@ -242,10 +242,35 @@ RSpec.describe 'ANSI PNG downsampling' do
     expect(rows).to be_empty
   end
 
-  %i[in_memory spilled creation_failure first_write_failure migration_failure append_failure].each do |storage|
+  it 'writes spilled narrow Up rows in bounded batches and flushes the final rows before replay' do
+    stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
+    replay = TerminalImage.const_get(:PngUpReplay).new(9)
+    sizes = []
+    allow(Tempfile).to receive(:new).and_wrap_original do |create, **options|
+      create.call(**options).tap do |file|
+        allow(file).to receive(:write).and_wrap_original do |write, bytes|
+          sizes << bytes.bytesize
+          write.call(bytes)
+        end
+      end
+    end
+
+    data = (0...5000).map { |index| [2, index].pack('CQ>') }.join
+    0.step(data.bytesize - 1, 9) { |offset| replay.retain(data, offset) }
+    rows = ''.b
+    replay.each_row(5000) { |buffer, offset, _| rows << buffer.byteslice(offset, 9) }
+
+    expect(sizes).to eq([16_380, 16_380, 12_240])
+    expect(rows).to eq(data)
+  ensure
+    replay&.clear
+  end
+
+  %i[in_memory spilled creation_failure first_write_failure migration_failure append_failure
+     batch_failure flush_failure].each do |storage|
     it "matches full decode when Average and Paeth follow Up runs with #{storage} replay storage" do
-      # Each 40,005-byte row spans several inflate blocks.
-      source = image.resample_nearest_neighbor(10_001, image.height)
+      batched = %i[batch_failure flush_failure].include?(storage)
+      source = batched ? image : image.resample_nearest_neighbor(10_001, image.height)
       mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
       stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
       data = Zlib.inflate(stream.data_chunks.map(&:content).join)
@@ -259,7 +284,8 @@ RSpec.describe 'ANSI PNG downsampling' do
       end
       stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
-      byte_limit = storage == :first_write_failure ? 0 : 60_000
+      stub_const('TerminalImage::PngUpReplay::WRITE_SIZE', 2 * line_size) if batched
+      byte_limit = batched || storage == :first_write_failure ? 0 : 60_000
       stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', byte_limit) unless storage == :in_memory
       case storage
       when :spilled
@@ -273,15 +299,20 @@ RSpec.describe 'ANSI PNG downsampling' do
         end
       when :creation_failure
         expect(Tempfile).to receive(:new).once.and_raise(Errno::EACCES)
-      when :first_write_failure, :migration_failure, :append_failure
-        failing_write = storage == :append_failure ? 3 : 1
-        expect(Tempfile).to receive(:new).once.and_wrap_original do |create, **options|
+      when :first_write_failure, :migration_failure, :append_failure, :batch_failure, :flush_failure
+        failing_write = { append_failure: 3, flush_failure: 2 }.fetch(storage, 1)
+        files = storage == :flush_failure ? 3 : 1
+        failed = false
+        expect(Tempfile).to receive(:new).exactly(files).times.and_wrap_original do |create, **options|
+          next create.call(**options) if failed
+
           create.call(**options).tap do |file|
             writes = 0
             expect(file).to receive(:write).exactly(failing_write).times.and_wrap_original do |write, bytes|
               writes += 1
               next write.call(bytes) if writes < failing_write
 
+              failed = true
               write.call(bytes.byteslice(0, 5))
               raise Errno::ENOSPC
             end
