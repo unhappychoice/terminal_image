@@ -103,10 +103,12 @@ module TerminalImage
       end
 
       def source_dimensions(file)
-        check_png_raster(file)
-        check_gif_canvas(file)
+        check_png_or_gif_raster(file)
+
+        file.rewind
         return SixelInputSize.sixel_dimensions(file) unless %i[jpeg bmp].include?(FastImage.type(file))
 
+        file.rewind
         image = FastImage.new(file)
         dimensions = validate_dimensions(image.size)
 
@@ -115,6 +117,7 @@ module TerminalImage
       end
 
       def preview_dimensions(file)
+        file.rewind
         validate_dimensions(FastImage.size(file) || SixelInputSize.tga_dimensions(file))
       end
 
@@ -125,21 +128,14 @@ module TerminalImage
         raise UnsupportedFormat, 'Could not determine image dimensions'
       end
 
-      def check_png_raster(file)
+      def check_png_or_gif_raster(file)
         file.rewind
-        header = file.read(24)&.b
-        return unless header&.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
-        return unless header.byteslice(12, 4) == 'IHDR'
-
-        RasterLimit.check(*header.unpack('NN', offset: 16))
-      end
-
-      def check_gif_canvas(file)
-        file.rewind
-        header = file.read(10)&.b
-        return unless header&.bytesize == 10 && header.start_with?('GIF87a', 'GIF89a')
-
-        RasterLimit.check(*header.unpack('v2', offset: 6))
+        header = file.read(24).to_s.b
+        if header.bytesize >= 10 && header.start_with?('GIF87a', 'GIF89a')
+          RasterLimit.check(*header.unpack('v2', offset: 6))
+        elsif header.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
+          RasterLimit.check(*header.unpack('NN', offset: 16)) if header.byteslice(12, 4) == 'IHDR'
+        end
       end
 
       def with_converter_input(file, header, &)
