@@ -72,7 +72,7 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         with_conversion_deadline do
-          header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC)
+          header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::NORMALIZABLE_MAGIC)
           source = check_raster(file, header)
           dimensions = yield(source || preview_dimensions(file)) if block_given?
           command = converter_command(executable, dimensions)
@@ -143,7 +143,7 @@ module TerminalImage
       end
 
       def with_converter_input(file, header, &)
-        return normalize_pnm(file, header, &) if header&.raster_position && header.maximum > 255
+        return normalize_pnm(file, header, &) if header&.normalize?
 
         header_size = file.pos if !header && SixelInputSize.sixel_header(file) == :spaced
         file.rewind
@@ -190,11 +190,29 @@ module TerminalImage
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        channels = header.magic == 'P5' ? 1 : 3
         buffer.binmode
-        buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
-        write_pnm_samples(file, buffer, width * height * channels, header)
+        if header.magic == 'P1'
+          buffer.write("P5\n#{width} #{height}\n255\n")
+          write_pbm_pixels(file, buffer, width * height)
+        else
+          buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
+          write_pnm_samples(file, buffer, width * height * (header.magic == 'P5' ? 1 : 3), header)
+        end
         buffer.rewind
+      end
+
+      def write_pbm_pixels(file, buffer, remaining)
+        while remaining.positive?
+          pixels = file.read(16 * 1024)
+          raise ConversionError, 'Truncated ASCII PBM raster' if !pixels || pixels.empty?
+
+          pixels.delete!(" \t\r\n\v\f")
+          pixels = pixels.byteslice(0, remaining)
+          raise ConversionError, 'Invalid ASCII PBM pixel' if pixels.match?(/[^01]/n)
+
+          buffer.write(pixels.tr('01', "\xff\x00".b))
+          remaining -= pixels.bytesize
+        end
       end
 
       def write_pnm_samples(file, buffer, remaining, header)
@@ -342,10 +360,12 @@ module TerminalImage
     end
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic)
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic) do
+        def normalize? = raster_position && (magic == 'P1' || maximum > 255)
+      end
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
-      BINARY_SAMPLE_MAGIC = /P([56])[ \t\r\n\v\f]/
+      NORMALIZABLE_MAGIC = /P([156])[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
@@ -370,12 +390,11 @@ module TerminalImage
         format = @buffer[1]
         dimensions = Array.new(2) { number }
         return unless dimensions.all?
-        return Metadata.new(dimensions) if %w[1 4].include?(format)
 
-        maximum = number
+        maximum = %w[1 4].include?(format) ? 1 : number
         return unless (1..65_535).cover?(maximum)
 
-        offset = raster_position if %w[5 6].include?(format)
+        offset = raster_position if %w[1 5 6].include?(format)
         Metadata.new(dimensions, maximum, offset, "P#{format}")
       end
 
