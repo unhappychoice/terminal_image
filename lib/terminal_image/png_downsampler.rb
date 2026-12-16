@@ -12,22 +12,32 @@ module TerminalImage
       @header = stream.header_chunk
       @width = width
       @height = height
+      @interlaced = @header.interlace != ChunkyPNG::INTERLACING_NONE
       @unscaled = width == @header.width && height == @header.height
       @pixel_size = ChunkyPNG::Color.pixel_bytesize(@header.color, @header.depth)
       @keyed_decoder = PngTransparencyKey16.read(stream)
-      return if @unscaled && @header.interlace == ChunkyPNG::INTERLACING_NONE
+      return if @unscaled && !@interlaced
 
       @pixel_decoder = PngPixelDecoder.new(stream, @pixel_size) unless @keyed_decoder
     end
 
     def decode
-      pixels = @header.interlace == ChunkyPNG::INTERLACING_NONE ? each_row.flat_map(&:itself) : decode_adam7
+      pixels = @interlaced ? decode_adam7 : enum_for(:stream_rows).flat_map(&:itself)
       ChunkyPNG::Canvas.new(@width, @height, pixels)
     end
 
     def each_row(&emit)
       return enum_for(__method__) unless emit
 
+      return stream_rows(&emit) unless @interlaced
+
+      image = decode
+      image.height.times { |y| emit.call(image.row(y)) }
+    end
+
+    private
+
+    def stream_rows(&emit)
       columns = steps(@header.width, @width) unless @unscaled
       PngRowSampler.new(@stream, @height, @pixel_size, columns).each_row do |buffer, offset, line_size|
         @pixel_decoder ||= PngPixelDecoder.new(@stream, @pixel_size) unless @keyed_decoder
@@ -35,8 +45,6 @@ module TerminalImage
         emit.call(row)
       end
     end
-
-    private
 
     def decode_adam7
       @columns = steps(@header.width, @width) unless @unscaled

@@ -174,7 +174,20 @@ RSpec.describe 'PNG preview decoding' do
     data = [red, transparent, blue].map { |pixel| "\x00".b + [pixel].pack('N') }.join
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
+    bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(stream.to_blob))
+    expect(TerminalImage::PngDownsampler.new(bounded_stream, 3, 1).each_row.to_a).to eq([source.pixels])
     expect_reference_output(stream.to_blob, width: 2, height: 1)
+  end
+
+  [[15, 11], [7, 5]].each do |width, height|
+    it "enumerates the same Adam7 rows as canvas decoding at #{width} × #{height}" do
+      blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
+      stream_class = TerminalImage.const_get(:BoundedPngDatastream)
+      sampler = TerminalImage::PngDownsampler.new(stream_class.from_io(StringIO.new(blob)), width, height)
+      canvas = TerminalImage::PngDownsampler.new(stream_class.from_io(StringIO.new(blob)), width, height).decode
+
+      expect(sampler.each_row.to_a).to eq(canvas.pixels.each_slice(width).to_a)
+    end
   end
 
   it 'samples a tall, narrow Adam7 raster without building vertical steps' do

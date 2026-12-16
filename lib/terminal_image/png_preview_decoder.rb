@@ -7,13 +7,7 @@ module TerminalImage
     def self.each_row(stream, width, height, &block)
       return enum_for(__method__, stream, width, height) unless block
 
-      decoder = downsampler(stream, width, height)
-      if stream.header_chunk.interlace == ChunkyPNG::INTERLACING_NONE
-        decoder.each_row(&block)
-      else
-        image = decoder.decode
-        image.height.times { |y| yield image.row(y) }
-      end
+      downsampler(stream, width, height).each_row(&block)
     end
 
     def self.decode(stream, width, height)
