@@ -47,7 +47,6 @@ module TerminalImage
     end
 
     def decode_adam7
-      @columns = steps(@header.width, @width) unless @unscaled
       pixels = Array.new(@width * @height)
       decode_line = nil
       @stream.each_scanline do |pass, source, source_offset, line_size, y|
@@ -63,11 +62,9 @@ module TerminalImage
       offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
       return decode_full_pass(pixels, offsets, line_size) if @unscaled
 
-      columns = pass_samples(@columns, *offsets.first(2))
-      return PngScanline.method(:validate_filter) if columns.empty?
-
       rows = PngPassRows.new(@header.height, @height, offsets.last(2))
-      rows.pass_row ? decode_pass(pixels, columns.transpose, rows, line_size) : PngScanline.method(:validate_filter)
+      columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.pass_row
+      columns ? decode_pass(pixels, columns, rows, line_size) : PngScanline.method(:validate_filter)
     end
 
     def decode_full_pass(pixels, offsets, line_size)
@@ -115,11 +112,6 @@ module TerminalImage
 
       @pixel_decoder.decode_sample(buffer, offset, columns)
     end
-
-    def pass_samples(samples, shift, offset)
-      mask = (1 << shift) - 1
-      samples.filter_map.with_index { |source, target| [source >> shift, target] if (source & mask) == offset }
-    end
   end
 
   class PngRowSampler
@@ -159,6 +151,32 @@ module TerminalImage
       (((2 * target) + 1) * @source_height) / (2 * @height)
     end
   end
+
+  module PngPassColumns
+    def self.samples(width, target_width, (shift, offset))
+      stride = 1 << shift
+      return collect_samples(width, target_width, shift, offset) unless width == target_width * stride
+
+      # Pixel centers coincide with every column of the pass at this offset.
+      [0...target_width, 0...target_width] if offset == stride / 2
+    end
+
+    def self.collect_samples(width, target_width, shift, offset)
+      mask = (1 << shift) - 1
+      sources = []
+      targets = []
+      target_width.times do |target|
+        source = (((2 * target) + 1) * width) / (2 * target_width)
+        next unless (source & mask) == offset
+
+        sources << (source >> shift)
+        targets << target
+      end
+      [sources, targets] unless sources.empty?
+    end
+    private_class_method :collect_samples
+  end
+  private_constant :PngPassColumns
 
   class PngPassRows
     attr_reader :target, :pass_row
