@@ -313,15 +313,21 @@ RSpec.describe 'PNG preview decoding' do
     expect(rows).to be_empty
   end
 
-  it 'writes spilled narrow Up rows in bounded batches and flushes the final rows before replay' do
+  it 'writes and replays spilled narrow Up rows in bounded batches including the final partial batch' do
     stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
     replay = TerminalImage.const_get(:PngUpReplay).new(9)
-    sizes = []
+    writes = []
+    reads = []
+    batch = nil
     allow(Tempfile).to receive(:new).and_wrap_original do |create, **options|
       create.call(**options).tap do |file|
         allow(file).to receive(:write).and_wrap_original do |write, bytes|
-          sizes << bytes.bytesize
+          writes << bytes.bytesize
           write.call(bytes)
+        end
+        allow(file).to receive(:read).and_wrap_original do |read, size|
+          reads << size
+          batch = read.call(size)
         end
       end
     end
@@ -329,9 +335,13 @@ RSpec.describe 'PNG preview decoding' do
     data = (0...5000).map { |index| [2, index].pack('CQ>') }.join
     0.step(data.bytesize - 1, 9) { |offset| replay.retain(data, offset) }
     rows = ''.b
-    replay.each_row(5000) { |buffer, offset, _| rows << buffer.byteslice(offset, 9) }
+    replay.each_row(5000) do |buffer, offset, _|
+      expect(buffer).to equal(batch)
+      rows << buffer.byteslice(offset, 9)
+    end
 
-    expect(sizes).to eq([16_380, 16_380, 12_240])
+    expect(writes).to eq([16_380, 16_380, 12_240])
+    expect(reads).to eq(writes)
     expect(rows).to eq(data)
   ensure
     replay&.clear
@@ -355,7 +365,7 @@ RSpec.describe 'PNG preview decoding' do
       end
       stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
-      stub_const('TerminalImage::PngUpReplay::WRITE_SIZE', 2 * line_size) if batched
+      stub_const('TerminalImage::PngUpReplay::BATCH_SIZE', 2 * line_size) if batched
       byte_limit = batched || storage == :first_write_failure ? 0 : 60_000
       stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', byte_limit) unless storage == :in_memory
       case storage

@@ -393,8 +393,8 @@ module TerminalImage
 
   class PngUpReplay
     BYTE_LIMIT = 1024 * 1024
-    WRITE_SIZE = 16 * 1024
-    private_constant :BYTE_LIMIT, :WRITE_SIZE
+    BATCH_SIZE = 16 * 1024
+    private_constant :BYTE_LIMIT, :BATCH_SIZE
 
     def initialize(line_size)
       @line_size = line_size
@@ -443,8 +443,8 @@ module TerminalImage
     private
 
     def append(source, offset)
-      return @file.write(source.byteslice(offset, @line_size)) if @line_size >= WRITE_SIZE
-      return false if @pending.bytesize + @line_size > WRITE_SIZE && !flush_pending
+      return @file.write(source.byteslice(offset, @line_size)) if @line_size >= BATCH_SIZE
+      return false if @pending.bytesize + @line_size > BATCH_SIZE && !flush_pending
 
       @pending.bytesplice(@pending.bytesize, 0, source, offset, @line_size)
     end
@@ -459,14 +459,23 @@ module TerminalImage
       false
     end
 
-    def each_spilled_row(first_row)
+    def each_spilled_row(first_row, &)
       flush_pending unless @write_failed
       # Ignore any partial write and replay the entire failed batch from memory.
       pending_rows = @pending.bytesize / @line_size
       written = @count - pending_rows
-      @file.rewind
-      written.times { |index| yield @file.read(@line_size), 0, first_row + index }
+      each_written_row(first_row, written, &)
       pending_rows.times { |index| yield @pending, index * @line_size, first_row + written + index }
+    end
+
+    def each_written_row(first_row, written)
+      @file.rewind
+      batch_rows = [BATCH_SIZE / @line_size, 1].max
+      0.step(written - 1, batch_rows) do |start|
+        rows = [batch_rows, written - start].min
+        buffer = @file.read(rows * @line_size)
+        rows.times { |index| yield buffer, index * @line_size, first_row + start + index }
+      end
     end
 
     def fits?(source)
