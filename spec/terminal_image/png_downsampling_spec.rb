@@ -190,6 +190,33 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'represents aligned Adam7 columns as ranges and skips the opposite offset' do
+    columns = TerminalImage.const_get(:PngPassColumns)
+
+    expect(columns.samples(4096, 2048, [1, 1])).to eq([0...2048, 0...2048])
+    expect(columns.samples(4096, 2048, [1, 0])).to be_nil
+  end
+
+  {
+    packed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2 },
+    RGBA: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA }
+  }.each do |format, options|
+    it "samples wide Adam7 #{format} rows with aligned and irregular column spacing" do
+      source = ChunkyPNG::Image.new(4096, 9, Array.new(4096 * 9) do |index|
+        colors[(index ^ (index / 7) ^ (index / 4096)) % colors.size]
+      end)
+      blob = source.to_blob(**options, interlace: true, filtering: ChunkyPNG::FILTER_UP)
+
+      [2048, 1731].each do |width|
+        stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+        decoder = TerminalImage::PngDownsampler.new(stream, width, 5)
+        expect(decoder).not_to receive(:steps)
+
+        expect(decoder.decode.pixels).to eq(source.resample_nearest_neighbor(width, 5).pixels)
+      end
+    end
+  end
+
   it 'samples a tall, narrow Adam7 raster without building vertical steps' do
     source = ChunkyPNG::Image.new(5, 4_097, Array.new(5 * 4_097) do |index|
       y, x = index.divmod(5)
@@ -200,7 +227,7 @@ RSpec.describe 'PNG preview decoding' do
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
     expected = source.resample_nearest_neighbor(2, 2_048)
     decoder = TerminalImage::PngDownsampler.new(stream, 2, 2_048)
-    expect(decoder).to receive(:steps).with(5, 2).once.and_call_original
+    expect(decoder).not_to receive(:steps)
 
     expect(decoder.decode.pixels).to eq(expected.pixels)
   end
