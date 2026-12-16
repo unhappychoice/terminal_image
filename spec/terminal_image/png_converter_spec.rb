@@ -277,6 +277,21 @@ RSpec.describe TerminalImage::PngConverter do
       expect(File).not_to exist(File.read(verified_home))
     end
 
+    it 'preserves the conversion timeout when ImageMagick exits before it can be killed' do
+      executable = write_converter(@converter_directory, "puts 'Version: ImageMagick'")
+      allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true)
+      stdout = StringIO.new
+      allow(stdout).to receive(:read).and_raise(Timeout::Error)
+      waiter = double('converter waiter', alive?: true, pid: 1234)
+      allow(Open3).to receive(:popen2).and_call_original
+      allow(Open3).to receive(:popen2).with(kind_of(Hash), executable, '-limit', any_args)
+                                      .and_yield(StringIO.new, stdout, waiter)
+      expect(Process).to receive(:kill).with('KILL', waiter.pid).and_raise(Errno::ESRCH)
+
+      expect { TerminalImage.encode(StringIO.new(gif_bytes), sixel: false) }
+        .to raise_error(TerminalImage::ConversionTimeout, 'magick conversion timed out after 10 seconds')
+    end
+
     it 'raises without sending image bytes when every candidate fails policy verification' do
       markers = %w[magick convert].map do |name|
         write_policy_converter(name, probe: "puts 'Path: [built-in]'", conversion: 'exit 1')
