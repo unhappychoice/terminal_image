@@ -67,6 +67,16 @@ RSpec.describe 'PNG preview decoding' do
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid PNG preview dimensions: 1x0')
   end
 
+  it 'samples RGB pixels at a nonzero row offset without slicing the source string' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+    decoder = TerminalImage.const_get(:PngPixelDecoder).new(stream, 3)
+    buffer = "prefix\x00\xff\x00\x00\x00\xff\x00\x00\x00\xff".b
+    expect(buffer).not_to receive(:byteslice)
+
+    expected = [ChunkyPNG::Color.rgb(255, 0, 0), ChunkyPNG::Color.rgb(0, 0, 255)]
+    expect(decoder.decode_sample(buffer, 6, [0, 2])).to eq(expected)
+  end
+
   [false, true].each do |interlace|
     it "preserves ANSI and Kitty previews (interlace: #{interlace})" do
       options = { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA }
