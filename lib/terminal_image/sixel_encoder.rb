@@ -72,7 +72,7 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         with_conversion_deadline do
-          header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC)
+          header = source_header(file, sized: block_given?)
           source = check_raster(file, header)
           dimensions = yield(source || preview_dimensions(file)) if block_given?
           command = converter_command(executable, dimensions)
@@ -105,7 +105,7 @@ module TerminalImage
       def source_dimensions(file)
         check_png_raster(file)
         check_gif_canvas(file)
-        return SixelInputSize.sixel_dimensions(file) unless %i[jpeg bmp].include?(FastImage.type(file))
+        return unless %i[jpeg bmp].include?(FastImage.type(file))
 
         image = FastImage.new(file)
         dimensions = validate_dimensions(image.size)
@@ -141,11 +141,23 @@ module TerminalImage
 
         RasterLimit.check(*header.unpack('v2', offset: 6))
       end
+    end
+
+    module InputPreparation
+      private
+
+      def source_header(file, sized:)
+        magic = sized ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC
+        PNMHeader.read(file, magic) || SixelInputSize.read(file)
+      end
 
       def with_converter_input(file, header, &)
-        return normalize_pnm(file, header, &) if header&.raster_position && header.maximum > 255
-
-        header_size = file.pos if !header && SixelInputSize.sixel_header(file) == :spaced
+        case header
+        when PNMHeader::Metadata
+          return normalize_pnm(file, header, &) if header.raster_position && header.maximum > 255
+        when SixelInputSize::Metadata
+          header_size = header.header_size if header.spaced
+        end
         file.rewind
         with_file_input(file, header_size, &)
       end
@@ -175,10 +187,6 @@ module TerminalImage
           buffer.write(chunk)
         end
       end
-    end
-
-    module PNMNormalization
-      private
 
       def normalize_pnm(file, header)
         file.pos = header.raster_position
@@ -215,8 +223,8 @@ module TerminalImage
       end
     end
 
-    private_constant :PNMNormalization
-    extend PNMNormalization
+    private_constant :InputPreparation
+    extend InputPreparation
 
     class Converter
       extend ConversionTempfile

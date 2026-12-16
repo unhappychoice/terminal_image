@@ -3,26 +3,25 @@
 require 'stringio'
 
 RSpec.describe TerminalImage::SixelInputSize do
-  describe '.sixel_header' do
+  describe '.read' do
     { '0' => :plain, ' ' => :spaced }.each do |last, format|
-      it "returns only the format of a long #{format} header" do
+      it "measures the raster and records a long #{format} header" do
         source = StringIO.new("\eP#{'0' * (64 * 1024)}#{last}q~")
 
-        expect(described_class.sixel_header(source)).to eq(format)
-        expect(source.getbyte).to eq('~'.ord)
+        expect(described_class.read(source)).to have_attributes(
+          dimensions: [1, 6], header_size: source.size - 1, spaced: format == :spaced
+        )
       end
     end
 
     it 'ignores spaced parameters followed by a different command' do
-      expect(described_class.sixel_header(StringIO.new("\eP0 p"))).to be_nil
+      expect(described_class.read(StringIO.new("\eP0 p"))).to be_nil
     end
-  end
 
-  describe '.sixel_dimensions' do
     it 'stops reading after the raster terminator' do
       source = StringIO.new("\ePq~\e\\" + (' ' * (1024 * 1024)))
 
-      expect(described_class.sixel_dimensions(source)).to eq([1, 6])
+      expect(described_class.read(source).dimensions).to eq([1, 6])
       expect(source.pos).to be <= 3 + (16 * 1024)
     end
 
@@ -40,7 +39,7 @@ RSpec.describe TerminalImage::SixelInputSize do
         padding = ' ' * ((16 * 1024) - first.bytesize)
         source = StringIO.new("\ePq#{padding}#{first}#{second}")
 
-        expect(described_class.sixel_dimensions(source)).to eq(dimensions)
+        expect(described_class.read(source).dimensions).to eq(dimensions)
         expect(source.pos).to eq(source.size)
       end
     end
@@ -49,20 +48,20 @@ RSpec.describe TerminalImage::SixelInputSize do
       digits = '9' * (64 * 1024)
       source = StringIO.new("\x90q\"#{digits};#{digits};17;11;#{digits}##{digits}!12~\x9c".b)
 
-      expect(described_class.sixel_dimensions(source)).to eq([17, 11])
+      expect(described_class.read(source).dimensions).to eq([17, 11])
     end
 
     it 'bounds significant numeric parameters even when they span several blocks' do
       digits = '9' * (64 * 1024)
       source = StringIO.new("\ePq!#{digits}~\e\\")
 
-      expect(described_class.sixel_dimensions(source)).to eq([(2**63) - 1, 6])
+      expect(described_class.read(source).dimensions).to eq([(2**63) - 1, 6])
     end
 
     it 'discards pending attributes at end of input' do
       source = StringIO.new("\ePq~\"1;1;17;11")
 
-      expect(described_class.sixel_dimensions(source)).to eq([1, 6])
+      expect(described_class.read(source).dimensions).to eq([1, 6])
     end
   end
 end

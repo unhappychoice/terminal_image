@@ -59,34 +59,45 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
-  context 'with long Sixel headers' do
-    it 'passes a file without header spaces directly to the converter' do
-      Tempfile.create do |file|
-        file.write("\eP#{'0' * (64 * 1024)}q~\e\\")
-        expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
-          expect(input).to equal(file)
-          expect(input.pos).to eq(0)
-        end
+  [nil, [1, 1]].each do |bounds|
+    context "with long Sixel headers and bounds #{bounds.inspect}" do
+      let(:backend) { described_class::Backend.new('img2sixel') }
 
-        described_class.render(file, 'img2sixel', nil)
+      before do
+        expect(TerminalImage::SixelInputSize).to receive(:read_header_parameters).once.and_call_original
       end
-    end
 
-    [0, 1].each do |offset|
-      it "removes only header spaces when q ends #{offset} bytes past a block boundary" do
-        prefix = "\x90 0;\t".b
-        padding = '0' * ((48 * 1024) + offset - prefix.bytesize - 2)
-        raster = " ~\e\\ \xFF".b
-        source = StringIO.new(prefix + padding + ' q' + raster)
-        allow(source).to receive(:read).and_wrap_original do |read, length, *args|
-          expect(length).to be <= 16 * 1024
-          read.call(length, *args)
-        end
-        expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
-          expect(input.read).to eq("\x900;\t".b + padding + 'q' + raster)
-        end
+      it 'passes a file without header spaces directly to the converter' do
+        Tempfile.create do |file|
+          file.write("\eP#{'0' * (64 * 1024)}q~\e\\")
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+            expect(input).to equal(file)
+            expect(input.pos).to eq(0)
+          end
 
-        described_class.render(source, 'img2sixel', nil)
+          backend.encode(file, bounds)
+          expect(file.pos).to eq(file.size)
+        end
+      end
+
+      [0, 1].each do |offset|
+        it "removes only header spaces when q ends #{offset} bytes past a block boundary" do
+          prefix = "\x90 0;\t".b
+          padding = '0' * ((48 * 1024) + offset - prefix.bytesize - 2)
+          raster = " ~\e\\ \xFF".b
+          source = StringIO.new(prefix + padding + ' q' + raster)
+          allow(source).to receive(:read).and_wrap_original do |read, length, *args|
+            expect(length).to be <= 16 * 1024
+            read.call(length, *args)
+          end
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+            expect(input.read).to eq("\x900;\t".b + padding + 'q' + raster)
+          end
+
+          source.pos = 3
+          backend.encode(source, bounds)
+          expect(source.pos).to eq(3)
+        end
       end
     end
   end
