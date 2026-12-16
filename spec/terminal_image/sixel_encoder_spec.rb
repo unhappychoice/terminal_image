@@ -321,6 +321,42 @@ RSpec.describe TerminalImage::SixelEncoder do
     expect(source.pos).to eq(3)
   end
 
+  describe 'P1 normalization' do
+    it 'applies the conversion deadline while skipping raster whitespace' do
+      stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.5)
+      source = StringIO.new("P1\n1 1\n")
+      source.pos = 2
+      allow(source).to receive(:read).with(4096).and_call_original
+      allow(source).to receive(:read).with(16 * 1024) { ' ' * (16 * 1024) }
+      expect(Process).not_to receive(:spawn)
+
+      expect { Timeout.timeout(3) { described_class.render(source, 'img2sixel', nil) } }
+        .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+      expect(source.pos).to eq(2)
+    end
+
+    it 'reads across whitespace blocks and stops at the declared pixel count' do
+      source = StringIO.new("P1\n3 1\n0#{' ' * (32 * 1024)}10 trailing data")
+      expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+        expect(input.read).to eq("P5\n3 1\n255\n\xff\0\xff".b)
+      end
+
+      described_class.render(source, 'img2sixel', nil)
+    end
+
+    { "0 \n" => 'Truncated ASCII PBM raster', '02' => 'Invalid ASCII PBM pixel' }.each do |raster, message|
+      it "rejects a malformed bitmap with #{message}" do
+        source = StringIO.new("P1\n2 1\n#{raster}")
+        source.pos = 2
+        expect(Process).not_to receive(:spawn)
+
+        expect { described_class.render(source, 'img2sixel', nil) }
+          .to raise_error(TerminalImage::ConversionError, message)
+        expect(source.pos).to eq(2)
+      end
+    end
+  end
+
   describe 'P6 previews' do
     before do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
@@ -417,6 +453,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       end
 
       {
+        'ASCII PBM' => "P1\n8000 8000\n",
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
         'Sixel raster attributes' => "\ePq\"1;1;8000;8000~\e\\",
         'Sixel painted bounds' => "\ePq\"1;1;1;1!8000~#{'-' * 1333}A\e\\"
@@ -452,6 +489,25 @@ RSpec.describe TerminalImage::SixelEncoder do
           expect { TerminalImage.public_send(method, source, **options) }
             .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
           expect(source.pos).to eq(3)
+        end
+      end
+
+      { 'white' => '0' * 32, 'white and black' => ('0' * 16) + ('1' * 16) }.each do |colors, row|
+        it "encodes and shows #{colors} P1 pixels regardless of whitespace" do
+          binary = "P4\n32 12\n".b + ([row].pack('B*') * 12)
+          expected = TerminalImage.encode(StringIO.new(binary), **options)
+          expect(expected).to match(/#\d+;2;(9\d|100);\1;\1(?:\D|\z)/)
+          expect(expected).to include(';2;0;0;0') if row.include?('1')
+
+          ['', ' ', "\t\r\n\v\f"].each do |separator|
+            raster = (row.chars.join(separator) + "\n") * 12
+            source = StringIO.new("P1\n# bitmap\n32 12\n#{raster}")
+            source.pos = 3
+
+            expect(TerminalImage.encode(source, **options)).to eq(expected)
+            expect { TerminalImage.show(source, **options) }.to output("#{expected}\n").to_stdout
+            expect(source.pos).to eq(3)
+          end
         end
       end
 
