@@ -241,9 +241,11 @@ module TerminalImage
     end
 
     def sample_bytes(buffer, offset, columns)
-      columns.each_with_object("\x00".b) do |x, sample|
-        sample << buffer.byteslice(offset + 1 + (x * @pixel_size), @pixel_size)
+      sample = "\x00".b * (1 + (columns.size * @pixel_size))
+      columns.each_with_index do |x, index|
+        sample.bytesplice(1 + (index * @pixel_size), @pixel_size, buffer, offset + 1 + (x * @pixel_size), @pixel_size)
       end
+      sample
     end
 
     def sample_packed(buffer, offset, bits, columns)
