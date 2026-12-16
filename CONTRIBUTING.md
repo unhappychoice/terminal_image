@@ -22,13 +22,12 @@ Run the same test, lint, and build commands used by CI:
 
 ```sh
 bundle exec rspec
-bundle exec rubocop lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec
-bundle exec rubocop --only Lint,Layout spec
+bundle exec rake lint
 bundle exec rake build
 ```
 
-RuboCop checks lint and formatting for the library, CLI, and Ruby development and packaging files.
-The spec command runs RuboCop's Lint and Layout cops on the RSpec suite.
+The `lint` task runs RuboCop on the library, CLI, and Ruby development and packaging files.
+It also runs RuboCop's Lint and Layout cops on the RSpec suite.
 
 Install [ShellCheck](https://www.shellcheck.net/) and run `shellcheck bin/setup`
 to lint the Bash setup script.
