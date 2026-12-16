@@ -418,6 +418,10 @@ RSpec.describe TerminalImage::SixelEncoder do
 
       {
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
+        'P1' => "P1\n8000 8000\n",
+        'P2' => "P2\n8000 8000\n255\n",
+        'P3' => "P3\n8000 8000\n255\n",
+        'P4' => "P4\n8000 8000\n",
         'Sixel raster attributes' => "\ePq\"1;1;8000;8000~\e\\",
         'Sixel painted bounds' => "\ePq\"1;1;1;1!8000~#{'-' * 1333}A\e\\"
       }.each do |format, data|
@@ -433,6 +437,21 @@ RSpec.describe TerminalImage::SixelEncoder do
               .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
             expect(source.pos).to eq(3)
           end
+        end
+      end
+
+      {
+        'P1' => "0 1\n",
+        'P2' => "1023\n0 1023\n",
+        'P3' => "1023\n0 0 0 1023 1023 1023\n",
+        'P4' => "\x40"
+      }.each do |magic, raster|
+        it "renders an in-limit #{magic} image and restores the input position" do
+          source = StringIO.new("#{magic}\n2 1\n#{raster}".b)
+          source.pos = 3
+
+          expect(TerminalImage.encode(source, **options)).to include('"1;1;2;1')
+          expect(source.pos).to eq(3)
         end
       end
 
