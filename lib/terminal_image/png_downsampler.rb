@@ -294,7 +294,8 @@ module TerminalImage
       @line_size = line_size
       @pixel_size = pixel_size
       @depth = depth
-      @columns = columns
+      # Aligned Adam7 ranges cover the whole pass, so Up rows need full reconstruction.
+      @columns = columns unless columns.is_a?(Range)
     end
 
     def decode(source, source_offset, row, sampled, &)
