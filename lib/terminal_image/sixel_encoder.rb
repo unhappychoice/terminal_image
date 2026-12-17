@@ -72,8 +72,7 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         with_conversion_deadline do
-          header = source_header(file, sized: block_given?)
-          source = check_raster(file, header)
+          source, header = check_raster(file, sized: block_given?)
           dimensions = yield(source || preview_dimensions(file)) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
@@ -96,17 +95,26 @@ module TerminalImage
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def check_raster(file, header)
-        dimensions = header ? header.dimensions : source_dimensions(file)
+      def check_raster(file, sized:)
+        magic = sized ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC
+        header = PNMHeader.read(file, magic)
+        dimensions = header&.dimensions || source_dimensions(file)
+        unless dimensions
+          header = SixelInputSize.read(file)
+          dimensions = header&.dimensions
+        end
         RasterLimit.check(*dimensions) if dimensions
-        dimensions
+        [dimensions, header]
       end
 
       def source_dimensions(file)
-        check_png_raster(file)
-        check_gif_canvas(file)
-        return unless %i[jpeg bmp].include?(FastImage.type(file))
+        dimensions = png_or_gif_dimensions(file)
+        return dimensions if dimensions&.all?(&:positive?)
 
+        fast_image_dimensions(file) if %i[jpeg bmp].include?(FastImage.type(file))
+      end
+
+      def fast_image_dimensions(file)
         image = FastImage.new(file)
         dimensions = validate_dimensions(image.size)
 
@@ -125,31 +133,20 @@ module TerminalImage
         raise UnsupportedFormat, 'Could not determine image dimensions'
       end
 
-      def check_png_raster(file)
+      def png_or_gif_dimensions(file)
         file.rewind
-        header = file.read(24)&.b
-        return unless header&.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
+        header = file.read(24).to_s.b
+        return if header.bytesize < 10
+        return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
+        return unless header.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
         return unless header.byteslice(12, 4) == 'IHDR'
 
-        RasterLimit.check(*header.unpack('NN', offset: 16))
-      end
-
-      def check_gif_canvas(file)
-        file.rewind
-        header = file.read(10)&.b
-        return unless header&.bytesize == 10 && header.start_with?('GIF87a', 'GIF89a')
-
-        RasterLimit.check(*header.unpack('v2', offset: 6))
+        header.unpack('NN', offset: 16)
       end
     end
 
     module InputPreparation
       private
-
-      def source_header(file, sized:)
-        magic = sized ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC
-        PNMHeader.read(file, magic) || SixelInputSize.read(file)
-      end
 
       def with_converter_input(file, header, &)
         case header

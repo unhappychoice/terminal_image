@@ -47,7 +47,6 @@ module TerminalImage
     end
 
     def decode_adam7
-      @columns = steps(@header.width, @width) unless @unscaled
       pixels = Array.new(@width * @height)
       decode_line = nil
       @stream.each_scanline do |pass, source, source_offset, line_size, y|
@@ -63,11 +62,9 @@ module TerminalImage
       offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
       return decode_full_pass(pixels, offsets, line_size) if @unscaled
 
-      columns = pass_samples(@columns, *offsets.first(2))
-      return PngScanline.method(:validate_filter) if columns.empty?
-
       rows = PngPassRows.new(@header.height, @height, offsets.last(2))
-      rows.pass_row ? decode_pass(pixels, columns.transpose, rows, line_size) : PngScanline.method(:validate_filter)
+      columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.pass_row
+      columns ? decode_pass(pixels, columns, rows, line_size) : PngScanline.method(:validate_filter)
     end
 
     def decode_full_pass(pixels, offsets, line_size)
@@ -115,11 +112,6 @@ module TerminalImage
 
       @pixel_decoder.decode_sample(buffer, offset, columns)
     end
-
-    def pass_samples(samples, shift, offset)
-      mask = (1 << shift) - 1
-      samples.filter_map.with_index { |source, target| [source >> shift, target] if (source & mask) == offset }
-    end
   end
 
   class PngRowSampler
@@ -159,6 +151,32 @@ module TerminalImage
       (((2 * target) + 1) * @source_height) / (2 * @height)
     end
   end
+
+  module PngPassColumns
+    def self.samples(width, target_width, (shift, offset))
+      stride = 1 << shift
+      return collect_samples(width, target_width, shift, offset) unless width == target_width * stride
+
+      # Pixel centers coincide with every column of the pass at this offset.
+      [0...target_width, 0...target_width] if offset == stride / 2
+    end
+
+    def self.collect_samples(width, target_width, shift, offset)
+      mask = (1 << shift) - 1
+      sources = []
+      targets = []
+      target_width.times do |target|
+        source = (((2 * target) + 1) * width) / (2 * target_width)
+        next unless (source & mask) == offset
+
+        sources << (source >> shift)
+        targets << target
+      end
+      [sources, targets] unless sources.empty?
+    end
+    private_class_method :collect_samples
+  end
+  private_constant :PngPassColumns
 
   class PngPassRows
     attr_reader :target, :pass_row
@@ -223,9 +241,11 @@ module TerminalImage
     end
 
     def sample_bytes(buffer, offset, columns)
-      columns.each_with_object("\x00".b) do |x, sample|
-        sample << buffer.byteslice(offset + 1 + (x * @pixel_size), @pixel_size)
+      sample = "\x00".b * (1 + (columns.size * @pixel_size))
+      columns.each_with_index do |x, index|
+        sample.bytesplice(1 + (index * @pixel_size), @pixel_size, buffer, offset + 1 + (x * @pixel_size), @pixel_size)
       end
+      sample
     end
 
     def sample_packed(buffer, offset, bits, columns)
@@ -237,13 +257,15 @@ module TerminalImage
     end
 
     def packed_value(buffer, offset, column, bits)
-      source, bit_offset = (column * bits).divmod(8)
-      (buffer.getbyte(offset + source + 1) >> (8 - bits - bit_offset)) & ((1 << bits) - 1)
+      position = column * bits
+      source = offset + 1 + (position >> 3)
+      (buffer.getbyte(source) >> (8 - bits - (position & 7))) & ((1 << bits) - 1)
     end
 
     def write_packed_value(sample, index, bits, value)
-      target, offset = (index * bits).divmod(8)
-      sample.setbyte(target + 1, sample.getbyte(target + 1) | (value << (8 - bits - offset)))
+      position = index * bits
+      target = 1 + (position >> 3)
+      sample.setbyte(target, sample.getbyte(target) | (value << (8 - bits - (position & 7))))
     end
 
     def transparency(stream)
@@ -274,7 +296,8 @@ module TerminalImage
       @line_size = line_size
       @pixel_size = pixel_size
       @depth = depth
-      @columns = columns
+      # Aligned Adam7 ranges cover the whole pass, so Up rows need full reconstruction.
+      @columns = columns unless columns.is_a?(Range)
     end
 
     def decode(source, source_offset, row, sampled, &)
@@ -393,8 +416,8 @@ module TerminalImage
 
   class PngUpReplay
     BYTE_LIMIT = 1024 * 1024
-    WRITE_SIZE = 16 * 1024
-    private_constant :BYTE_LIMIT, :WRITE_SIZE
+    BATCH_SIZE = 16 * 1024
+    private_constant :BYTE_LIMIT, :BATCH_SIZE
 
     def initialize(line_size)
       @line_size = line_size
@@ -443,8 +466,8 @@ module TerminalImage
     private
 
     def append(source, offset)
-      return @file.write(source.byteslice(offset, @line_size)) if @line_size >= WRITE_SIZE
-      return false if @pending.bytesize + @line_size > WRITE_SIZE && !flush_pending
+      return @file.write(source.byteslice(offset, @line_size)) if @line_size >= BATCH_SIZE
+      return false if @pending.bytesize + @line_size > BATCH_SIZE && !flush_pending
 
       @pending.bytesplice(@pending.bytesize, 0, source, offset, @line_size)
     end
@@ -459,14 +482,23 @@ module TerminalImage
       false
     end
 
-    def each_spilled_row(first_row)
+    def each_spilled_row(first_row, &)
       flush_pending unless @write_failed
       # Ignore any partial write and replay the entire failed batch from memory.
       pending_rows = @pending.bytesize / @line_size
       written = @count - pending_rows
-      @file.rewind
-      written.times { |index| yield @file.read(@line_size), 0, first_row + index }
+      each_written_row(first_row, written, &)
       pending_rows.times { |index| yield @pending, index * @line_size, first_row + written + index }
+    end
+
+    def each_written_row(first_row, written)
+      @file.rewind
+      batch_rows = [BATCH_SIZE / @line_size, 1].max
+      0.step(written - 1, batch_rows) do |start|
+        rows = [batch_rows, written - start].min
+        buffer = @file.read(rows * @line_size)
+        rows.times { |index| yield buffer, index * @line_size, first_row + start + index }
+      end
     end
 
     def fits?(source)
@@ -508,7 +540,7 @@ module TerminalImage
     end
 
     def initialize(key, pixel_size)
-      @key = key
+      @key = key.bytes if key.bytesize == pixel_size
       @pixel_size = pixel_size
     end
 
@@ -519,12 +551,24 @@ module TerminalImage
     private
 
     def decode_pixel(buffer, offset)
-      return ChunkyPNG::Color::TRANSPARENT if buffer.byteslice(offset, @pixel_size) == @key
+      return ChunkyPNG::Color::TRANSPARENT if transparent?(buffer, offset)
 
       red = buffer.getbyte(offset)
       return ChunkyPNG::Color.grayscale(red) if @pixel_size == 2
 
       ChunkyPNG::Color.rgb(red, buffer.getbyte(offset + 2), buffer.getbyte(offset + 4))
+    end
+
+    def transparent?(buffer, offset)
+      return false unless @key
+
+      index = 0
+      while index < @pixel_size
+        return false unless buffer.getbyte(offset + index) == @key[index]
+
+        index += 1
+      end
+      true
     end
   end
 

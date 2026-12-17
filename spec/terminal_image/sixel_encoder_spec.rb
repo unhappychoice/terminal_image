@@ -126,6 +126,20 @@ RSpec.describe TerminalImage::SixelEncoder do
       watchdog.kill.join
     end
 
+    it 'preserves the conversion timeout when img2sixel exits before it can be killed' do
+      waiter = double('converter waiter', alive?: true, pid: 1234)
+      allow(Process).to receive(:spawn).and_return(waiter.pid)
+      allow(Process).to receive(:detach).with(waiter.pid).and_return(waiter)
+      allow(waiter).to receive(:value).and_raise(described_class.const_get(:DeadlineExceeded))
+      expect(Process).to receive(:kill).with('KILL', waiter.pid).and_raise(Errno::ESRCH)
+      expect(waiter).to receive(:join)
+
+      File.open('spec/files/sample.png', 'rb') do |file|
+        expect { TerminalImage.encode(file, sixel: true) }
+          .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+      end
+    end
+
     it 'closes a partially written Sixel string when the destination becomes writable after the deadline' do
       File.write(@converter, <<~RUBY)
         #!#{RbConfig.ruby}
