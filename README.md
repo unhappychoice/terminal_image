@@ -64,11 +64,14 @@ gem build terminal_image.gemspec
 gem install ./terminal_image-1.1.0.gem
 ```
 
-Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`. Then pass a local image path or an HTTP(S) URL.
+Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`.
+Pass one or more local image paths or trusted HTTP(S) URLs. Local paths must
+point to regular files. Symlinks to regular files work too.
 
 ```sh
 terminal_image --help
 terminal_image --size 40x12 images/sample.png
+terminal_image --size 40x12 images/*.png
 terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
@@ -82,7 +85,10 @@ bundle exec exe/terminal_image --size 40x12 images/sample.png
 bundle exec exe/terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
-The command writes previews to stdout and reports errors on stderr with a nonzero exit status.
+The command writes previews to stdout in argument order. With multiple inputs,
+it labels each preview and applies `--size` to each image separately. If an
+input fails, the command reports the error on stderr, continues with the
+remaining inputs, and exits with status 1 after the batch.
 
 ### Ruby
 
@@ -138,6 +144,19 @@ and only scale down. ANSI uses two image pixel rows per terminal row and also re
 the detected terminal width. Native graphics use pixel dimensions reported by the terminal.
 If that information is unavailable, a sized preview uses ANSI with the format requirements
 described in [Fallback](#fallback).
+
+## Configuration
+
+Configure TerminalImage through Ruby arguments, CLI options, and environment
+variables. There is no TerminalImage configuration file. The following settings
+apply to the [Git version](#install-from-git).
+
+- Check [renderer selection](docs/usage.md#renderer-selection) to see how terminal
+  variables and `PATH` affect output or use `sixel:` to override automatic selection.
+- Set [preview dimensions](#preview-dimensions) with `size:` in Ruby or `--size` on the command line.
+- Configure a [proxy](docs/usage.md#proxy-settings) for URL downloads with
+  `http_proxy`, `https_proxy`, and `no_proxy`.
+- Change the [download deadline](#download-limits-on-master) with `download_timeout:` in Ruby.
 
 ## Kitty
 
