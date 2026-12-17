@@ -81,7 +81,8 @@ RSpec.describe TerminalImage, 'renderer discovery' do
       expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with(later)
                                                                               .ordered.and_return(true)
 
-      expect(TerminalImage::PngConverter.send(:image_magick_command)).to eq(['convert', later])
+      expect { |block| TerminalImage::PngConverter.send(:image_magick_command, &block) }
+        .to yield_successive_args(['convert', later])
     end
   end
 

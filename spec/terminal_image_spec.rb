@@ -1245,7 +1245,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     context 'with animated GIFs in the ANSI fallback' do
       before do
-        skip 'ImageMagick is not installed' unless TerminalImage::PngConverter.send(:image_magick_command)
+        available = TerminalImage::PngConverter.send(:with_verified_converter) { true }
+        skip 'ImageMagick is not installed' unless available
 
         allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return(nil)
         allow(TerminalImage::Renderer).to receive(:which).and_call_original
