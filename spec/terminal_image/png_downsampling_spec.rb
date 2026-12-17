@@ -499,6 +499,17 @@ RSpec.describe 'PNG preview decoding' do
     grayscale: [ChunkyPNG::COLOR_GRAYSCALE, [0x1200], [0x1201], [18, 18, 18]],
     RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
   }.each do |format, (mode, key, opaque, rgb)|
+    it "decodes full and sampled 16-bit #{format} rows at a nonzero offset without slicing" do
+      decoder = TerminalImage.const_get(:PngTransparencyKey16).new(key.pack('n*'), key.size * 2)
+      buffer = "prefix\x00".b + (key + key + opaque).pack('n*')
+      expect(buffer).not_to receive(:byteslice)
+
+      transparent = ChunkyPNG::Color::TRANSPARENT
+      visible = ChunkyPNG::Color.rgb(*rgb)
+      expect(decoder.decode_row(buffer, 6, 0...3)).to eq([transparent, transparent, visible])
+      expect(decoder.decode_row(buffer, 6, [0, 2])).to eq([transparent, visible])
+    end
+
     it "preserves the full 16-bit #{format} transparency key in an unscaled Adam7 PNG" do
       source = ChunkyPNG::Image.new(2, 1, ChunkyPNG::Color::BLACK)
       stream = source.to_datastream(color_mode: mode, interlace: true)
