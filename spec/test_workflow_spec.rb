@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'rake'
 require 'yaml'
 
 RSpec.describe 'GitHub Actions test workflow' do
@@ -18,12 +19,22 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(lint_job.fetch('steps')).to include(a_hash_including('run' => 'bundle exec rake lint'))
   end
 
-  it 'checks Ruby sources and limits spec checks to Lint and Layout' do
-    rakefile = File.read(File.expand_path('../Rakefile', __dir__))
-    targets = %w[lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec]
+  it 'formats the same Ruby files it lints and limits spec checks to Lint and Layout' do
+    targets = 'lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec'
+    context = Object.new.extend(Rake::DSL)
+    allow(context).to receive(:sh)
 
-    expect(rakefile).to include("bundle exec rubocop #{targets.join(' ')}")
-    expect(rakefile).to include('bundle exec rubocop --only Lint,Layout spec')
+    Rake.with_application do
+      context.instance_eval(File.read(File.expand_path('../Rakefile', __dir__)))
+      Rake::Task[:lint].invoke
+      expect(context).to have_received(:sh).twice
+      expect(context).to have_received(:sh).with("bundle exec rubocop #{targets}")
+      expect(context).to have_received(:sh).with('bundle exec rubocop --only Lint,Layout spec')
+
+      Rake::Task[:format].invoke
+    end
+
+    expect(context).to have_received(:sh).with("bundle exec rubocop --fix-layout #{targets} spec")
   end
 
   it 'lints the Bash setup script with ShellCheck' do
