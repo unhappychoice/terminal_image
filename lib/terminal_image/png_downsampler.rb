@@ -257,13 +257,15 @@ module TerminalImage
     end
 
     def packed_value(buffer, offset, column, bits)
-      source, bit_offset = (column * bits).divmod(8)
-      (buffer.getbyte(offset + source + 1) >> (8 - bits - bit_offset)) & ((1 << bits) - 1)
+      position = column * bits
+      source = offset + 1 + (position >> 3)
+      (buffer.getbyte(source) >> (8 - bits - (position & 7))) & ((1 << bits) - 1)
     end
 
     def write_packed_value(sample, index, bits, value)
-      target, offset = (index * bits).divmod(8)
-      sample.setbyte(target + 1, sample.getbyte(target + 1) | (value << (8 - bits - offset)))
+      position = index * bits
+      target = 1 + (position >> 3)
+      sample.setbyte(target, sample.getbyte(target) | (value << (8 - bits - (position & 7))))
     end
 
     def transparency(stream)
