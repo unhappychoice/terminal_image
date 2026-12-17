@@ -378,6 +378,29 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'leaves a blank line after a failed Sixel preview with partial output' do
+    Dir.mktmpdir do |directory|
+      converter = File.join(directory, 'img2sixel')
+      File.write(converter, <<~'SH')
+        #!/bin/sh
+        if [ -f "$0.started" ]; then
+          printf '\033Pq@\033\\'
+        else
+          : > "$0.started"
+          printf '\033Pq?\033\\'
+          exit 1
+        fi
+      SH
+      File.chmod(0o755, converter)
+      env = { 'TERM_PROGRAM' => nil, 'PATH' => "#{directory}:#{ENV['PATH']}" }
+      stdout, stderr, status = run_command(image, image, image, **env)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("[1] #{image}: img2sixel could not convert the image")
+      expect(stdout).to eq("[1] #{image}\n\ePq?\e\\\n\n[2] #{image}\n\ePq@\e\\\n\n[3] #{image}\n\ePq@\e\\\n")
+    end
+  end
+
   it 'reports an error when Sixel cannot render an image' do
     stdout, stderr, status = run_command(__FILE__, 'TERM_PROGRAM' => nil)
 
