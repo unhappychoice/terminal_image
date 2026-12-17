@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'rake'
 require 'yaml'
 
 RSpec.describe 'GitHub Actions test workflow' do
@@ -11,12 +12,29 @@ RSpec.describe 'GitHub Actions test workflow' do
   let(:coverage_job) { jobs.fetch('coverage') }
   let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
 
-  it 'checks lint and formatting for the library, CLI, and Ruby tooling' do
+  it 'runs the same Ruby lint task as local development' do
     lint_job = jobs.fetch('lint')
-    targets = %w[lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec]
 
     expect(lint_job['if']).to be_nil
-    expect(lint_job.fetch('steps')).to include(a_hash_including('run' => "bundle exec rubocop #{targets.join(' ')}"))
+    expect(lint_job.fetch('steps')).to include(a_hash_including('run' => 'bundle exec rake lint'))
+  end
+
+  it 'formats the same Ruby files it lints and limits spec checks to Lint and Layout' do
+    targets = 'lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec'
+    context = Object.new.extend(Rake::DSL)
+    allow(context).to receive(:sh)
+
+    Rake.with_application do
+      context.instance_eval(File.read(File.expand_path('../Rakefile', __dir__)))
+      Rake::Task[:lint].invoke
+      expect(context).to have_received(:sh).twice
+      expect(context).to have_received(:sh).with("bundle exec rubocop #{targets}")
+      expect(context).to have_received(:sh).with('bundle exec rubocop --only Lint,Layout spec')
+
+      Rake::Task[:format].invoke
+    end
+
+    expect(context).to have_received(:sh).with("bundle exec rubocop --fix-layout #{targets} spec")
   end
 
   it 'lints the Bash setup script with ShellCheck' do
@@ -30,12 +48,6 @@ RSpec.describe 'GitHub Actions test workflow' do
 
     expect(actions).not_to be_empty
     expect(actions).to all(match(/@[0-9a-f]{40}\z/))
-  end
-
-  it 'runs RuboCop lint and formatting checks on the RSpec suite' do
-    steps = jobs.fetch('lint').fetch('steps')
-
-    expect(steps).to include(a_hash_including('run' => 'bundle exec rubocop --only Lint,Layout spec'))
   end
 
   it 'disables Git credential persistence in every test workflow job' do

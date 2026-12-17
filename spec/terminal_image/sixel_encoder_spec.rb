@@ -115,6 +115,20 @@ RSpec.describe TerminalImage::SixelEncoder do
       watchdog.kill.join
     end
 
+    it 'preserves the conversion timeout when img2sixel exits before it can be killed' do
+      waiter = double('converter waiter', alive?: true, pid: 1234)
+      allow(Process).to receive(:spawn).and_return(waiter.pid)
+      allow(Process).to receive(:detach).with(waiter.pid).and_return(waiter)
+      allow(waiter).to receive(:value).and_raise(described_class.const_get(:DeadlineExceeded))
+      expect(Process).to receive(:kill).with('KILL', waiter.pid).and_raise(Errno::ESRCH)
+      expect(waiter).to receive(:join)
+
+      File.open('spec/files/sample.png', 'rb') do |file|
+        expect { TerminalImage.encode(file, sixel: true) }
+          .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+      end
+    end
+
     it 'closes a partially written Sixel string when the destination becomes writable after the deadline' do
       File.write(@converter, <<~RUBY)
         #!#{RbConfig.ruby}
@@ -290,9 +304,19 @@ RSpec.describe TerminalImage::SixelEncoder do
       %i[type new size].each do |probe|
         allow(FastImage).to receive(probe).and_wrap_original do |original, file, *args|
           expect(file.pos).to eq(0)
-          original.call(file, *args)
+          original.call(file, *args).tap { file.read(1) if probe == :type }
         end
       end
+    end
+
+    it 'rewinds for the fallback size probe and restores the position on failure' do
+      file = StringIO.new('invalid image')
+      file.pos = 3
+
+      expect { described_class::Backend.new('img2sixel').encode(file, [4, 4]) }
+        .to raise_error(TerminalImage::UnsupportedFormat)
+      expect(FastImage).to have_received(:size).with(file)
+      expect(file.pos).to eq(3)
     end
 
     {
