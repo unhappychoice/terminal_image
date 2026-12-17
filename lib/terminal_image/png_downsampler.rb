@@ -537,7 +537,7 @@ module TerminalImage
     end
 
     def initialize(key, pixel_size)
-      @key = key
+      @key = key.bytes if key.bytesize == pixel_size
       @pixel_size = pixel_size
     end
 
@@ -548,12 +548,24 @@ module TerminalImage
     private
 
     def decode_pixel(buffer, offset)
-      return ChunkyPNG::Color::TRANSPARENT if buffer.byteslice(offset, @pixel_size) == @key
+      return ChunkyPNG::Color::TRANSPARENT if transparent?(buffer, offset)
 
       red = buffer.getbyte(offset)
       return ChunkyPNG::Color.grayscale(red) if @pixel_size == 2
 
       ChunkyPNG::Color.rgb(red, buffer.getbyte(offset + 2), buffer.getbyte(offset + 4))
+    end
+
+    def transparent?(buffer, offset)
+      return false unless @key
+
+      index = 0
+      while index < @pixel_size
+        return false unless buffer.getbyte(offset + index) == @key[index]
+
+        index += 1
+      end
+      true
     end
   end
 
