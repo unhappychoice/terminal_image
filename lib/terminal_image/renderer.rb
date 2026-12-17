@@ -55,8 +55,11 @@ module TerminalImage
     def kitty_png?(file)
       return false unless direct_kitty?
 
+      position = file.pos if file.respond_to?(:pos) && file.respond_to?(:pos=)
       file.rewind if file.respond_to?(:rewind)
       FastImage.type(file) == :png
+    ensure
+      file.pos = position if position
     end
 
     def direct_kitty?
