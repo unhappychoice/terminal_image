@@ -216,13 +216,20 @@ RSpec.describe 'PNG preview decoding' do
         colors[(index ^ (index / 7) ^ (index / 4096)) % colors.size]
       end)
       blob = source.to_blob(**options, interlace: true, filtering: ChunkyPNG::FILTER_UP)
+      decoded = ChunkyPNG::Image.from_blob(blob)
+
+      expect(TerminalImage.const_get(:PngScanline)).to receive(:new).at_least(:once).and_wrap_original do |build, *args|
+        build.call(*args).tap do |scanline|
+          expect(scanline).not_to receive(:sample_byte_positions) if args.last.is_a?(Range)
+        end
+      end
 
       [2048, 1731].each do |width|
         stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
         decoder = TerminalImage::PngDownsampler.new(stream, width, 5)
         expect(decoder).not_to receive(:steps)
 
-        expect(decoder.decode.pixels).to eq(source.resample_nearest_neighbor(width, 5).pixels)
+        expect(decoder.decode.pixels).to eq(decoded.resample_nearest_neighbor(width, 5).pixels)
       end
     end
   end
