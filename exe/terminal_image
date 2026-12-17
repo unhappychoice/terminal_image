@@ -89,9 +89,29 @@ end
 
 exit(render_preview(arguments.first, size, nil)) if arguments.one?
 
+module BatchOutput
+  # Sixel streams bytes with write_nonblock and may fail before its final puts.
+  def write_nonblock(chunk, ...)
+    written = super
+    @unfinished_line = chunk.getbyte(written - 1) != "\n".ord if written.is_a?(Integer) && written.positive?
+    written
+  end
+
+  def puts(...)
+    @unfinished_line = false
+    super
+  end
+
+  def separate_entries
+    puts if @unfinished_line
+    puts
+  end
+end
+
+$stdout.extend(BatchOutput)
 failures = arguments.each_with_index.count do |source, index|
   label = "[#{index + 1}] #{source_label(source)}"
-  puts unless index.zero?
+  $stdout.separate_entries unless index.zero?
   puts label
   !render_preview(source, size, label)
 end
