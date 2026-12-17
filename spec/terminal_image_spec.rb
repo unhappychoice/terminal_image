@@ -623,6 +623,15 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       include_context 'with direct Kitty'
       it { expect { TerminalImage.show(file) }.to output("#{kitty_encoding}\n").to_stdout }
 
+      it 'preserves the input position when showing non-PNG files with Sixel' do
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
+        File.open('spec/files/sample.jpg', 'rb') do |image|
+          image.pos = 16
+          expect { TerminalImage.show(image) }.to output(/\A\eP/).to_stdout
+          expect(image.pos).to eq(16)
+        end
+      end
+
       it 'prints sixel for an explicit sixel destination' do
         allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
         expected = TerminalImage.encode(file, sixel: true)
@@ -1071,11 +1080,20 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage.encode(file, sixel: false)).to eq(TerminalImage::AnsiEncoder.encode(file))
       end
 
-      it 'keeps Sixel available for non-PNG files' do
-        File.open('spec/files/sample.gif', 'rb') do |gif|
-          expect(TerminalImage::SixelEncoder).to receive(:render).with(gif, sixel_converter,
-                                                                       nil).and_return('sixel output')
-          expect(TerminalImage.encode(gif)).to eq('sixel output')
+      it 'restores the input position when the Kitty probe raises' do
+        file.pos = 16
+        allow(FastImage).to receive(:type).with(file).and_raise(IOError)
+
+        expect { TerminalImage.encode(file) }.to raise_error(IOError)
+        expect(file.pos).to eq(16)
+      end
+
+      it 'preserves the input position when encoding non-PNG files with Sixel' do
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
+        File.open('spec/files/sample.jpg', 'rb') do |image|
+          image.pos = 16
+          expect(TerminalImage.encode(image)).to start_with("\eP")
+          expect(image.pos).to eq(16)
         end
       end
 
