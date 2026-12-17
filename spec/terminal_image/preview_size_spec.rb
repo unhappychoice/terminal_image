@@ -265,6 +265,27 @@ RSpec.describe 'bounded previews' do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
       end
 
+      {
+        'PNG' => { [20, 20] => '12;6', [6, 6] => '6;3' },
+        'GIF' => { [20, 20] => '10;10', [6, 6] => '6;6' }
+      }.each do |format, cases|
+        cases.each do |size, dimensions|
+          it "reuses the #{format} header for encode and show with size #{size.inspect}" do
+            source = format == 'PNG' ? png(12, 6) : StringIO.new(File.binread('spec/files/looping.gif'))
+            source.pos = 3
+            expect(FastImage).not_to receive(:size)
+            expect(FastImage).not_to receive(:type)
+            expect(TerminalImage::SixelInputSize).not_to receive(:sixel_header)
+
+            output = TerminalImage.encode(source, sixel: true, size: size)
+            expect(output).to match(/"1;1;#{dimensions}(?!\d)/)
+            expect(source.pos).to eq(3)
+            expect { TerminalImage.show(source, sixel: true, size: size) }.to output("#{output}\n").to_stdout
+            expect(source.pos).to eq(3)
+          end
+        end
+      end
+
       { [4, 2] => '3;1', [2, 1] => '2;1' }.each do |size, dimensions|
         context "with a JPEG and size #{size.inspect}" do
           let(:source) { StringIO.new(File.binread('spec/files/orientation-6.jpg')) }

@@ -257,13 +257,15 @@ module TerminalImage
     end
 
     def packed_value(buffer, offset, column, bits)
-      source, bit_offset = (column * bits).divmod(8)
-      (buffer.getbyte(offset + source + 1) >> (8 - bits - bit_offset)) & ((1 << bits) - 1)
+      position = column * bits
+      source = offset + 1 + (position >> 3)
+      (buffer.getbyte(source) >> (8 - bits - (position & 7))) & ((1 << bits) - 1)
     end
 
     def write_packed_value(sample, index, bits, value)
-      target, offset = (index * bits).divmod(8)
-      sample.setbyte(target + 1, sample.getbyte(target + 1) | (value << (8 - bits - offset)))
+      position = index * bits
+      target = 1 + (position >> 3)
+      sample.setbyte(target, sample.getbyte(target) | (value << (8 - bits - (position & 7))))
     end
 
     def transparency(stream)
@@ -294,7 +296,8 @@ module TerminalImage
       @line_size = line_size
       @pixel_size = pixel_size
       @depth = depth
-      @columns = columns
+      # Aligned Adam7 ranges cover the whole pass, so Up rows need full reconstruction.
+      @columns = columns unless columns.is_a?(Range)
     end
 
     def decode(source, source_offset, row, sampled, &)
@@ -537,7 +540,7 @@ module TerminalImage
     end
 
     def initialize(key, pixel_size)
-      @key = key
+      @key = key.bytes if key.bytesize == pixel_size
       @pixel_size = pixel_size
     end
 
@@ -548,12 +551,24 @@ module TerminalImage
     private
 
     def decode_pixel(buffer, offset)
-      return ChunkyPNG::Color::TRANSPARENT if buffer.byteslice(offset, @pixel_size) == @key
+      return ChunkyPNG::Color::TRANSPARENT if transparent?(buffer, offset)
 
       red = buffer.getbyte(offset)
       return ChunkyPNG::Color.grayscale(red) if @pixel_size == 2
 
       ChunkyPNG::Color.rgb(red, buffer.getbyte(offset + 2), buffer.getbyte(offset + 4))
+    end
+
+    def transparent?(buffer, offset)
+      return false unless @key
+
+      index = 0
+      while index < @pixel_size
+        return false unless buffer.getbyte(offset + index) == @key[index]
+
+        index += 1
+      end
+      true
     end
   end
 

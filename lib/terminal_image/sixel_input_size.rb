@@ -7,7 +7,10 @@ module TerminalImage
     private_constant :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
 
     def self.sixel_dimensions(file)
-      return unless sixel_header(file)
+      format = sixel_header(file)
+      return unless format
+
+      yield file.pos if format == :spaced && block_given?
 
       buffer = ''.b
       raster = SixelRaster.new

@@ -241,8 +241,8 @@ RSpec.describe 'terminal_image command' do
     ['--size'] => /missing argument/,
     %w[--size 0x12 sample.png] => /positive columns and rows/,
     %w[--size 12x0 sample.png] => /positive columns and rows/,
-    %w[--size 40 sample.png] => /invalid argument/,
-    %w[--size 40x-2 sample.png] => /invalid argument/,
+    %w[--size 40 sample.png] => /invalid argument: --size COLSxROWS/,
+    %w[--size 40x-2 sample.png] => /invalid argument: --size COLSxROWS/,
     ['missing-image.png'] => /Not a regular file/,
     ['hTtPs://example.com/invalid path.png'] => /Invalid image URL/
   }.each do |args, message|
@@ -252,6 +252,19 @@ RSpec.describe 'terminal_image command' do
       expect(status).not_to be_success
       expect(stdout).to be_empty
       expect(stderr).to match(message)
+    end
+  end
+
+  ['--size', '--size='].each do |option|
+    it "omits signed URLs passed as the value of #{option}" do
+      url = 'https://user:private-password@example.com/image.png?token=private-token#private-fragment'
+      args = option == '--size' ? [option, url] : ["#{option}#{url}"]
+      stdout, stderr, status = run_command(*args)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stdout).to be_empty
+      expect(stderr).to include('invalid argument: --size COLSxROWS')
+      expect(stderr).not_to match(/user|private-password|example\.com|token|private-fragment/)
     end
   end
 
@@ -362,6 +375,29 @@ RSpec.describe 'terminal_image command' do
       expect(status.exitstatus).to eq(1)
       expect(stdout).to be_empty
       expect(stderr).to eq("terminal_image: Invalid preview: café\\xFF\\xFE\\x9B\n")
+    end
+  end
+
+  it 'leaves a blank line after a failed Sixel preview with partial output' do
+    Dir.mktmpdir do |directory|
+      converter = File.join(directory, 'img2sixel')
+      File.write(converter, <<~'SH')
+        #!/bin/sh
+        if [ -f "$0.started" ]; then
+          printf '\033Pq@\033\\'
+        else
+          : > "$0.started"
+          printf '\033Pq?\033\\'
+          exit 1
+        fi
+      SH
+      File.chmod(0o755, converter)
+      env = { 'TERM_PROGRAM' => nil, 'PATH' => "#{directory}:#{ENV['PATH']}" }
+      stdout, stderr, status = run_command(image, image, image, **env)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("[1] #{image}: img2sixel could not convert the image")
+      expect(stdout).to eq("[1] #{image}\n\ePq?\e\\\n\n[2] #{image}\n\ePq@\e\\\n\n[3] #{image}\n\ePq@\e\\\n")
     end
   end
 
