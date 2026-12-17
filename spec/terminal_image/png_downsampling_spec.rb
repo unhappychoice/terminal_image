@@ -103,6 +103,22 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   { 'non-interlaced' => false, 'Adam7' => true }.each do |format, interlace|
+    [1, 2, 4].each do |depth|
+      it "samples #{format} #{depth}-bit indexed PNGs across byte boundaries" do
+        pixels = Array.new(19 * 11) do |index|
+          value = (index ^ (index / 5)) % (1 << depth)
+          ChunkyPNG::Color.rgb(value * 17, 0, 255)
+        end
+        source = ChunkyPNG::Image.new(19, 11, pixels)
+        blob = source.to_blob(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: depth, interlace: interlace)
+        stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+
+        expect(stream.header_chunk.depth).to eq(depth)
+        expect(TerminalImage::PngPreviewDecoder.decode(stream, 11, 7).pixels)
+          .to eq(source.resample_nearest_neighbor(11, 7).pixels)
+      end
+    end
+
     it "rejects an oversized #{format} scanline before inflating for ANSI or Kitty" do
       stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: interlace)
       # A full-width RGBA16 row just exceeds the budget with both scratch rows.
