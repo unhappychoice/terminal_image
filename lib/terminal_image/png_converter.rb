@@ -102,18 +102,24 @@ module TerminalImage
       def prepare(file, type:, bounds:)
         decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
         validate_raster(file)
-        unavailable = "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
-        image_magick_command do |command, executable|
-          ImageMagickPolicy.with_verified_policy(policy_probe(executable), required: false) do |env|
-            return convert(file, decoder: decoder, converter: [command, executable], bounds: bounds, env: env)
-          end
-
-          unavailable = ImageMagickPolicy::ERROR_MESSAGE
+        with_verified_converter do |command, executable, env|
+          return convert(file, decoder: decoder, converter: [command, executable], bounds: bounds, env: env)
         end
-        raise UnsupportedFormat, unavailable
+        raise UnsupportedFormat, "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
       end
 
       private
+
+      def with_verified_converter
+        rejected = false
+        image_magick_command do |command, executable|
+          ImageMagickPolicy.with_verified_policy(policy_probe(executable), required: false) do |env|
+            return yield(command, executable, env)
+          end
+          rejected = true
+        end
+        raise UnsupportedFormat, ImageMagickPolicy::ERROR_MESSAGE if rejected
+      end
 
       def supported_format_message
         formats = ['PNG', *DECODERS.values]
@@ -132,13 +138,11 @@ module TerminalImage
         COMMANDS.each do |name|
           Renderer.which(name) do |candidate|
             next false unless validated_image_magick?(candidate)
-            return [name, candidate] unless block_given?
 
             yield(name, candidate)
             false
           end
         end
-        nil
       end
 
       def convert(file, decoder:, converter:, bounds:, env:)
