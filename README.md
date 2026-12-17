@@ -139,6 +139,19 @@ the detected terminal width. Native graphics use pixel dimensions reported by th
 If that information is unavailable, a sized preview uses ANSI with the format requirements
 described in [Fallback](#fallback).
 
+## Configuration
+
+Configure TerminalImage through Ruby arguments, CLI options, and environment
+variables. There is no TerminalImage configuration file. The following settings
+apply to the [Git version](#install-from-git).
+
+- Check [renderer selection](docs/usage.md#renderer-selection) to see how terminal
+  variables and `PATH` affect output or use `sixel:` to override automatic selection.
+- Set [preview dimensions](#preview-dimensions) with `size:` in Ruby or `--size` on the command line.
+- Configure a [proxy](docs/usage.md#proxy-settings) for URL downloads with
+  `http_proxy`, `https_proxy`, and `no_proxy`.
+- Change the [download deadline](#download-limits-on-master) with `download_timeout:` in Ruby.
+
 ## Kitty
 
 Kitty support is unreleased. Use the [Git installation](#install-from-git) to enable it.
