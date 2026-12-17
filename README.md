@@ -64,11 +64,14 @@ gem build terminal_image.gemspec
 gem install ./terminal_image-1.1.0.gem
 ```
 
-Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`. Then pass a local image path or an HTTP(S) URL.
+Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`.
+Pass one or more local image paths or trusted HTTP(S) URLs. Local paths must
+point to regular files. Symlinks to regular files work too.
 
 ```sh
 terminal_image --help
 terminal_image --size 40x12 images/sample.png
+terminal_image --size 40x12 images/*.png
 terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
@@ -82,7 +85,10 @@ bundle exec exe/terminal_image --size 40x12 images/sample.png
 bundle exec exe/terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
-The command writes previews to stdout and reports errors on stderr with a nonzero exit status.
+The command writes previews to stdout in argument order. With multiple inputs,
+it labels each preview and applies `--size` to each image separately. If an
+input fails, the command reports the error on stderr, continues with the
+remaining inputs, and exits with status 1 after the batch.
 
 ### Ruby
 
