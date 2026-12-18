@@ -74,7 +74,9 @@ module TerminalImage
 
       rows = PngPassRows.new(@header.height, @height, offsets.last(2))
       columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.pass_row
-      columns ? decode_pass(pixels, columns, rows, line_size) : PngScanline.method(:validate_filter)
+      return PngScanline.method(:validate_filter) unless columns
+
+      decode_pass(columns.first, rows, line_size, pass_row_writer(pixels, columns, line_size))
     end
 
     def decode_full_pass(pixels, offsets, line_size)
@@ -100,21 +102,29 @@ module TerminalImage
       @pixel_decoder.decode_full_row(buffer, offset, line_size, width)
     end
 
-    def decode_pass(pixels, columns, rows, line_size)
-      @pass_scanline = PngScanline.new(line_size, @pixel_size, @header.depth, columns.first)
+    def decode_pass(source_columns, rows, line_size, write_row)
+      @pass_scanline = PngScanline.new(line_size, @pixel_size, @header.depth, source_columns)
       lambda do |source, source_offset, y|
         next PngScanline.validate_filter(source, source_offset, y) unless rows.pass_row
 
         target = rows.take_target(y)
         final = rows.pass_row.nil?
         @pass_scanline.decode(source, source_offset, y, !target.nil?, final: final) do |data, offset|
-          write_row(pixels, target, data, offset, columns)
+          write_row.call(target, data, offset)
           @pass_scanline = @pass_scanline.close if final
         end
       end
     end
 
-    def write_row(pixels, row, buffer, offset, (source, target))
+    def pass_row_writer(pixels, columns, line_size)
+      if columns.first.is_a?(Range)
+        return ->(target, data, offset) { pixels[target * @width, @width] = full_row(data, offset, line_size, @width) }
+      end
+
+      ->(target, data, offset) { write_sampled_row(pixels, target, data, offset, columns) }
+    end
+
+    def write_sampled_row(pixels, row, buffer, offset, (source, target))
       sample = sample_row_pixels(buffer, offset, source)
       target.each_with_index { |x, index| pixels[(row * @width) + x] = sample[index] }
     end

@@ -256,6 +256,7 @@ RSpec.describe 'PNG preview decoding' do
       [2048, 1731].each do |width|
         stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
         decoder = TerminalImage::PngDownsampler.new(stream, width, 5)
+        expect(decoder).not_to receive(:sample_row_pixels) if width == 2048
         expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
 
         expect(decoder.decode.pixels).to eq(decoded.resample_nearest_neighbor(width, 5).pixels)

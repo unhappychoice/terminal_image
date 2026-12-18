@@ -24,6 +24,14 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         .to eq("#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀\e[0m")
     end
 
+    it 'formats every channel value in foreground and background escapes' do
+      channels = Array.new(256) { |value| [value, 255 - value, (value + 128) % 256] }
+      row = channels.map { |rgb| ChunkyPNG::Color.rgb(*rgb) }
+      cells = channels.zip(channels.reverse).map { |upper, lower| "#{fg(*upper)}#{bg(*lower)}▀" }
+
+      expect(described_class.encode(png([row, row.reverse]), width: 256)).to eq("#{cells.join}\e[0m")
+    end
+
     it 'sets each color once in an 80-column solid white row' do
       white = ChunkyPNG::Color.rgb(255, 255, 255)
       rows = [Array.new(80, white), Array.new(80, white)]
@@ -75,6 +83,14 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
       expect(described_class.encode(png([[red], [red], [blue], [blue]]), width: 80))
         .to eq(expected)
+    end
+
+    it 'counts both changed color escapes against the byte limit' do
+      expected = "#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀#{fg(0, 0, 255)}#{bg(255, 0, 0)}▀\e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+
+      expect { described_class.encode(png([[red, blue], [blue, red]]), width: 80) }
+        .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
     end
 
     it 'stops at the first cell that cannot fit with the row reset' do
