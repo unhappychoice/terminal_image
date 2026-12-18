@@ -15,6 +15,8 @@ module TerminalImage
     UPPER_HALF_BLOCK = '▀'
     LOWER_HALF_BLOCK = '▄'
     DEFAULT_BACKGROUND = "\e[49m"
+    CHANNEL_VALUES = Array.new(256) { |value| value.to_s.freeze }.freeze
+    private_constant :CHANNEL_VALUES
     RESET = "\e[0m"
     DEFAULT_WIDTH = 80
     MIN_VISIBLE_ALPHA = 128
@@ -76,7 +78,7 @@ module TerminalImage
       def each_styled_cell(top, bottom)
         active_fg = active_bg = :unknown
         each_cell(top, bottom) do |fg, bg, glyph|
-          foreground = fg && fg != active_fg ? color_sequence(38, fg) : ''
+          foreground = fg && fg != active_fg ? color_sequence('38', fg) : ''
           background = bg == active_bg ? '' : background_sequence(bg)
           yield foreground, background, glyph
           active_fg = fg || active_fg
@@ -85,7 +87,7 @@ module TerminalImage
       end
 
       def background_sequence(color)
-        color ? color_sequence(48, color) : DEFAULT_BACKGROUND
+        color ? color_sequence('48', color) : DEFAULT_BACKGROUND
       end
 
       def each_cell(top, bottom)
@@ -108,7 +110,10 @@ module TerminalImage
       end
 
       def color_sequence(code, color)
-        "\e[#{code};2;#{ChunkyPNG::Color.to_truecolor_bytes(color).join(';')}m"
+        red = CHANNEL_VALUES[ChunkyPNG::Color.r(color)]
+        green = CHANNEL_VALUES[ChunkyPNG::Color.g(color)]
+        blue = CHANNEL_VALUES[ChunkyPNG::Color.b(color)]
+        "\e[#{code};2;#{red};#{green};#{blue}m"
       end
     end
   end

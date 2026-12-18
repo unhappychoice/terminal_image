@@ -101,18 +101,27 @@ module TerminalImage
     end
 
     def decode_pass(pixels, columns, rows, line_size)
+      write_row = pass_row_writer(pixels, columns, rows, line_size)
       @pass_scanline = PngScanline.new(line_size, @pixel_size, @header.depth, columns.first)
       lambda do |source, source_offset, y|
         next PngScanline.validate_filter(source, source_offset, y) unless rows.pass_row
 
         @pass_scanline.decode(source, source_offset, y, y == rows.pass_row) do |data, offset|
-          write_row(pixels, rows.target, data, offset, columns)
+          write_row.call(data, offset)
           @pass_scanline = @pass_scanline.close unless rows.advance
         end
       end
     end
 
-    def write_row(pixels, row, buffer, offset, (source, target))
+    def pass_row_writer(pixels, columns, rows, line_size)
+      if columns.first.is_a?(Range)
+        return ->(data, offset) { pixels[rows.target * @width, @width] = full_row(data, offset, line_size, @width) }
+      end
+
+      ->(data, offset) { write_sampled_row(pixels, rows.target, data, offset, columns) }
+    end
+
+    def write_sampled_row(pixels, row, buffer, offset, (source, target))
       sample = sample_row_pixels(buffer, offset, source)
       target.each_with_index { |x, index| pixels[(row * @width) + x] = sample[index] }
     end
