@@ -4,9 +4,19 @@ require 'chunky_png'
 require 'tempfile'
 
 module TerminalImage
-  class PngDownsampler
-    include ChunkyPNG::Canvas::Resampling
+  module PngSampling
+    def self.indices(source_size, target_size)
+      Array.new(target_size) { |target| source_index(target, source_size, target_size) }
+    end
 
+    def self.source_index(target, source_size, target_size)
+      # Match ChunkyPNG's nearest-neighbor sampling at the center of each output pixel.
+      (((2 * target) + 1) * source_size) / (2 * target_size)
+    end
+  end
+  private_constant :PngSampling
+
+  class PngDownsampler
     def initialize(stream, width, height)
       @stream = stream
       @header = stream.header_chunk
@@ -38,7 +48,7 @@ module TerminalImage
     private
 
     def stream_rows(&emit)
-      columns = steps(@header.width, @width) unless @unscaled
+      columns = PngSampling.indices(@header.width, @width) unless @unscaled
       PngRowSampler.new(@stream, @height, @pixel_size, columns).each_row do |buffer, offset, line_size|
         @pixel_decoder ||= PngPixelDecoder.new(@stream, @pixel_size) unless @keyed_decoder
         row = columns ? sample_row_pixels(buffer, offset, columns) : full_row(buffer, offset, line_size, @width)
@@ -139,16 +149,12 @@ module TerminalImage
 
     def decode_row(source, offset, line_size, row)
       @scanline ||= PngScanline.new(line_size, @pixel_size, @depth, @columns)
-      @scanline.decode(source, offset, row, row == sample_row(@target)) do |data, start|
+      sampled = row == PngSampling.source_index(@target, @source_height, @height)
+      @scanline.decode(source, offset, row, sampled) do |data, start|
         yield data, start, line_size
         @target += 1
         @scanline = @scanline.close if @target == @height
       end
-    end
-
-    def sample_row(target)
-      # Match ChunkyPNG's nearest-neighbor sampling at the center of each output pixel.
-      (((2 * target) + 1) * @source_height) / (2 * @height)
     end
   end
 
@@ -158,7 +164,7 @@ module TerminalImage
       return collect_samples(width, target_width, shift, offset) unless width == target_width * stride
 
       # Pixel centers coincide with every column of the pass at this offset.
-      [0...target_width, 0...target_width] if offset == stride / 2
+      [0...target_width, 0...target_width] if offset == PngSampling.source_index(0, width, target_width)
     end
 
     def self.collect_samples(width, target_width, shift, offset)
@@ -166,7 +172,7 @@ module TerminalImage
       sources = []
       targets = []
       target_width.times do |target|
-        source = (((2 * target) + 1) * width) / (2 * target_width)
+        source = PngSampling.source_index(target, width, target_width)
         next unless (source & mask) == offset
 
         sources << (source >> shift)
@@ -200,8 +206,7 @@ module TerminalImage
     private
 
     def source_row
-      # Match ChunkyPNG's nearest-neighbor steps at the center of each target row.
-      (((2 * @target) + 1) * @source_height) / (2 * @target_height)
+      PngSampling.source_index(@target, @source_height, @target_height)
     end
   end
 
