@@ -4,7 +4,7 @@ require 'terminal_image'
 
 RSpec.describe TerminalImage::PngConverter do
   it 'rejects BMP before looking for ImageMagick' do
-    expect(TerminalImage::Renderer).not_to receive(:which)
+    expect(TerminalImage::ExecutableDiscovery).not_to receive(:candidates)
 
     expect { described_class.prepare(StringIO.new, type: :bmp, bounds: [80, nil]) }
       .to raise_error(TerminalImage::UnsupportedFormat,
@@ -13,7 +13,7 @@ RSpec.describe TerminalImage::PngConverter do
 
   it 'advertises a newly registered format before looking for ImageMagick' do
     stub_const('TerminalImage::PngConverter::DECODERS', described_class::DECODERS.merge(bmp: 'BMP'))
-    expect(TerminalImage::Renderer).not_to receive(:which)
+    expect(TerminalImage::ExecutableDiscovery).not_to receive(:candidates)
 
     expect { described_class.prepare(StringIO.new, type: :svg, bounds: [80, nil]) }
       .to raise_error(TerminalImage::UnsupportedFormat,
@@ -121,8 +121,9 @@ RSpec.describe TerminalImage::PngConverter do
             <policy domain="path" rights="read" pattern="@*" />
           </policymap>
         XML
-        allow(TerminalImage::Renderer).to receive(:which).and_return(nil)
-        allow(TerminalImage::Renderer).to receive(:which).with(File.basename(executable)).and_yield(executable)
+        allow(TerminalImage::ExecutableDiscovery).to receive(:candidates).and_return([])
+        allow(TerminalImage::ExecutableDiscovery).to receive(:candidates)
+          .with(File.basename(executable)).and_return([executable])
         policy = TerminalImage::ImageMagickPolicy
         expect(policy).to receive(:policy_loaded_last?).and_wrap_original do |verify, output, bundled_policy|
           expect(output.index("Path: #{host_policy}")).to be < output.index("Path: #{bundled_policy}")
