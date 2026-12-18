@@ -59,12 +59,12 @@ the fitted dimensions differently:
   `encode`, [`SixelEncoder.render`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L72)
   reads the source dimensions and asks the backend to fit them within the
   bounds. It passes `-w` and `-h` to `img2sixel` only when the image needs to shrink.
-- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L118) caps
+- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L123) caps
   the requested columns at the terminal width and allows two pixel rows per
   requested terminal row. It passes those bounds to the converter for
   supported non-PNG inputs and hands the PNG and bounds to the encoder.
   Both `show` and `encode` use
-  [`AnsiEncoder.each_row_pair`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L50)
+  [`AnsiEncoder.each_row_pair`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L52)
   to fit the PNG with `PreviewSize.fit` and group decoded rows in pairs, even
   when only the terminal width sets the bounds.
 
