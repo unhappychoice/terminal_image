@@ -4,9 +4,9 @@ require 'fastimage'
 require 'open3'
 require 'stringio'
 require 'timeout'
+require 'terminal_image/executable_discovery'
 require 'terminal_image/image_magick_policy'
 require 'terminal_image/raster_limit'
-require 'terminal_image/renderer'
 
 module TerminalImage
   class ImageMagickValidation
@@ -136,11 +136,8 @@ module TerminalImage
 
       def image_magick_command
         COMMANDS.each do |name|
-          Renderer.which(name) do |candidate|
-            next false unless validated_image_magick?(candidate)
-
-            yield(name, candidate)
-            false
+          ExecutableDiscovery.candidates(name).each do |candidate|
+            yield(name, candidate) if validated_image_magick?(candidate)
           end
         end
       end
