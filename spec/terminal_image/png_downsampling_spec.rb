@@ -306,6 +306,40 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'samples a single wide Up row without creating a replay tempfile' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    stream.header_chunk.width = 2_000_000
+    stream.header_chunk.height = 1
+    data = "\x02".b + ([colors.first].pack('N') * stream.header_chunk.width)
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+    bounded = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(stream.to_blob))
+    expect(Tempfile).not_to receive(:new)
+
+    expect(TerminalImage::PngPreviewDecoder.decode(bounded, 80, 1).pixels).to eq([colors.first] * 80)
+  end
+
+  it 'keeps earlier Up rows in memory when retaining the final sample would cause a spill' do
+    source = image.resample_nearest_neighbor(16_384, 3)
+    blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 100_000)
+    expect(Tempfile).not_to receive(:new)
+
+    expect(TerminalImage::PngPreviewDecoder.decode(stream, 7, 1).pixels)
+      .to eq(source.resample_nearest_neighbor(7, 1).pixels)
+  end
+
+  it 'skips replay storage for the only sampled Up row in each contributing Adam7 pass' do
+    source = image.resample_nearest_neighbor(15, 2)
+    blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true, filtering: ChunkyPNG::FILTER_UP)
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
+    expect(Tempfile).not_to receive(:new)
+
+    expect(TerminalImage::PngPreviewDecoder.decode(stream, 5, 2).pixels)
+      .to eq(source.resample_nearest_neighbor(5, 2).pixels)
+  end
+
   it 'reconstructs only sampled columns after a long Up run exceeds the replay budget' do
     source = image.resample_nearest_neighbor(4_097, 145)
     blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
