@@ -589,6 +589,26 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'preserves the preview across an empty IDAT inside the compressed stream' do
+    stream = image.to_datastream
+    expected = TerminalImage.encode(StringIO.new(stream.to_blob), sixel: false, size: [3, 2])
+    first, rest = stream.data_chunks.first.content.unpack('a3a*')
+    stream.data_chunks = [first, ''.b, rest].map { |data| ChunkyPNG::Chunk::ImageData.new('IDAT', data) }
+
+    expect(TerminalImage.encode(StringIO.new(stream.to_blob), sixel: false, size: [3, 2])).to eq(expected)
+  end
+
+  { 'no IDAT chunks' => [], 'only an empty IDAT' => [''.b] }.each do |description, payloads|
+    it "rejects a PNG with #{description} before printing any ANSI rows" do
+      stream = image.to_datastream
+      stream.data_chunks = payloads.map { |data| ChunkyPNG::Chunk::ImageData.new('IDAT', data) }
+      input = StringIO.new(stream.to_blob)
+
+      expect { TerminalImage.encode(input, sixel: false) }.to raise_error(Zlib::BufError)
+      expect { TerminalImage.show(input, sixel: false) }.to raise_error(Zlib::BufError).and output('').to_stdout
+    end
+  end
+
   it 'feeds a single poorly compressible IDAT to the inflater as it is read' do
     pixels = Random.new(42).bytes(512 * 512 * 4).unpack('N*')
     source = ChunkyPNG::Image.new(512, 512, pixels)
