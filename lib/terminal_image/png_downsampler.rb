@@ -79,21 +79,25 @@ module TerminalImage
       decode_pass(columns.first, rows, line_size, pass_row_writer(pixels, columns, line_size))
     end
 
-    def decode_full_pass(pixels, offsets, line_size)
+    def decode_full_pass(pixels, (x_shift, x_offset, y_shift, y_offset), line_size)
       scanline = PngScanline.new(line_size, @pixel_size)
-      x_shift, x_offset = offsets
       width = ((@width - 1 - x_offset) >> x_shift) + 1
+      write_row = full_pass_row_writer(pixels, x_shift, x_offset)
       lambda do |source, source_offset, y|
         scanline.decode(source, source_offset, y, true) do |buffer, offset|
           row = full_row(buffer, offset, line_size, width)
-          write_pass_row(pixels, row, y, offsets)
+          write_row.call((y << y_shift) + y_offset, row)
         end
       end
     end
 
-    def write_pass_row(pixels, row, pass_row, (x_shift, x_offset, y_shift, y_offset))
-      start = (((pass_row << y_shift) + y_offset) * @width) + x_offset
-      row.each_with_index { |pixel, x| pixels[start + (x << x_shift)] = pixel }
+    def full_pass_row_writer(pixels, x_shift, x_offset)
+      return ->(y, row) { pixels[y * @width, @width] = row } if x_shift.zero? && x_offset.zero?
+
+      lambda do |y, row|
+        start = (y * @width) + x_offset
+        row.each_with_index { |pixel, x| pixels[start + (x << x_shift)] = pixel }
+      end
     end
 
     def full_row(buffer, offset, line_size, width)

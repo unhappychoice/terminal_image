@@ -193,6 +193,21 @@ RSpec.describe 'PNG preview decoding' do
     expect(ChunkyPNG::Image.from_io(resized)).to eq(expected)
   end
 
+  {
+    RGBA: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA },
+    indexed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2 }
+  }.each do |format, options|
+    [[15, 11], [14, 10]].each do |width, height|
+      it "preserves every pixel of an unscaled #{width} × #{height} Adam7 #{format} PNG" do
+        source = image.crop(0, 0, width, height)
+        blob = source.to_blob(**options, interlace: true)
+        stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+
+        expect(TerminalImage::PngDownsampler.new(stream, width, height).decode.pixels).to eq(source.pixels)
+      end
+    end
+  end
+
   it 'skips empty Adam7 passes' do
     source = ChunkyPNG::Image.new(3, 1, colors.values_at(0, 2, 3))
     stream = source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
