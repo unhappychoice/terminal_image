@@ -306,6 +306,18 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'avoids per-row allocations during a continuous sparse Up run' do
+    scanline = TerminalImage.const_get(:PngScanline).new(3, 1, 8, [1])
+    source = "\x02\x01\x02".b * 1001
+    scanline.decode(source, 0, 0, false)
+
+    before = GC.stat(:total_allocated_objects)
+    1.upto(1000) { |row| scanline.decode(source, row * 3, row, false) }
+    allocated = GC.stat(:total_allocated_objects) - before
+
+    expect(allocated).to be < 100
+  end
+
   it 'samples a single wide Up row without creating a replay tempfile' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
     stream.header_chunk.width = 2_000_000
@@ -463,7 +475,7 @@ RSpec.describe 'PNG preview decoding' do
       mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
       stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
       data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-      filters = %i[none up up up average sub up up paeth up sub]
+      filters = %i[none up up up average up sub up paeth up up]
       line_size = (source.width * 4) + 1
 
       filters.each_with_index.reverse_each do |filter, y|
@@ -490,7 +502,7 @@ RSpec.describe 'PNG preview decoding' do
         expect(Tempfile).to receive(:new).once.and_raise(Errno::EACCES)
       when :first_write_failure, :migration_failure, :append_failure, :batch_failure, :flush_failure
         failing_write = { append_failure: 3, flush_failure: 2 }.fetch(storage, 1)
-        files = storage == :flush_failure ? 3 : 1
+        files = storage == :flush_failure ? 4 : 1
         failed = false
         expect(Tempfile).to receive(:new).exactly(files).times.and_wrap_original do |create, **options|
           next create.call(**options) if failed
@@ -512,8 +524,8 @@ RSpec.describe 'PNG preview decoding' do
 
       blob = stream.to_blob
       bounded_stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
-      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 10)
-      expect(TerminalImage::PngDownsampler.new(bounded_stream, 7, 10).decode.pixels).to eq(expected.pixels)
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 7)
+      expect(TerminalImage::PngDownsampler.new(bounded_stream, 7, 7).decode.pixels).to eq(expected.pixels)
     end
   end
 

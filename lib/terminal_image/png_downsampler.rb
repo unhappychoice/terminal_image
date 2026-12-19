@@ -348,8 +348,11 @@ module TerminalImage
 
       positions = sample_byte_positions
       @columns = nil
-      @sample_positions = positions unless positions.size == @line_size - 1
-      @up_replay = PngUpReplay.new(@line_size) if @sample_positions
+      return if positions.size == @line_size - 1
+
+      @sample_positions = positions
+      @sample_buffer = "\x00".b * @line_size
+      @up_replay = PngUpReplay.new(@line_size)
     end
 
     def sample_byte_positions
@@ -371,8 +374,15 @@ module TerminalImage
     end
 
     def decode_up(source, source_offset, row, final)
-      @sample_buffer ||= "\x00".b * @line_size
-      previous, offset = up_reference(row)
+      return sample_up(source, source_offset, @sample_buffer, 0, final) if row.zero? || !@up_replay.empty?
+      return sample_up(source, source_offset, @previous_source, @previous_offset, final) if previous_unfiltered?
+
+      @buffer ||= "\x00".b * (2 * @line_size)
+      restore_previous_row(row) if @previous_source
+      sample_up(source, source_offset, @buffer, row.even? ? @line_size : 0, final)
+    end
+
+    def sample_up(source, source_offset, previous, offset, final)
       return unless final || @up_replay.retain(source, source_offset)
 
       @sample_positions.each do |position|
@@ -380,15 +390,6 @@ module TerminalImage
         @sample_buffer.setbyte(position, value & 0xff)
       end
       @sample_buffer
-    end
-
-    def up_reference(row)
-      return [@sample_buffer, 0] if row.zero? || !@up_replay.empty?
-      return [@previous_source, @previous_offset] if previous_unfiltered?
-
-      @buffer ||= "\x00".b * (2 * @line_size)
-      restore_previous_row(row) if @previous_source
-      [@buffer, row.even? ? @line_size : 0]
     end
 
     def previous_unfiltered?
