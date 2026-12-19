@@ -13,6 +13,13 @@ module TerminalImage
       # Match ChunkyPNG's nearest-neighbor sampling at the center of each output pixel.
       (((2 * target) + 1) * source_size) / (2 * target_size)
     end
+
+    def self.byte_positions(columns, pixel_size)
+      Array.new(columns.size * pixel_size) do |index|
+        column = columns[index / pixel_size]
+        1 + (column * pixel_size) + (index % pixel_size)
+      end
+    end
   end
   private_constant :PngSampling
 
@@ -355,7 +362,7 @@ module TerminalImage
     def sample_byte_positions
       return @columns.map { |x| 1 + ((x * @depth) / 8) }.uniq if @depth < 8
 
-      @columns.uniq.flat_map { |x| (1..@pixel_size).map { |byte| (x * @pixel_size) + byte } }
+      PngSampling.byte_positions(@columns, @pixel_size)
     end
 
     def decode_full(source, source_offset, row, filter, sampled)

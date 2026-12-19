@@ -306,6 +306,20 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'samples alternate RGBA pixels in a wide Up row without per-column allocations' do
+    columns = TerminalImage.const_get(:PngSampling).indices(32_768, 16_384)
+    row = "\x02".b + ("abcdefgh".b * columns.size)
+    scanline = TerminalImage.const_get(:PngScanline).new(row.bytesize, 4, 8, columns)
+    sampled = nil
+
+    before = GC.stat(:total_allocated_objects)
+    scanline.decode(row, 0, 0, true, final: true) { |buffer, _offset| sampled = buffer }
+    allocated = GC.stat(:total_allocated_objects) - before
+
+    expect(allocated).to be < 1_000
+    expect(sampled).to eq("\x00".b + ("\x00\x00\x00\x00efgh".b * columns.size))
+  end
+
   it 'samples a single wide Up row without creating a replay tempfile' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
     stream.header_chunk.width = 2_000_000
