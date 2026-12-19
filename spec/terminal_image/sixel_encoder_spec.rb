@@ -335,6 +335,31 @@ RSpec.describe TerminalImage::SixelEncoder do
     expect(source.pos).to eq(3)
   end
 
+  it 'scales only the declared ASCII samples across read boundaries and comments' do
+    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+    raster = (' ' * 4095) + "1023 # red\r\n512 0 1023"
+    source = StringIO.new("P3\n1 1\n1023\n#{raster}")
+    expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+      expect(input.read).to eq("P6\n1 1\n255\n\xff\x80\0".b)
+      'preview'
+    end
+
+    expect(TerminalImage.encode(source, sixel: true)).to eq('preview')
+  end
+
+  ['0 255', '0 255 256', '0 255 1x'].each do |raster|
+    it "rejects invalid ASCII samples in #{raster.inspect} and restores the input position" do
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+      source = StringIO.new("P3\n1 1\n255\n#{raster}")
+      source.pos = 3
+      expect(Process).not_to receive(:spawn)
+
+      expect { TerminalImage.encode(source, sixel: true) }
+        .to raise_error(TerminalImage::ConversionError, /ASCII PNM raster/)
+      expect(source.pos).to eq(3)
+    end
+  end
+
   describe 'P6 previews' do
     before do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
@@ -398,27 +423,28 @@ RSpec.describe TerminalImage::SixelEncoder do
     expect(source.pos).to eq(3)
   end
 
-  it 'removes the normalized tempfile when the conversion deadline expires during a raster read' do
-    stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.5)
-    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
-    source = StringIO.new("P6\n1 1\n65535\n".b)
-    source.pos = 3
-    allow(source).to receive(:read).with(4096).and_call_original
-    allow(source).to receive(:read).with(6) { sleep 5 }
-    normalized_path = nil
-    expect(Tempfile).to receive(:create).once.and_wrap_original do |create, &block|
-      create.call do |file|
-        normalized_path = file.path
-        block.call(file)
+  { 'P2' => 4096, 'P6' => 6 }.each do |magic, read_size|
+    it "removes the normalized tempfile when the deadline expires during a #{magic} raster read" do
+      stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.5)
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+      source = StringIO.new("#{magic}\n1 1\n65535\n".b)
+      source.pos = 3
+      expect(source).to receive(:read).with(4096).ordered.and_call_original
+      expect(source).to(receive(:read).with(read_size).ordered { sleep 5 })
+      normalized_path = nil
+      expect(Tempfile).to receive(:create).once.and_wrap_original do |create, &block|
+        create.call do |file|
+          normalized_path = file.path
+          block.call(file)
+        end
       end
-    end
-    expect(Process).not_to receive(:spawn)
+      expect(Process).not_to receive(:spawn)
 
-    expect { TerminalImage.encode(source, sixel: true) }
-      .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
-    expect(source).to have_received(:read).with(6)
-    expect(File.exist?(normalized_path)).to be(false)
-    expect(source.pos).to eq(3)
+      expect { TerminalImage.encode(source, sixel: true) }
+        .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+      expect(File.exist?(normalized_path)).to be(false)
+      expect(source.pos).to eq(3)
+    end
   end
 
   [nil, [2, 1]].each do |size|
@@ -450,7 +476,7 @@ RSpec.describe TerminalImage::SixelEncoder do
         end
       end
 
-      %w[P5 P6].product([255, 65_535], %i[encode show]).each do |magic, maximum, method|
+      %w[P2 P3 P5 P6].product([255, 65_535], %i[encode show]).each do |magic, maximum, method|
         it "rejects oversized #{magic} with maximum #{maximum} before fitting or converting via #{method}" do
           allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
           prefix = "#{magic}\n#"
@@ -466,6 +492,30 @@ RSpec.describe TerminalImage::SixelEncoder do
           expect { TerminalImage.public_send(method, source, **options) }
             .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
           expect(source.pos).to eq(3)
+        end
+      end
+
+      {
+        'white' => ['P2', 'P5', [255]],
+        'grayscale' => ['P2', 'P5', [0, 128]],
+        'red' => ['P3', 'P6', [255, 0, 0]],
+        'red and blue' => ['P3', 'P6', [255, 0, 0, 0, 0, 255]]
+      }.each do |name, (ascii, binary, samples)|
+        it "preserves #{name} pixels in plain and indented ASCII rasters" do
+          channels = ascii == 'P2' ? 1 : 3
+          row = samples * (32 * channels / samples.size)
+          header = "#{ascii}\n32 32\n255\n"
+          reference = StringIO.new("#{binary}\n32 32\n255\n".b + (row * 32).pack('C*'))
+          expected = TerminalImage.encode(reference, **options)
+
+          [row.join(' '), " #{row.join(' ')}", "  #{row.join("\t\v\f ")}"].each do |line|
+            source = StringIO.new(header + Array.new(32, line).join("\n"))
+            source.pos = 3
+            expect(TerminalImage.encode(source, **options)).to eq(expected)
+            expect(source.pos).to eq(3)
+            expect { TerminalImage.show(source, **options) }.to output("#{expected.chomp}\n").to_stdout
+            expect(source.pos).to eq(3)
+          end
         end
       end
 
