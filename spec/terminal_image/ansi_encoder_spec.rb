@@ -273,10 +273,18 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
   end
 
   describe '.terminal_width' do
-    it 'uses the console width' do
+    it 'prefers a positive console width over COLUMNS' do
       allow(IO).to receive(:console).and_return(instance_double(IO, winsize: [24, 100]))
+      allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return('42')
 
       expect(described_class.terminal_width).to eq(100)
+    end
+
+    it 'falls back to COLUMNS when the console reports zero columns' do
+      allow(IO).to receive(:console).and_return(instance_double(IO, winsize: [24, 0]))
+      allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return('42')
+
+      expect(described_class.terminal_width).to eq(42)
     end
 
     it 'falls back to COLUMNS without a console' do
@@ -286,11 +294,13 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.terminal_width).to eq(42)
     end
 
-    it 'falls back to 80 columns when nothing is known' do
-      allow(IO).to receive(:console).and_return(nil)
-      allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return(nil)
+    [nil, '', 'invalid', '0', '-1'].each do |columns|
+      it "falls back to 80 columns without a console when COLUMNS is #{columns.inspect}" do
+        allow(IO).to receive(:console).and_return(nil)
+        allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return(columns)
 
-      expect(described_class.terminal_width).to eq(80)
+        expect(described_class.terminal_width).to eq(80)
+      end
     end
   end
 end
