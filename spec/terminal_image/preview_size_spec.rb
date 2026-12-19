@@ -169,6 +169,21 @@ RSpec.describe 'bounded previews' do
         end
       end
 
+      { 'needs resizing' => [10, 10], 'already fits' => [20, 10] }.each do |description, size|
+        it "encodes and shows a partially read PNG that #{description}" do
+          File.open('spec/files/sample.png', 'rb') do |source|
+            expected = TerminalImage.encode(source, size: size)
+            # FastImage 2.0.0 reads dimensions from the current position.
+            expect(FastImage).to receive(:size).with(have_attributes(pos: 0)).twice.and_call_original
+
+            source.pos = 16
+            expect(TerminalImage.encode(source, size: size)).to eq(expected)
+            source.pos = 16
+            expect { TerminalImage.show(source, size: size) }.to output("#{expected}\n").to_stdout
+          end
+        end
+      end
+
       it 'sends a resized PNG to Kitty when both terminal markers are set' do
         output = TerminalImage.encode(png(120, 40), size: [3, 10])
         payload = output.match(/;([^;]+)\e\\/)[1]
