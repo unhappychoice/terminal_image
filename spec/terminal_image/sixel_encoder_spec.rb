@@ -432,6 +432,10 @@ RSpec.describe TerminalImage::SixelEncoder do
 
       {
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
+        'P1' => "P1\n8000 8000\n",
+        'P2' => "P2\n8000 8000\n255\n",
+        'P3' => "P3\n8000 8000\n255\n",
+        'P4' => "P4\n8000 8000\n",
         'Sixel raster attributes' => "\ePq\"1;1;8000;8000~\e\\",
         'Sixel painted bounds' => "\ePq\"1;1;1;1!8000~#{'-' * 1333}A\e\\"
       }.each do |format, data|
