@@ -59,6 +59,26 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  context 'when the TGA raster exceeds the source pixel limit' do
+    before do
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      expect(Process).not_to receive(:spawn)
+    end
+
+    [nil, [1, 1]].product(%i[encode show], [2, 10]).each do |size, method, type|
+      it "rejects TGA type #{type} before #{method} starts the converter with size #{size.inspect}" do
+        header = [0, 0, type, 0, 0, 0, 0, 0, 8000, 8000, 24, 0].pack('CCCvvCvvvvCC')
+        source = StringIO.new(header)
+        source.pos = 3
+
+        expect { TerminalImage.public_send(method, source, sixel: true, size: size) }
+          .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
+        expect(source.pos).to eq(3)
+      end
+    end
+  end
+
   context 'with long Sixel headers' do
     it 'passes a file without header spaces directly to the converter' do
       Tempfile.create do |file|

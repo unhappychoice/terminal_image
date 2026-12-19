@@ -74,7 +74,7 @@ module TerminalImage
         with_conversion_deadline do
           header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC)
           source, header_size = check_raster(file, header)
-          dimensions = yield(source || preview_dimensions(file)) if block_given?
+          dimensions = yield(source || validate_dimensions(FastImage.size(file))) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header, header_size) { |input| Converter.run(input, command, destination) }
         end
@@ -100,6 +100,7 @@ module TerminalImage
         header_size = nil
         dimensions = header&.dimensions || source_dimensions(file)
         dimensions ||= SixelInputSize.sixel_dimensions(file) { |size| header_size = size }
+        dimensions ||= SixelInputSize.tga_dimensions(file)
         RasterLimit.check(*dimensions) if dimensions
         [dimensions, header_size]
       end
@@ -117,10 +118,6 @@ module TerminalImage
 
         # img2sixel renders JPEGs in stored raster order.
         image.type == :jpeg && image.orientation >= 5 ? dimensions.reverse : dimensions
-      end
-
-      def preview_dimensions(file)
-        validate_dimensions(FastImage.size(file) || SixelInputSize.tga_dimensions(file))
       end
 
       def validate_dimensions(dimensions)
