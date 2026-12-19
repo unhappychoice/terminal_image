@@ -108,10 +108,12 @@ module TerminalImage
         dimensions = png_or_gif_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
+        file.rewind
         fast_image_dimensions(file) if %i[jpeg bmp].include?(FastImage.type(file))
       end
 
       def fast_image_dimensions(file)
+        file.rewind
         image = FastImage.new(file)
         dimensions = validate_dimensions(image.size)
 
@@ -120,6 +122,7 @@ module TerminalImage
       end
 
       def preview_dimensions(file)
+        file.rewind
         validate_dimensions(FastImage.size(file) || SixelInputSize.tga_dimensions(file))
       end
 
@@ -133,8 +136,7 @@ module TerminalImage
       def png_or_gif_dimensions(file)
         file.rewind
         header = file.read(24).to_s.b
-        return if header.bytesize < 10
-        return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
+        return header.unpack('v2', offset: 6) if header.bytesize >= 10 && header.start_with?('GIF87a', 'GIF89a')
         return unless header.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
         return unless header.byteslice(12, 4) == 'IHDR'
 

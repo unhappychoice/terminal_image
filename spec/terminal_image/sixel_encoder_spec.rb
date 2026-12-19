@@ -299,6 +299,42 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  context 'when FastImage reads from the current position as in 2.0.0' do
+    before do
+      %i[type new size].each do |probe|
+        allow(FastImage).to receive(probe).and_wrap_original do |original, file, *args|
+          expect(file.pos).to eq(0)
+          original.call(file, *args).tap { file.read(1) if probe == :type }
+        end
+      end
+    end
+
+    it 'rewinds for the fallback size probe and restores the position on failure' do
+      file = StringIO.new('invalid image')
+      file.pos = 3
+
+      expect { described_class::Backend.new('img2sixel').encode(file, [4, 4]) }
+        .to raise_error(TerminalImage::UnsupportedFormat)
+      expect(FastImage).to have_received(:size).with(file)
+      expect(file.pos).to eq(3)
+    end
+
+    {
+      'sample.png' => '4;4', 'looping.gif' => '4;4',
+      'sample.jpg' => '4;3', 'orientation-6.jpg' => '3;1'
+    }.each do |name, dimensions|
+      it "fits #{name} and restores the input position" do
+        File.open("spec/files/#{name}", 'rb') do |file|
+          file.pos = 3
+          output = described_class::Backend.new('img2sixel').encode(file, [4, 4])
+
+          expect(output).to include(%("1;1;#{dimensions}))
+          expect(file.pos).to eq(3)
+        end
+      end
+    end
+  end
+
   { nil => [8, 6], [1, 1] => [4, 3] }.each do |size, dimensions|
     it "renders a JPEG within the source limit with size #{size.inspect}" do
       allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 320, 96])
