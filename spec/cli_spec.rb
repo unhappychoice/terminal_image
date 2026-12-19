@@ -378,6 +378,36 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'leaves a blank line after Kitty writes a frame and the next read fails' do
+    Dir.mktmpdir do |directory|
+      preload = File.join(directory, 'kitty_read_error.rb')
+      File.write(preload, <<~'RUBY')
+        require 'terminal_image'
+
+        module FailFirstPreview
+          def show(file, output)
+            unless @started
+              @started = true
+              def file.read(*)
+                raise IOError, 'Image read failed' if pos.positive?
+
+                super(3)
+              end
+            end
+            super
+          end
+        end
+        TerminalImage::KittyEncoder.singleton_class.prepend(FailFirstPreview)
+      RUBY
+      rubyopt = [ENV['RUBYOPT'], "-r#{preload}"].compact.join(' ')
+      stdout, stderr, status = run_command(image, image, 'TERM' => 'xterm-kitty', 'RUBYOPT' => rubyopt)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to eq("terminal_image: [1] #{image}: Image read failed\n")
+      expect(stdout).to start_with("[1] #{image}\n\e_Ga=T,f=100,t=d,q=2,m=1;iVBO\e\\\n\n[2] #{image}\n\e_G")
+    end
+  end
+
   it 'leaves a blank line after a failed Sixel preview with partial output' do
     Dir.mktmpdir do |directory|
       converter = File.join(directory, 'img2sixel')
