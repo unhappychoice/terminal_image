@@ -431,6 +431,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       end
 
       {
+        'P4' => "P4\n8000 8000\n",
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
         'Sixel raster attributes' => "\ePq\"1;1;8000;8000~\e\\",
         'Sixel painted bounds' => "\ePq\"1;1;1;1!8000~#{'-' * 1333}A\e\\"
@@ -467,6 +468,35 @@ RSpec.describe TerminalImage::SixelEncoder do
             .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
           expect(source.pos).to eq(3)
         end
+      end
+
+      [9, 16, 17].each do |width|
+        it "renders #{width}-pixel PBM rows like the corresponding PGM regardless of padding" do
+          white = '0' * width
+          black = '1' * width
+          rows = [white, black, "1#{white[1...-1]}1", "0#{black[1...-1]}0"] * 6
+          samples = rows.join.chars.map { |bit| bit == '1' ? 0 : 255 }.pack('C*')
+          expected = TerminalImage.encode(StringIO.new("P5\n#{width} 24\n255\n".b + samples), **options)
+
+          %w[0 1].each do |padding|
+            raster = rows.map { |row| [row.ljust(width.ceildiv(8) * 8, padding)].pack('B*') }.join
+            source = StringIO.new("P4\n#{width} 24\n".b + raster)
+            source.pos = 3
+
+            expect(TerminalImage.encode(source, **options)).to eq(expected)
+            expect { TerminalImage.show(source, **options) }.to output("#{expected}\n").to_stdout
+            expect(source.pos).to eq(3)
+          end
+        end
+      end
+
+      it 'reports a truncated final PBM row and restores the input position' do
+        source = StringIO.new("P4\n9 2\n\0\0\0".b)
+        source.pos = 3
+
+        expect { TerminalImage.encode(source, **options) }
+          .to raise_error(TerminalImage::ConversionError, 'Truncated PBM raster')
+        expect(source.pos).to eq(3)
       end
 
       it 'preserves dark, middle-gray, and bright regions of 16-bit binary PGM images' do
