@@ -103,6 +103,20 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   { 'non-interlaced' => false, 'Adam7' => true }.each do |format, interlace|
+    [[1, 2], [2, 1]].each do |width, height|
+      it "rejects a #{width} × #{height} preview of a 1 × 1 #{format} PNG before sampling" do
+        blob = ChunkyPNG::Image.new(1, 1, colors.first).to_blob(interlace: interlace)
+        stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+        expect(TerminalImage::PngDownsampler).not_to receive(:new)
+
+        message = "Invalid PNG preview dimensions: #{width}x#{height}"
+        expect { TerminalImage::PngPreviewDecoder.each_row(stream, width, height).to_a }
+          .to raise_error(ChunkyPNG::ExpectationFailed, message)
+        expect { TerminalImage::PngPreviewDecoder.decode(stream, width, height) }
+          .to raise_error(ChunkyPNG::ExpectationFailed, message)
+      end
+    end
+
     [1, 2, 4].each do |depth|
       it "samples #{format} #{depth}-bit indexed PNGs across byte boundaries" do
         pixels = Array.new(19 * 11) do |index|
