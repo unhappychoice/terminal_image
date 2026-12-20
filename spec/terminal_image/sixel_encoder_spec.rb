@@ -335,6 +335,21 @@ RSpec.describe TerminalImage::SixelEncoder do
     expect(source.pos).to eq(3)
   end
 
+  [['P5', 1, 1000], ['P6', 3, 1023], ['P6', 3, 65_535]].each do |magic, channels, maximum|
+    it "normalizes every 16-bit #{magic} sample across batches with maximum #{maximum}" do
+      dimensions = '257 511'
+      samples = (0..65_535).cycle.take(257 * 511 * channels)
+      source = StringIO.new("#{magic}\n#{dimensions}\n#{maximum}\n".b + samples.pack('n*'))
+      expected = samples.map { |sample| [sample * 255.0 / maximum, 255].min.round }.pack('C*')
+
+      expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+        expect(input.read).to eq("#{magic}\n#{dimensions}\n255\n".b + expected)
+      end
+
+      described_class.render(source, '/stub/img2sixel', nil)
+    end
+  end
+
   describe 'P6 previews' do
     before do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')

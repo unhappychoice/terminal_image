@@ -176,6 +176,8 @@ module TerminalImage
     end
 
     module PNMNormalization
+      SAMPLE_VALUES = 1 << 16
+
       private
 
       def normalize_pnm(file, header)
@@ -197,19 +199,24 @@ module TerminalImage
 
       def write_pnm_samples(file, buffer, remaining, header)
         format = header.magic == 'P5' ? 'PGM' : 'PPM'
+        scale = pnm_sample_scaler(header.maximum, remaining)
         while remaining.positive?
           count = [remaining, 8192].min
           samples = file.read(count * 2)
           raise ConversionError, "Truncated 16-bit #{format} raster" unless samples&.bytesize == count * 2
 
-          buffer.write(scale_pnm_samples(samples, header.maximum))
+          buffer.write(samples.unpack('n*').map!(&scale).pack('C*'))
           remaining -= count
         end
       end
 
-      def scale_pnm_samples(samples, maximum)
+      def pnm_sample_scaler(maximum, count)
         half = maximum / 2
-        samples.unpack('n*').map { |sample| ((sample.clamp(0, maximum) * 255) + half) / maximum }.pack('C*')
+        scale = ->(sample) { ((sample.clamp(0, maximum) * 255) + half) / maximum }
+        return scale if count < 2 * SAMPLE_VALUES
+
+        table = Array.new(SAMPLE_VALUES, &scale)
+        ->(sample) { table[sample] }
       end
     end
 
