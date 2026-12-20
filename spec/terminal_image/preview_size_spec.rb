@@ -11,6 +11,8 @@ RSpec.describe 'bounded previews' do
 
   before do
     allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
+    allow(ENV).to receive(:[]).and_call_original
+    %w[TERM TMUX STY].each { |key| allow(ENV).to receive(:[]).with(key).and_return(nil) }
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app')
     allow(IO).to receive(:console).and_return(nil)
