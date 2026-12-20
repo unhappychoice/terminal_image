@@ -56,34 +56,33 @@ module TerminalImage
 
     def stream_rows(&emit)
       columns = PngSampling.indices(@header.width, @width) unless @unscaled
-      PngRowSampler.new(@stream, @height, @pixel_size, columns).each_row do |buffer, offset, line_size|
-        @pixel_decoder ||= PngPixelDecoder.new(@stream, @pixel_size) unless @keyed_decoder
-        row = columns ? sample_row_pixels(buffer, offset, columns) : full_row(buffer, offset, line_size, @width)
-        emit.call(row)
+      rows = PngRowSampler.new(@header.height, @height)
+      PngSampledScanline.new(@stream, @pixel_size).each_pass do |sampler, _, line_size|
+        sampler.decoder(rows, columns, line_size) do |_, buffer, offset|
+          @pixel_decoder ||= PngPixelDecoder.new(@stream, @pixel_size) unless @keyed_decoder
+          row = columns ? sample_row_pixels(buffer, offset, columns) : full_row(buffer, offset, line_size, @width)
+          emit.call(row)
+        end
       end
     end
 
     def decode_adam7
       pixels = Array.new(@width * @height)
-      decode_line = nil
-      @stream.each_scanline do |pass, source, source_offset, line_size, y|
-        decode_line = pass_decoder(pass, pixels, line_size) if y.zero?
-        decode_line.call(source, source_offset, y)
+      PngSampledScanline.new(@stream, @pixel_size).each_pass do |sampler, pass, line_size|
+        pass_decoder(sampler, pass, pixels, line_size)
       end
       pixels
-    ensure
-      @pass_scanline = @pass_scanline&.close
     end
 
-    def pass_decoder(pass, pixels, line_size)
+    def pass_decoder(sampler, pass, pixels, line_size)
       offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
       return decode_full_pass(pixels, offsets, line_size) if @unscaled
 
       rows = PngPassRows.new(@header.height, @height, offsets.last(2))
-      columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.pass_row
+      columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.next_row
       return PngScanline.method(:validate_filter) unless columns
 
-      decode_pass(columns.first, rows, line_size, pass_row_writer(pixels, columns, line_size))
+      sampler.decoder(rows, columns.first, line_size, &pass_row_writer(pixels, columns, line_size))
     end
 
     def decode_full_pass(pixels, (x_shift, x_offset, y_shift, y_offset), line_size)
@@ -113,20 +112,6 @@ module TerminalImage
       @pixel_decoder.decode_full_row(buffer, offset, line_size, width)
     end
 
-    def decode_pass(source_columns, rows, line_size, write_row)
-      @pass_scanline = PngScanline.new(line_size, @pixel_size, @header.depth, source_columns)
-      lambda do |source, source_offset, y|
-        next PngScanline.validate_filter(source, source_offset, y) unless rows.pass_row
-
-        target = rows.take_target(y)
-        final = rows.pass_row.nil?
-        @pass_scanline.decode(source, source_offset, y, !target.nil?, final: final) do |data, offset|
-          write_row.call(target, data, offset)
-          @pass_scanline = @pass_scanline.close if final
-        end
-      end
-    end
-
     def pass_row_writer(pixels, columns, line_size)
       if columns.first.is_a?(Range)
         return ->(target, data, offset) { pixels[target * @width, @width] = full_row(data, offset, line_size, @width) }
@@ -147,38 +132,59 @@ module TerminalImage
     end
   end
 
-  class PngRowSampler
-    def initialize(stream, height, pixel_size, columns)
+  class PngSampledScanline
+    def initialize(stream, pixel_size)
       @stream = stream
-      @source_height = stream.header_chunk.height
-      @depth = stream.header_chunk.depth
-      @columns = columns
-      @height = height
       @pixel_size = pixel_size
     end
 
-    def each_row(&emit)
-      @target = 0
-      @stream.each_scanline do |_, source, offset, line_size, y|
-        next PngScanline.validate_filter(source, offset, y) if @target == @height
-
-        decode_row(source, offset, line_size, y, &emit)
+    def each_pass
+      decode_line = nil
+      @stream.each_scanline do |pass, source, offset, line_size, y|
+        decode_line = yield self, pass, line_size if y.zero?
+        decode_line.call(source, offset, y)
       end
     ensure
       @scanline = @scanline&.close
     end
 
+    def decoder(rows, columns, line_size)
+      @scanline = PngScanline.new(line_size, @pixel_size, @stream.header_chunk.depth, columns)
+      lambda do |source, offset, y|
+        next PngScanline.validate_filter(source, offset, y) unless @scanline
+
+        target = rows.take_target(y)
+        final = rows.next_row.nil?
+        @scanline.decode(source, offset, y, !target.nil?, final: final) do |data, start|
+          yield target, data, start
+          @scanline = @scanline.close if final
+        end
+      end
+    end
+  end
+  private_constant :PngSampledScanline
+
+  class PngRowSampler
+    attr_reader :next_row
+
+    def initialize(source_height, height)
+      @source_height = source_height
+      @height = height
+      @target = -1
+      advance
+    end
+
+    def take_target(row)
+      return unless row == @next_row
+
+      @target.tap { advance }
+    end
+
     private
 
-    def decode_row(source, offset, line_size, row)
-      @scanline ||= PngScanline.new(line_size, @pixel_size, @depth, @columns)
-      sampled = row == PngSampling.source_index(@target, @source_height, @height)
-      final = sampled && @target == @height - 1
-      @scanline.decode(source, offset, row, sampled, final: final) do |data, start|
-        yield data, start, line_size
-        @target += 1
-        @scanline = @scanline.close if final
-      end
+    def advance
+      @target += 1
+      @next_row = @target < @height ? PngSampling.source_index(@target, @source_height, @height) : nil
     end
   end
 
@@ -209,7 +215,7 @@ module TerminalImage
   private_constant :PngPassColumns
 
   class PngPassRows
-    attr_reader :pass_row
+    attr_reader :next_row
 
     def initialize(source_height, target_height, (shift, offset))
       @source_height = source_height
@@ -222,7 +228,7 @@ module TerminalImage
     end
 
     def take_target(row)
-      return unless row == @pass_row
+      return unless row == @next_row
 
       @target.tap { advance }
     end
@@ -232,7 +238,7 @@ module TerminalImage
     def advance
       @target += 1
       @target += 1 while @target < @target_height && (source_row & @mask) != @offset
-      @pass_row = @target < @target_height ? source_row >> @shift : nil
+      @next_row = @target < @target_height ? source_row >> @shift : nil
     end
 
     def source_row
