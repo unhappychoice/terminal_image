@@ -108,7 +108,7 @@ module TerminalImage
         dimensions = png_or_gif_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
-        fast_image_dimensions(file) if %i[jpeg bmp].include?(FastImage.type(file))
+        fast_image_dimensions(file) if %i[jpeg bmp psd].include?(FastImage.type(file))
       end
 
       def fast_image_dimensions(file)

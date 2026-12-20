@@ -300,6 +300,16 @@ RSpec.describe TerminalImage::SixelEncoder do
   end
 
   { nil => [8, 6], [1, 1] => [4, 3] }.each do |size, dimensions|
+    it "renders a PSD within the source limit with size #{size.inspect}" do
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 320, 96])
+      header = '8BPS'.b + [1, 3, 6, 8, 8, 3].pack('nx6nNNnnx14')
+      source = StringIO.new(header + ("\xff".b * 48) + ("\0" * 96))
+
+      output = TerminalImage.encode(source, sixel: true, size: size)
+
+      expect(output).to include(%("1;1;#{dimensions.join(';')}))
+    end
+
     it "renders a JPEG within the source limit with size #{size.inspect}" do
       allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 320, 96])
 
@@ -431,6 +441,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       end
 
       {
+        'PSD' => '8BPS'.b + [1, 3, 8000, 8000, 8, 3].pack('nx6nNNnn'),
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
         'Sixel raster attributes' => "\ePq\"1;1;8000;8000~\e\\",
         'Sixel painted bounds' => "\ePq\"1;1;1;1!8000~#{'-' * 1333}A\e\\"
