@@ -430,6 +430,17 @@ RSpec.describe TerminalImage::SixelEncoder do
         allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
       end
 
+      it 'rejects oversized painted bounds without reading the remaining Sixel blocks' do
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+        source = StringIO.new("\ePq!9000~#{'-' * 999}~#{'?' * 2_000_000}\e\\")
+        allow(source).to receive(:read).and_call_original
+        expect(source).to receive(:read).with(16 * 1024, anything).once.and_call_original
+        expect(Process).not_to receive(:spawn)
+
+        expect { TerminalImage.encode(source, **options) }
+          .to raise_error(TerminalImage::ImageTooLarge, /9000x6000 exceeds/)
+      end
+
       {
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
         'Sixel raster attributes' => "\ePq\"1;1;8000;8000~\e\\",
