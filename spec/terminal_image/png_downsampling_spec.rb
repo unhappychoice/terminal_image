@@ -414,6 +414,23 @@ RSpec.describe 'PNG preview decoding' do
     expect(TerminalImage::PngPreviewDecoder.each_row(stream, 7, 5).first).to eq(expected.row(0))
   end
 
+  { 'non-interlaced' => false, 'Adam7' => true }.each do |format, interlace|
+    it "closes spilled Up rows when #{format} pixel decoding raises" do
+      source = image.resample_nearest_neighbor(32, 32)
+      blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: interlace,
+                            filtering: ChunkyPNG::FILTER_UP)
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      decoder = TerminalImage::PngDownsampler.new(stream, 3, 32)
+      stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
+      expect(Tempfile).to receive(:new).once.and_wrap_original do |create, **options|
+        create.call(**options).tap { |file| expect(file).to receive(:close!).once.and_call_original }
+      end
+      allow(decoder).to receive(:sample_row_pixels).and_raise(ChunkyPNG::NotSupported, 'Invalid pixel')
+
+      expect { decoder.decode }.to raise_error(ChunkyPNG::NotSupported, 'Invalid pixel')
+    end
+  end
+
   it 'samples filter-0 rows without building the Up byte map, replay state, or reconstruction buffer' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
