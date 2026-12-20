@@ -77,6 +77,27 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
     end
 
+    [false, true].each do |interlace|
+      it "rejects an impossible preview before decoding (interlace: #{interlace})" do
+        image = ChunkyPNG::Image.new(2, 3, transparent)
+        blob = image.to_blob(interlace: interlace)
+        row = "\e[49m  \e[0m"
+        stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', row.bytesize * 2)
+        expect(TerminalImage::PngPreviewDecoder).not_to receive(:each_row)
+
+        expect { described_class.encode(StringIO.new(blob), width: 80) }
+          .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
+      end
+    end
+
+    it 'accepts a transparent preview fitted exactly to the byte limit' do
+      image = ChunkyPNG::Image.new(4, 6, transparent)
+      expected = "\e[49m  \e[0m\n\e[49m  \e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize)
+
+      expect(described_class.encode(StringIO.new(image.to_blob), width: 2)).to eq(expected)
+    end
+
     it 'preserves complete ANSI rows and their separator at the byte limit' do
       expected = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m"
       stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize)

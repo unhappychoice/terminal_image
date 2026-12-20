@@ -25,7 +25,7 @@ module TerminalImage
     class << self
       def encode(file, width: terminal_width, height: nil)
         output = +''
-        each_row_pair(file, width, height) do |top, bottom|
+        each_row_pair(file, width, height, max_bytes: MAX_OUTPUT_BYTES) do |top, bottom|
           separator = output.empty? ? '' : "\n"
           remaining = MAX_OUTPUT_BYTES - output.bytesize - separator.bytesize
           output << separator << encode_line(top, bottom, remaining)
@@ -49,14 +49,22 @@ module TerminalImage
         nil
       end
 
-      def each_row_pair(file, width, height)
+      def each_row_pair(file, width, height, max_bytes: nil)
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
         header = stream.header_chunk
         fitted = PreviewSize.fit(header.width, header.height, width, height)
+        consume_bytes(max_bytes, minimum_output_bytes(*fitted)) if max_bytes
+
         PngPreviewDecoder.each_row(stream, *fitted).each_slice(2) do |top, bottom|
           yield top, bottom || []
         end
+      end
+
+      def minimum_output_bytes(width, height)
+        rows = (height + 1) / 2
+        blank_row_bytes = DEFAULT_BACKGROUND.bytesize + width + RESET.bytesize
+        (rows * blank_row_bytes) + (rows - 1)
       end
 
       def encode_line(top, bottom, remaining = nil)
