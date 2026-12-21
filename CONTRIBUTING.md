@@ -27,7 +27,7 @@ bundle exec rake build
 ```
 
 The `lint` task runs RuboCop on the library, CLI, and Ruby development and packaging files.
-It also runs RuboCop's Lint and Layout cops on the RSpec suite.
+It also runs RuboCop's Lint, Layout, and Security cops on the RSpec suite.
 
 Run `bundle exec rake format` to apply RuboCop's automatic layout corrections
 to the same files, including specs. Run `bundle exec rake lint` afterward to
