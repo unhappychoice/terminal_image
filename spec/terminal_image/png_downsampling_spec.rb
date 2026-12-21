@@ -359,6 +359,33 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  [1, 2, 4].each do |depth|
+    pixels_per_byte = 8 / depth
+    width = (4 * pixels_per_byte) + 1
+    targets = { (2 * pixels_per_byte) + 1 => nil, 2 * pixels_per_byte => [1, 2, 3, 4], 3 => [1, 3, 4] }
+    targets.each do |target, positions|
+      it "samples #{depth}-bit Up rows with a partial final byte at width #{target}" do
+        pixels = Array.new(width * 5) { |i| ChunkyPNG::Color.rgb((i % (1 << depth)) * 17, 0, 255) }
+        source = ChunkyPNG::Image.new(width, 5, pixels)
+        blob = source.to_blob(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: depth, filtering: ChunkyPNG::FILTER_UP)
+        stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+        expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(target, 3)
+
+        sampling = TerminalImage.const_get(:PngSampling)
+        if positions
+          expect(sampling).to receive(:packed_byte_positions).once.and_wrap_original do |collect, *args|
+            collect.call(*args).tap { |bytes| expect(bytes).to eq(positions) }
+          end
+        else
+          expect(sampling).not_to receive(:packed_byte_positions)
+        end
+
+        expect(stream.header_chunk.depth).to eq(depth)
+        expect(TerminalImage::PngPreviewDecoder.decode(stream, target, 3).pixels).to eq(expected.pixels)
+      end
+    end
+  end
+
   it 'samples alternate RGBA pixels in a wide Up row without per-column allocations' do
     columns = TerminalImage.const_get(:PngSampling).indices(32_768, 16_384)
     row = "\x02".b + ("abcdefgh".b * columns.size)
