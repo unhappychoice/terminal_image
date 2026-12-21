@@ -82,7 +82,8 @@ module TerminalImage
       columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.next_row
       return PngScanline.method(:validate_filter) unless columns
 
-      sampler.decoder(rows, columns.first, line_size, &pass_row_writer(pixels, columns, line_size))
+      sparse_columns = columns.sources unless columns.whole_row?
+      sampler.decoder(rows, sparse_columns, line_size, &pass_row_writer(pixels, columns, line_size))
     end
 
     def decode_full_pass(pixels, (x_shift, x_offset, y_shift, y_offset), line_size)
@@ -113,16 +114,16 @@ module TerminalImage
     end
 
     def pass_row_writer(pixels, columns, line_size)
-      if columns.first.is_a?(Range)
+      if columns.whole_row?
         return ->(target, data, offset) { pixels[target * @width, @width] = full_row(data, offset, line_size, @width) }
       end
 
       ->(target, data, offset) { write_sampled_row(pixels, target, data, offset, columns) }
     end
 
-    def write_sampled_row(pixels, row, buffer, offset, (source, target))
-      sample = sample_row_pixels(buffer, offset, source)
-      target.each_with_index { |x, index| pixels[(row * @width) + x] = sample[index] }
+    def write_sampled_row(pixels, row, buffer, offset, columns)
+      sample = sample_row_pixels(buffer, offset, columns.sources)
+      columns.targets.each_with_index { |x, index| pixels[(row * @width) + x] = sample[index] }
     end
 
     def sample_row_pixels(buffer, offset, columns)
@@ -188,13 +189,15 @@ module TerminalImage
     end
   end
 
-  module PngPassColumns
+  PngPassColumns = Data.define(:sources, :targets, :whole_row?) do
     def self.samples(width, target_width, (shift, offset))
       stride = 1 << shift
       return collect_samples(width, target_width, shift, offset) unless width == target_width * stride
 
       # Pixel centers coincide with every column of the pass at this offset.
-      [0...target_width, 0...target_width] if offset == PngSampling.source_index(0, width, target_width)
+      return unless offset == PngSampling.source_index(0, width, target_width)
+
+      new(0...target_width, 0...target_width, true)
     end
 
     def self.collect_samples(width, target_width, shift, offset)
@@ -208,7 +211,7 @@ module TerminalImage
         sources << (source >> shift)
         targets << target
       end
-      [sources, targets] unless sources.empty?
+      new(sources, targets, false) unless sources.empty?
     end
     private_class_method :collect_samples
   end
@@ -337,8 +340,7 @@ module TerminalImage
       @line_size = line_size
       @pixel_size = pixel_size
       @depth = depth
-      # Aligned Adam7 ranges cover the whole pass, so Up rows need full reconstruction.
-      @columns = columns unless columns.is_a?(Range)
+      @columns = columns
     end
 
     def decode(source, source_offset, row, sampled, final: false, &)
@@ -372,7 +374,7 @@ module TerminalImage
     def sample_byte_positions
       return @columns.map { |x| 1 + ((x * @depth) / 8) }.uniq if @depth < 8
 
-      PngSampling.byte_positions(@columns, @pixel_size)
+      PngSampling.byte_positions(@columns.to_a, @pixel_size)
     end
 
     def decode_full(source, source_offset, row, filter, sampled)
