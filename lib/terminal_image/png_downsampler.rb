@@ -134,6 +134,9 @@ module TerminalImage
   end
 
   class PngSampledScanline
+    DEFERRED_FILTERS = [ChunkyPNG::FILTER_AVERAGE, ChunkyPNG::FILTER_PAETH].freeze
+    private_constant :DEFERRED_FILTERS
+
     def initialize(stream, pixel_size)
       @stream = stream
       @pixel_size = pixel_size
@@ -156,11 +159,29 @@ module TerminalImage
 
         target = rows.take_target(y)
         final = rows.next_row.nil?
-        @scanline.decode(source, offset, y, !target.nil?, final: final) do |data, start|
+        decode_row(source, offset, y, !target.nil?, final) do |data, start|
           yield target, data, start
           @scanline = @scanline.close if final
         end
       end
+    end
+
+    private
+
+    def decode_row(source, offset, row, sampled, final, &)
+      filter = source.getbyte(offset)
+      resolve_deferred(filter, row) if @deferred_source
+      if !sampled && DEFERRED_FILTERS.include?(filter)
+        @deferred_source = source
+        @deferred_offset = offset
+      else
+        @scanline.decode(source, offset, row, sampled, final: final, &)
+      end
+    end
+
+    def resolve_deferred(filter, row)
+      @scanline.decode(@deferred_source, @deferred_offset, row - 1, false) if filter > ChunkyPNG::FILTER_SUB
+      @deferred_source = nil
     end
   end
   private_constant :PngSampledScanline
