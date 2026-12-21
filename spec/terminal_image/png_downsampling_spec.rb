@@ -482,6 +482,50 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  def filtered_stream(source, filters)
+    mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
+    stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
+    data = Zlib.inflate(stream.data_chunks.map(&:content).join)
+    line_size = (source.width * 4) + 1
+
+    filters.each_with_index.reverse_each do |filter, y|
+      offset = y * line_size
+      previous = y.zero? ? nil : offset - line_size
+      source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+    end
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+    stream
+  end
+
+  %i[average paeth].product(%i[none sub]).each do |filter, independent|
+    it "skips unsampled #{filter} rows followed by #{independent}" do
+      blob = filtered_stream(image, ([filter, independent] * 5) + [filter]).to_blob
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
+      expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+        build.call(*args).tap do |scanline|
+          allow(scanline).to receive(:unfilter).and_call_original
+          expect(scanline).not_to receive(:unfilter).with(anything, anything, satisfy(&:even?))
+        end
+      end
+
+      expect(TerminalImage::PngDownsampler.new(stream, 7, 5).decode.pixels).to eq(expected.pixels)
+    end
+  end
+
+  [
+    %i[none average up sub paeth average paeth average paeth none sub],
+    %i[sub paeth average none up up average paeth up sub none]
+  ].each do |filters|
+    it "resolves deferred dependencies for #{filters.join(' ')}" do
+      blob = filtered_stream(image, filters).to_blob
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 2)
+
+      expect(TerminalImage::PngDownsampler.new(stream, 7, 2).decode.pixels).to eq(expected.pixels)
+    end
+  end
+
   it 'samples filter-0 rows without building the Up byte map, replay state, or reconstruction buffer' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_NONE)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
@@ -571,18 +615,8 @@ RSpec.describe 'PNG preview decoding' do
     it "matches full decode when Average and Paeth follow Up runs with #{storage} replay storage" do
       batched = %i[batch_failure flush_failure].include?(storage)
       source = batched ? image : image.resample_nearest_neighbor(10_001, image.height)
-      mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
-      stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
-      data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-      filters = %i[none up up up average sub up up paeth up sub]
+      stream = filtered_stream(source, %i[none up up up average sub up up paeth up sub])
       line_size = (source.width * 4) + 1
-
-      filters.each_with_index.reverse_each do |filter, y|
-        offset = y * line_size
-        previous = y.zero? ? nil : offset - line_size
-        source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
-      end
-      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
       stub_const('TerminalImage::PngUpReplay::BATCH_SIZE', 2 * line_size) if batched
       byte_limit = batched || storage == :first_write_failure ? 0 : 60_000
