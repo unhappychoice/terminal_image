@@ -288,6 +288,41 @@ RSpec.describe 'bounded previews' do
         end
       end
 
+      context 'with Softimage PIC input' do
+        header = [0x5380f634, 3.0, 'PICT', 8, 8, 1.0, 3, 0].pack('Ngx80a4nngnn')
+
+        it 'encodes and shows an 8x8 raster within 4x4 bounds' do
+          source = StringIO.new(header + [0, 8, 0, 224].pack('C*') + ("\xff\0\0".b * 64))
+          source.pos = 3
+          output = TerminalImage.encode(source, sixel: true, size: [4, 4])
+
+          expect(output).to include('"1;1;4;4#')
+          expect(source.pos).to eq(3)
+          expect { TerminalImage.show(source, sixel: true, size: [4, 4]) }.to output("#{output}\n").to_stdout
+          expect(source.pos).to eq(3)
+        end
+
+        {
+          'a truncated marker' => header.byteslice(0, 91),
+          'a truncated height' => header.byteslice(0, 95),
+          'a truncated header' => header.byteslice(0, 103),
+          'an invalid signature' => header.sub('S', 'X'),
+          'an invalid marker' => header.sub('PICT', 'XXXX'),
+          'a zero width' => header.dup.tap { |data| data.setbyte(93, 0) },
+          'a zero height' => header.dup.tap { |data| data.setbyte(95, 0) }
+        }.each do |description, malformed|
+          it "rejects #{description} before conversion" do
+            source = StringIO.new(malformed)
+            source.pos = 3
+            expect(Process).not_to receive(:spawn)
+
+            expect { TerminalImage.encode(source, sixel: true, size: [4, 4]) }
+              .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+            expect(source.pos).to eq(3)
+          end
+        end
+      end
+
       { [4, 2] => '3;1', [2, 1] => '2;1' }.each do |size, dimensions|
         context "with a JPEG and size #{size.inspect}" do
           let(:source) { StringIO.new(File.binread('spec/files/orientation-6.jpg')) }

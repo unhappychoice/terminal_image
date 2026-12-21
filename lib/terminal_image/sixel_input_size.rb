@@ -1,10 +1,31 @@
 # frozen_string_literal: true
 
+require 'chunky_png'
+
 module TerminalImage
   module SixelInputSize
+    PIC_HEADER_SIZE = 104
     DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
     HEADER_PARAMETER_BYTES = [*(9..13), 32, 59, *(48..57)].freeze
-    private_constant :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
+    private_constant :PIC_HEADER_SIZE, :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
+
+    def self.fixed_header_dimensions(file)
+      file.rewind
+      header = file.read(PIC_HEADER_SIZE).to_s.b
+      return if header.bytesize < 10
+      return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
+      return header.unpack('n2', offset: 92) if softimage_pic_header?(header)
+      return unless header.bytesize >= 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
+      return unless header.byteslice(12, 4) == 'IHDR'
+
+      header.unpack('NN', offset: 16)
+    end
+
+    def self.softimage_pic_header?(header)
+      header.bytesize == PIC_HEADER_SIZE && header.start_with?("\x53\x80\xf6\x34".b) &&
+        header.byteslice(88, 4) == 'PICT'
+    end
+    private_class_method :softimage_pic_header?
 
     def self.sixel_dimensions(file)
       format = sixel_header(file)

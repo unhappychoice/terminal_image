@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'chunky_png'
 require 'fastimage'
 require 'io/nonblock'
 require 'strscan'
@@ -105,7 +104,7 @@ module TerminalImage
       end
 
       def source_dimensions(file)
-        dimensions = png_or_gif_dimensions(file)
+        dimensions = SixelInputSize.fixed_header_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
         fast_image_dimensions(file) if %i[jpeg bmp].include?(FastImage.type(file))
@@ -128,17 +127,6 @@ module TerminalImage
         return dimensions if width&.positive? && height&.positive?
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
-      end
-
-      def png_or_gif_dimensions(file)
-        file.rewind
-        header = file.read(24).to_s.b
-        return if header.bytesize < 10
-        return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
-        return unless header.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
-        return unless header.byteslice(12, 4) == 'IHDR'
-
-        header.unpack('NN', offset: 16)
       end
 
       def with_converter_input(file, header, header_size, &)

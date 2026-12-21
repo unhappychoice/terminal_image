@@ -446,6 +446,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       end
 
       {
+        'Softimage PIC' => [0x5380f634, 'PICT', 8000, 8000].pack('Nx84a4nnx8'),
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
         'Sixel raster attributes' => "\ePq\"1;1;8000;8000~\e\\",
         'Sixel painted bounds' => "\ePq\"1;1;1;1!8000~#{'-' * 1333}A\e\\"
