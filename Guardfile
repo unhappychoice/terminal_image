@@ -66,7 +66,7 @@ guard :scoped_rubocop, targets: ruby_targets do
   watch(%r{\Alib/(?:.+/)?\.rubocop(?:_todo)?\.yml\z}) { |m| File.dirname(m[0]) }
 end
 
-guard :scoped_rubocop, targets: ['spec'], cli: %w[--only Lint,Layout] do
+guard :scoped_rubocop, targets: ['spec'], cli: %w[--only Lint,Layout,Security] do
   watch(%r{\Aspec/.+\.rb\z})
   watch(config) { 'spec' }
   watch(%r{\Aspec/(?:.+/)?\.rubocop(?:_todo)?\.yml\z}) { |m| File.dirname(m[0]) }
