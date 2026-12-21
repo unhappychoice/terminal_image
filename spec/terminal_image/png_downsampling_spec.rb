@@ -493,6 +493,38 @@ RSpec.describe 'PNG preview decoding' do
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
   end
 
+  describe 'ANSI previews sampled entirely from the final Adam7 pass' do
+    let(:source) { image.crop(0, 0, 12, 10) }
+    let(:stream) { source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true) }
+
+    it 'emits complete ANSI lines before rejecting a truncated last scanline' do
+      resized = ChunkyPNG::Image.from_blob(stream.to_blob).resample_nearest_neighbor(6, 5)
+      expected = encoder.encode(StringIO.new(resized.to_blob), width: 6).lines(chomp: true)
+      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(stream.imagedata.byteslice(0...-1))
+
+      rows = []
+      expect { encoder.each_row(StringIO.new(stream.to_blob), width: 6) { |row| rows << row } }
+        .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid stream length!')
+      expect(rows).to eq(expected.first(2))
+    end
+
+    it 'rejects an invalid filter in an earlier pass before emitting any rows' do
+      data = stream.imagedata
+      data.setbyte(0, 5)
+      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+
+      rows = []
+      expect { encoder.each_row(StringIO.new(stream.to_blob), width: 6) { |row| rows << row } }
+        .to raise_error(ChunkyPNG::NotSupported, 'Unknown filter type: 5!')
+      expect(rows).to be_empty
+    end
+
+    it 'matches full decoding when sampling every third row of the final pass' do
+      blob = source.resample_nearest_neighbor(12, 12).to_blob(interlace: true, filtering: ChunkyPNG::FILTER_UP)
+      expect_reference_output(blob, width: 2, height: 2)
+    end
+  end
+
   it 'emits no ANSI rows when the final scanline of a full-size Adam7 PNG is malformed' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
     data = stream.imagedata
@@ -877,7 +909,7 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   { 'non-interlaced Sub-filtered' => false, 'Adam7' => true }.each do |format, interlace|
-    it "streams a 4000 × 4000 #{format} PNG into an 80 × 80 raster" do
+    it "streams a 4000 × 4000 #{format} PNG as an 80 × 80 preview without a raster" do
       stream = ChunkyPNG::Image.new(1, 1, colors.first)
                                .to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, interlace: interlace)
       stream.header_chunk.width = stream.header_chunk.height = 4_000
@@ -901,10 +933,8 @@ RSpec.describe 'PNG preview decoding' do
 
       expect(ChunkyPNG::Chunk::ImageData).not_to receive(:combine_chunks)
       expect(ChunkyPNG::Image).not_to receive(:from_datastream)
-      if interlace
-        expect(ChunkyPNG::Canvas).to receive(:new).with(80, 80, Array.new(6_400, colors.first)).and_call_original
-      else
-        expect(ChunkyPNG::Canvas).not_to receive(:new)
+      expect(ChunkyPNG::Canvas).not_to receive(:new)
+      unless interlace
         expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
           build.call(*args).tap do |scanline|
             expect(scanline).to receive(:unfilter).exactly(80).times.and_call_original

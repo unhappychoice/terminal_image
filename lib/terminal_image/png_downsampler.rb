@@ -24,6 +24,9 @@ module TerminalImage
   private_constant :PngSampling
 
   class PngDownsampler
+    FINAL_ADAM7_PASS = 6
+    private_constant :FINAL_ADAM7_PASS
+
     def initialize(stream, width, height)
       @stream = stream
       @header = stream.header_chunk
@@ -46,7 +49,7 @@ module TerminalImage
     def each_row(&emit)
       return enum_for(__method__) unless emit
 
-      return stream_rows(&emit) unless @interlaced
+      return stream_rows(&emit) if !@interlaced || final_pass_only?
 
       image = decode
       image.height.times { |y| emit.call(image.row(y)) }
@@ -54,11 +57,26 @@ module TerminalImage
 
     private
 
+    def final_pass_only?
+      return false if @height == @header.height
+
+      # The final Adam7 pass contains every column of each odd source row.
+      @height.times.all? { |y| PngSampling.source_index(y, @header.height, @height).odd? }
+    end
+
+    def stream_row_sampler
+      return PngRowSampler.new(@header.height, @height) unless @interlaced
+
+      offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(FINAL_ADAM7_PASS)
+      PngPassRows.new(@header.height, @height, offsets.last(2))
+    end
+
     def stream_rows(&emit)
-      columns = PngSampling.indices(@header.width, @width) unless @unscaled
-      rows = PngRowSampler.new(@header.height, @height)
-      PngSampledScanline.new(@stream, @pixel_size).each_pass do |sampler, _, line_size|
-        sampler.decoder(rows, columns, line_size) do |_, buffer, offset|
+      columns = PngSampling.indices(@header.width, @width) unless @width == @header.width
+      PngSampledScanline.new(@stream, @pixel_size).each_pass do |sampler, pass, line_size|
+        next PngScanline.method(:validate_filter) if @interlaced && pass != FINAL_ADAM7_PASS
+
+        sampler.decoder(stream_row_sampler, columns, line_size) do |_, buffer, offset|
           @pixel_decoder ||= PngPixelDecoder.new(@stream, @pixel_size) unless @keyed_decoder
           row = columns ? sample_row_pixels(buffer, offset, columns) : full_row(buffer, offset, line_size, @width)
           emit.call(row)
