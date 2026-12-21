@@ -258,11 +258,29 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
-  it 'represents aligned Adam7 columns as ranges and skips the opposite offset' do
-    columns = TerminalImage.const_get(:PngPassColumns)
+  describe 'Adam7 column selection' do
+    let(:columns) { TerminalImage.const_get(:PngPassColumns) }
 
-    expect(columns.samples(4096, 2048, [1, 1])).to eq([0...2048, 0...2048])
-    expect(columns.samples(4096, 2048, [1, 0])).to be_nil
+    it 'covers the whole row when pass and output columns align' do
+      selection = columns.samples(4096, 2048, [1, 1])
+
+      expect(selection).to be_whole_row
+      expect(selection.sources.to_a).to eq((0...2048).to_a)
+      expect(selection.targets.to_a).to eq((0...2048).to_a)
+    end
+
+    it 'maps a contiguous subset to its output columns' do
+      selection = columns.samples(10, 4, [1, 0])
+
+      expect(selection).not_to be_whole_row
+      expect(selection.sources.to_a).to eq([3, 4])
+      expect(selection.targets.to_a).to eq([2, 3])
+    end
+
+    it 'skips passes with no selected columns' do
+      expect(columns.samples(4096, 2048, [1, 0])).to be_nil
+      expect(columns.samples(10, 4, [3, 4])).to be_nil
+    end
   end
 
   {
@@ -276,19 +294,25 @@ RSpec.describe 'PNG preview decoding' do
       blob = source.to_blob(**options, interlace: true, filtering: ChunkyPNG::FILTER_UP)
       decoded = ChunkyPNG::Image.from_blob(blob)
 
+      sampled_positions = false
       expect(TerminalImage.const_get(:PngScanline)).to receive(:new).at_least(:once).and_wrap_original do |build, *args|
         build.call(*args).tap do |scanline|
-          expect(scanline).not_to receive(:sample_byte_positions) if args.last.is_a?(Range)
+          allow(scanline).to receive(:sample_byte_positions).and_wrap_original do |positions|
+            sampled_positions = true
+            positions.call
+          end
         end
       end
 
       [2048, 1731].each do |width|
+        sampled_positions = false
         stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
         decoder = TerminalImage::PngDownsampler.new(stream, width, 5)
         expect(decoder).not_to receive(:sample_row_pixels) if width == 2048
         expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
 
         expect(decoder.decode.pixels).to eq(decoded.resample_nearest_neighbor(width, 5).pixels)
+        expect(sampled_positions).to eq(width == 1731)
       end
     end
   end
