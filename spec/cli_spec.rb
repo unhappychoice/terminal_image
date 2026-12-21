@@ -305,6 +305,33 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'rejects HTTP 206 even when the response contains a renderable PNG' do
+    png = File.binread(image)
+    headers = "HTTP/1.1 206 Partial Content\r\nContent-Length: #{png.bytesize}\r\nConnection: close\r\n\r\n"
+
+    serve_response(headers.b + png) do |url|
+      stdout, stderr, status = run_command(url)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stdout).to be_empty
+      expect(stderr).to eq("terminal_image: Image download returned HTTP 206 Partial Content\n")
+    end
+  end
+
+  it 'reports byte counts and skips rendering when the body is shorter than Content-Length' do
+    png = File.binread(image)
+    expected = png.bytesize + 1
+    headers = "HTTP/1.1 200 OK\r\nContent-Length: #{expected}\r\nConnection: close\r\n\r\n"
+
+    serve_response(headers.b + png) do |url|
+      stdout, stderr, status = run_command(url)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stdout).to be_empty
+      expect(stderr).to eq("terminal_image: Incomplete image download: received #{png.bytesize} of #{expected} bytes\n")
+    end
+  end
+
   it 'omits the signature from malformed redirect errors' do
     TCPServer.open('127.0.0.1', 0) do |server|
       responder = Thread.new do
