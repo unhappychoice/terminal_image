@@ -14,11 +14,41 @@ module TerminalImage
       (((2 * target) + 1) * source_size) / (2 * target_size)
     end
 
+    def self.sparse_byte_positions(columns, depth, pixel_size, byte_count)
+      if depth < 8
+        return if full_packed_byte_coverage?(columns, depth, byte_count)
+
+        packed_byte_positions(columns, depth)
+      elsif columns.size * pixel_size != byte_count
+        byte_positions(columns.to_a, pixel_size)
+      end
+    end
+
     def self.byte_positions(columns, pixel_size)
       Array.new(columns.size * pixel_size) do |index|
         column = columns[index / pixel_size]
         1 + (column * pixel_size) + (index % pixel_size)
       end
+    end
+
+    def self.packed_byte_positions(columns, depth)
+      columns.each_with_object([]) do |x, positions|
+        position = 1 + ((x * depth) / 8)
+        positions << position unless positions.last == position
+      end
+    end
+
+    def self.full_packed_byte_coverage?(columns, depth, byte_count)
+      return false if columns.size < byte_count
+
+      covered = 0
+      columns.each do |x|
+        byte = (x * depth) / 8
+        return false if byte > covered
+
+        covered += 1 if byte == covered
+      end
+      covered == byte_count
     end
   end
   private_constant :PngSampling
@@ -365,16 +395,13 @@ module TerminalImage
     def start_up_replay
       return unless @columns
 
-      positions = sample_byte_positions
+      @sample_positions = sample_byte_positions
       @columns = nil
-      @sample_positions = positions unless positions.size == @line_size - 1
       @up_replay = PngUpReplay.new(@line_size) if @sample_positions
     end
 
     def sample_byte_positions
-      return @columns.map { |x| 1 + ((x * @depth) / 8) }.uniq if @depth < 8
-
-      PngSampling.byte_positions(@columns.to_a, @pixel_size)
+      PngSampling.sparse_byte_positions(@columns, @depth, @pixel_size, @line_size - 1)
     end
 
     def decode_full(source, source_offset, row, filter, sampled)
