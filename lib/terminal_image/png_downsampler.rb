@@ -85,7 +85,7 @@ module TerminalImage
     end
 
     def stream_rows(&emit)
-      columns = PngSampling.indices(@header.width, @width) unless @unscaled
+      columns = PngSampling.indices(@header.width, @width) if @width < @header.width
       rows = PngRowSampler.new(@header.height, @height)
       PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, _, line_size|
         sampler.decoder(rows, columns, line_size) do |_, buffer, offset|
