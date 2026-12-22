@@ -35,7 +35,18 @@ the batch, and exits with status 1 if any input failed.
 | `TerminalImage.encode_url(url, sixel: nil, size: nil, download_timeout: 30)` | HTTP(S) URL | Downloads the image and returns the encoded preview as a string |
 
 Open local images in binary mode (`'rb'`). When using either URL method, pass
-a trusted URL without embedded credentials. Downloads are limited to 10 MiB.
+a trusted URL without embedded credentials.
+
+Both URL methods and the CLI enforce two separate download limits:
+
+- The image body and any redirect bodies read along the way share a 10 MiB limit.
+- Each chunked HTTP response has its own 10 MiB limit for chunk-size lines
+  (including extensions) and trailer lines combined.
+
+If either limit is exceeded, the Ruby methods raise `TerminalImage::ImageTooLarge`
+before rendering and the CLI reports the error on stderr. If a small image
+fails because of redirect bodies, try the final trusted image URL directly.
+
 The entire download, including redirects, has a 30-second deadline by default.
 Pass a finite positive number of seconds up to 2,147,483,647 as `download_timeout:` to change it.
 Fractional seconds are supported. Values outside this range raise `ArgumentError` before a connection is opened.

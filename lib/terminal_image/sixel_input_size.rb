@@ -1,23 +1,49 @@
 # frozen_string_literal: true
 
+require 'chunky_png'
 require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelInputSize
+    Metadata = Data.define(:dimensions, :header_size, :spaced)
+    PIC_HEADER_SIZE = 104
     DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
     HEADER_PARAMETER_BYTES = [*(9..13), 32, 59, *(48..57)].freeze
-    private_constant :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
+    private_constant :PIC_HEADER_SIZE, :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
 
-    def self.sixel_dimensions(file)
-      format = sixel_header(file)
-      return unless format
+    def self.header_dimensions(file)
+      file.rewind
+      header = file.read(PIC_HEADER_SIZE).to_s.b
+      return hdr_dimensions(file, header) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
+      return if header.bytesize < 10
+      return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
+      return header.unpack('n2', offset: 92) if softimage_pic_header?(header)
 
-      yield file.pos if format == :spaced && block_given?
-
-      read_raster(file)
+      png_dimensions(header)
     end
 
-    def self.read_raster(file)
+    def self.png_dimensions(header)
+      return unless header.bytesize >= 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
+      return unless header.byteslice(12, 4) == 'IHDR'
+
+      header.unpack('NN', offset: 16)
+    end
+    private_class_method :png_dimensions
+
+    def self.softimage_pic_header?(header)
+      header.bytesize == PIC_HEADER_SIZE && header.start_with?("\x53\x80\xf6\x34".b) &&
+        header.byteslice(88, 4) == 'PICT'
+    end
+    private_class_method :softimage_pic_header?
+
+    def self.read(file)
+      header_size, spaced = sixel_header(file)
+      return unless header_size
+
+      Metadata.new(raster_dimensions(file), header_size, spaced)
+    end
+
+    def self.raster_dimensions(file)
       buffer = ''.b
       raster = SixelRaster.new
       while file.read(16 * 1024, buffer)
@@ -27,22 +53,24 @@ module TerminalImage
       end
       raster.dimensions
     end
-    private_class_method :read_raster
+    private_class_method :raster_dimensions
 
     def self.sixel_header(file)
       DCS_PREFIXES.each do |prefix|
         file.rewind
-        return read_header_parameters(file) if file.read(prefix.bytesize)&.b == prefix
+        return read_header_parameters(file, prefix.bytesize) if file.read(prefix.bytesize)&.b == prefix
       end
       nil
     end
+    private_class_method :sixel_header
 
-    def self.read_header_parameters(file)
-      format = :plain
+    def self.read_header_parameters(file, size)
+      spaced = false
       while (byte = file.getbyte) && HEADER_PARAMETER_BYTES.include?(byte)
-        format = :spaced if byte == 32
+        size += 1
+        spaced = true if byte == 32
       end
-      format if byte == 'q'.ord
+      [size + 1, spaced] if byte == 'q'.ord
     end
     private_class_method :read_header_parameters
 
