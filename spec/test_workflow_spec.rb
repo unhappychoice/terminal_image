@@ -19,7 +19,7 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(lint_job.fetch('steps')).to include(a_hash_including('run' => 'bundle exec rake lint'))
   end
 
-  it 'formats the same Ruby files it lints and limits spec checks to Lint and Layout' do
+  it 'formats the same Ruby files it lints and limits spec checks to Lint, Layout, and Security' do
     targets = 'lib exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec'
     context = Object.new.extend(Rake::DSL)
     allow(context).to receive(:sh)
@@ -29,7 +29,7 @@ RSpec.describe 'GitHub Actions test workflow' do
       Rake::Task[:lint].invoke
       expect(context).to have_received(:sh).twice
       expect(context).to have_received(:sh).with("bundle exec rubocop #{targets}")
-      expect(context).to have_received(:sh).with('bundle exec rubocop --only Lint,Layout spec')
+      expect(context).to have_received(:sh).with('bundle exec rubocop --only Lint,Layout,Security spec')
 
       Rake::Task[:format].invoke
     end
