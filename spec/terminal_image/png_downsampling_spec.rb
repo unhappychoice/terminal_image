@@ -69,7 +69,7 @@ RSpec.describe 'PNG preview decoding' do
 
   it 'samples RGB pixels at a nonzero row offset without slicing the source string' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
-    decoder = TerminalImage.const_get(:PngPixelDecoder).new(stream, 3)
+    decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, 3)
     buffer = "prefix\x00\xff\x00\x00\x00\xff\x00\x00\x00\xff".b
     expect(buffer).not_to receive(:byteslice)
 
@@ -308,7 +308,10 @@ RSpec.describe 'PNG preview decoding' do
         sampled_positions = false
         stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
         decoder = TerminalImage::PngDownsampler.new(stream, width, 5)
-        expect(decoder).not_to receive(:sample_row_pixels) if width == 2048
+        decoder_class = TerminalImage.const_get(:PngPixelDecoder)
+        expect(decoder_class).to receive(:build).with(stream, anything).and_wrap_original do |build, *args|
+          build.call(*args).tap { |pixels| expect(pixels).not_to receive(:decode_sample) if width == 2048 }
+        end
         expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
 
         expect(decoder.decode.pixels).to eq(decoded.resample_nearest_neighbor(width, 5).pixels)
@@ -476,7 +479,10 @@ RSpec.describe 'PNG preview decoding' do
       expect(Tempfile).to receive(:new).once.and_wrap_original do |create, **options|
         create.call(**options).tap { |file| expect(file).to receive(:close!).once.and_call_original }
       end
-      allow(decoder).to receive(:sample_row_pixels).and_raise(ChunkyPNG::NotSupported, 'Invalid pixel')
+      decoder_class = TerminalImage.const_get(:PngPixelDecoder)
+      pixels = instance_double(decoder_class)
+      allow(decoder_class).to receive(:build).and_return(pixels)
+      allow(pixels).to receive(:decode_sample).and_raise(ChunkyPNG::NotSupported, 'Invalid pixel')
 
       expect { decoder.decode }.to raise_error(ChunkyPNG::NotSupported, 'Invalid pixel')
     end
@@ -716,14 +722,15 @@ RSpec.describe 'PNG preview decoding' do
     RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
   }.each do |format, (mode, key, opaque, rgb)|
     it "decodes full and sampled 16-bit #{format} rows at a nonzero offset without slicing" do
-      decoder = TerminalImage.const_get(:PngTransparencyKey16).new(key.pack('n*'), key.size * 2)
+      stream = ChunkyPNG::Datastream.from_io(keyed_png(mode, key, opaque))
+      decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, key.size * 2)
       buffer = "prefix\x00".b + (key + key + opaque).pack('n*')
       expect(buffer).not_to receive(:byteslice)
 
       transparent = ChunkyPNG::Color::TRANSPARENT
       visible = ChunkyPNG::Color.rgb(*rgb)
-      expect(decoder.decode_row(buffer, 6, 0...3)).to eq([transparent, transparent, visible])
-      expect(decoder.decode_row(buffer, 6, [0, 2])).to eq([transparent, visible])
+      expect(decoder.decode_full_row(buffer, 6, buffer.bytesize - 6, 3)).to eq([transparent, transparent, visible])
+      expect(decoder.decode_sample(buffer, 6, [0, 2])).to eq([transparent, visible])
     end
 
     it "preserves the full 16-bit #{format} transparency key in an unscaled Adam7 PNG" do
