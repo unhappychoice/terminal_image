@@ -561,6 +561,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       end
 
       {
+        'Softimage PIC' => [0x5380f634, 'PICT', 8000, 8000].pack('Nx84a4nnx8'),
         'PSD' => '8BPS'.b + [1, 3, 8000, 8000, 8, 3].pack('nx6nNNnn'),
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
         'P1' => "P1\n8000 8000\n",
