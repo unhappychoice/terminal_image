@@ -10,7 +10,7 @@ ruby_targets = 'lib exe/terminal_image bin/console Gemfile Rakefile Guardfile te
 desc 'Check Ruby lint and formatting with RuboCop'
 task :lint do
   sh "bundle exec rubocop #{ruby_targets}"
-  sh 'bundle exec rubocop --only Lint,Layout spec'
+  sh 'bundle exec rubocop --only Lint,Layout,Security spec'
 end
 
 desc 'Format Ruby sources and specs with RuboCop'

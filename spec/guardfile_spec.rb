@@ -5,7 +5,7 @@ require 'guard/dsl'
 
 RSpec.describe 'Guardfile' do
   let(:ruby_files) { %w[exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec] }
-  let(:spec_options) { %w[--only Lint,Layout] }
+  let(:spec_options) { %w[--only Lint,Layout,Security] }
   let(:checks) { [] }
   let(:plugins) { Guard.state.session.plugins.all.grep(Guard::RuboCop) }
 
@@ -35,7 +35,7 @@ RSpec.describe 'Guardfile' do
     expect(checks).to contain_exactly([nil, ['lib', *ruby_files]], [spec_options, ['spec']])
   end
 
-  it 'checks only changed targets and restricts specs to Lint and Layout' do
+  it 'checks only changed targets and restricts specs to Lint, Layout, and Security' do
     sources = ['lib/terminal_image/version.rb', *ruby_files]
     specs = %w[spec/cli_spec.rb spec/spec_helper.rb]
     modify(*sources, *specs, 'bin/setup', 'README.md')

@@ -150,6 +150,36 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'rejects mixed Average and sampled Up rows before inflating ANSI and Kitty previews' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    stream.header_chunk.width = 1_250_000
+    stream.header_chunk.height = 2
+    stream.header_chunk.depth = 16
+    row = "\x00".b * (stream.header_chunk.width * 8)
+    data = ChunkyPNG::FILTER_AVERAGE.chr << row << ChunkyPNG::FILTER_UP.chr << row
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+    blob = stream.to_blob
+    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
+    expect(Zlib::Inflate).not_to receive(:new)
+
+    expect { encoder.encode(StringIO.new(blob), width: 80) }
+      .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [40, 1]) }
+      .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+  end
+
+  [[1, 1, 3], [2, 2, 3], [2, 1, 4]].each do |height, target_width, budget_rows|
+    it "accepts a 2 × #{height} PNG at the scanline budget for width #{target_width}" do
+      source = ChunkyPNG::Image.new(2, height, colors.first)
+      blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget_rows * 9)
+
+      expect(TerminalImage::PngPreviewDecoder.decode(stream, target_width, height).pixels)
+        .to eq(Array.new(target_width * height, colors.first))
+    end
+  end
+
   it 'decodes every pixel of an unscaled non-interlaced PNG with filtered rows' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
@@ -359,6 +389,33 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  [1, 2, 4].each do |depth|
+    pixels_per_byte = 8 / depth
+    width = (4 * pixels_per_byte) + 1
+    targets = { (2 * pixels_per_byte) + 1 => nil, 2 * pixels_per_byte => [1, 2, 3, 4], 3 => [1, 3, 4] }
+    targets.each do |target, positions|
+      it "samples #{depth}-bit Up rows with a partial final byte at width #{target}" do
+        pixels = Array.new(width * 5) { |i| ChunkyPNG::Color.rgb((i % (1 << depth)) * 17, 0, 255) }
+        source = ChunkyPNG::Image.new(width, 5, pixels)
+        blob = source.to_blob(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: depth, filtering: ChunkyPNG::FILTER_UP)
+        stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+        expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(target, 3)
+
+        sampling = TerminalImage.const_get(:PngSampling)
+        if positions
+          expect(sampling).to receive(:packed_byte_positions).once.and_wrap_original do |collect, *args|
+            collect.call(*args).tap { |bytes| expect(bytes).to eq(positions) }
+          end
+        else
+          expect(sampling).not_to receive(:packed_byte_positions)
+        end
+
+        expect(stream.header_chunk.depth).to eq(depth)
+        expect(TerminalImage::PngPreviewDecoder.decode(stream, target, 3).pixels).to eq(expected.pixels)
+      end
+    end
+  end
+
   it 'samples alternate RGBA pixels in a wide Up row without per-column allocations' do
     columns = TerminalImage.const_get(:PngSampling).indices(32_768, 16_384)
     row = "\x02".b + ("abcdefgh".b * columns.size)
@@ -452,6 +509,50 @@ RSpec.describe 'PNG preview decoding' do
       allow(decoder).to receive(:sample_row_pixels).and_raise(ChunkyPNG::NotSupported, 'Invalid pixel')
 
       expect { decoder.decode }.to raise_error(ChunkyPNG::NotSupported, 'Invalid pixel')
+    end
+  end
+
+  def filtered_stream(source, filters)
+    mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
+    stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
+    data = Zlib.inflate(stream.data_chunks.map(&:content).join)
+    line_size = (source.width * 4) + 1
+
+    filters.each_with_index.reverse_each do |filter, y|
+      offset = y * line_size
+      previous = y.zero? ? nil : offset - line_size
+      source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+    end
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+    stream
+  end
+
+  %i[average paeth].product(%i[none sub]).each do |filter, independent|
+    it "skips unsampled #{filter} rows followed by #{independent}" do
+      blob = filtered_stream(image, ([filter, independent] * 5) + [filter]).to_blob
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
+      expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+        build.call(*args).tap do |scanline|
+          allow(scanline).to receive(:unfilter).and_call_original
+          expect(scanline).not_to receive(:unfilter).with(anything, anything, satisfy(&:even?))
+        end
+      end
+
+      expect(TerminalImage::PngDownsampler.new(stream, 7, 5).decode.pixels).to eq(expected.pixels)
+    end
+  end
+
+  [
+    %i[none average up sub paeth average paeth average paeth none sub],
+    %i[sub paeth average none up up average paeth up sub none]
+  ].each do |filters|
+    it "resolves deferred dependencies for #{filters.join(' ')}" do
+      blob = filtered_stream(image, filters).to_blob
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 2)
+
+      expect(TerminalImage::PngDownsampler.new(stream, 7, 2).decode.pixels).to eq(expected.pixels)
     end
   end
 
@@ -576,18 +677,8 @@ RSpec.describe 'PNG preview decoding' do
     it "matches full decode when Average and Paeth follow Up runs with #{storage} replay storage" do
       batched = %i[batch_failure flush_failure].include?(storage)
       source = batched ? image : image.resample_nearest_neighbor(10_001, image.height)
-      mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
-      stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
-      data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-      filters = %i[none up up up average sub up up paeth up sub]
+      stream = filtered_stream(source, %i[none up up up average sub up up paeth up sub])
       line_size = (source.width * 4) + 1
-
-      filters.each_with_index.reverse_each do |filter, y|
-        offset = y * line_size
-        previous = y.zero? ? nil : offset - line_size
-        source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
-      end
-      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
 
       stub_const('TerminalImage::PngUpReplay::BATCH_SIZE', 2 * line_size) if batched
       byte_limit = batched || storage == :first_write_failure ? 0 : 60_000
