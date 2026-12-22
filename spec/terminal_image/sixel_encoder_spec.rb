@@ -318,6 +318,19 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  it 'keeps the original 8-bit maximum and every raster byte when replacing a space separator' do
+    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+    raster = " \t\n\r#\0\x7f".b
+    source = StringIO.new("P5\n7 1\n127 ".b + raster)
+
+    expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+      expect(input.read).to eq("P5\n7 1\n127\n".b + raster)
+      'preview'
+    end
+
+    expect(TerminalImage.encode(source, sixel: true)).to eq('preview')
+  end
+
   it 'normalizes a sized 16-bit PGM before passing it to the converter for resizing' do
     allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
     allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
@@ -480,6 +493,21 @@ RSpec.describe TerminalImage::SixelEncoder do
 
           expect { TerminalImage.public_send(method, source, **options) }
             .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
+          expect(source.pos).to eq(3)
+        end
+      end
+
+      { 'P5' => "\n\xff", 'P6' => " \t\n\xff\0\0" }.each do |magic, pixels|
+        it "preserves #{magic} pixels after a space separator in encode and show" do
+          header = "#{magic}\n32 32\n255"
+          raster = pixels.b * 512
+          expected = TerminalImage.encode(StringIO.new("#{header}\n".b + raster), **options)
+          source = StringIO.new("#{header} ".b + raster)
+          source.pos = 3
+
+          expect(TerminalImage.encode(source, **options)).to eq(expected)
+          expect(source.pos).to eq(3)
+          expect { TerminalImage.show(source, **options) }.to output("#{expected.chomp}\n").to_stdout
           expect(source.pos).to eq(3)
         end
       end
