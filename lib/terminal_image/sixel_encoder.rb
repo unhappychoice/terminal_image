@@ -72,11 +72,10 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         with_conversion_deadline do
-          header = PNMHeader.read(file)
-          source, header_size = check_raster(file, header)
+          source, header = check_raster(file)
           dimensions = yield(source || validate_dimensions(FastImage.size(file))) if block_given?
           command = converter_command(executable, dimensions)
-          with_converter_input(file, header, header_size) { |input| Converter.run(input, command, destination) }
+          with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
         end
       ensure
         file.pos = position if position
@@ -96,13 +95,16 @@ module TerminalImage
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def check_raster(file, header)
-        header_size = nil
+      def check_raster(file)
+        header = PNMHeader.read(file)
         dimensions = header&.dimensions || source_dimensions(file)
-        dimensions ||= SixelInputSize.sixel_dimensions(file) { |size| header_size = size }
+        unless dimensions
+          header = SixelInputSize.read(file)
+          dimensions = header&.dimensions
+        end
         dimensions ||= SixelInputSize.tga_dimensions(file)
         RasterLimit.check(*dimensions) if dimensions
-        [dimensions, header_size]
+        [dimensions, header]
       end
 
       def source_dimensions(file)
@@ -138,10 +140,18 @@ module TerminalImage
 
         header.unpack('NN', offset: 16)
       end
+    end
 
-      def with_converter_input(file, header, header_size, &)
-        return normalize_pnm(file, header, &) if header&.normalize?
+    module InputPreparation
+      private
 
+      def with_converter_input(file, header, &)
+        case header
+        when PNMHeader::Metadata
+          return normalize_pnm(file, header, &) if header.normalize?
+        when SixelInputSize::Metadata
+          header_size = header.header_size if header.spaced
+        end
         file.rewind
         with_file_input(file, header_size, &)
       end
@@ -222,7 +232,8 @@ module TerminalImage
       end
     end
 
-    private_constant :PNMNormalization
+    private_constant :InputPreparation, :PNMNormalization
+    extend InputPreparation
     extend PNMNormalization
 
     class Converter
