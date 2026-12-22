@@ -512,6 +512,32 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  context 'with an oversized Adam7 preview' do
+    include_context 'with an image URL'
+    let(:image) do
+      stream = ChunkyPNG::Image.new(1, 1).to_datastream(interlace: true)
+      stream.header_chunk.width = 80
+      stream.header_chunk.height = 625_000
+      stream.to_blob
+    end
+
+    before do
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
+      expect(Array).not_to receive(:new).with(50_000_000)
+      expect(Zlib::Inflate).not_to receive(:new)
+    end
+
+    it 'rejects the local preview before allocating its pixels' do
+      expect { TerminalImage.show(StringIO.new(image), sixel: false) }
+        .to raise_error(TerminalImage::ImageTooLarge, /Adam7 preview/).and output('').to_stdout
+    end
+
+    it 'rejects the downloaded preview before allocating its pixels' do
+      expect { TerminalImage.show_url(url, sixel: false) }
+        .to raise_error(TerminalImage::ImageTooLarge, /Adam7 preview/).and output('').to_stdout
+    end
+  end
+
   describe '#show_url' do
     include_context 'with an image URL'
     include_examples 'a bounded URL renderer', :show_url, :show

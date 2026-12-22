@@ -57,6 +57,16 @@ RSpec.describe 'PNG preview decoding' do
       .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
   end
 
+  it 'applies the Adam7 raster budget to fitted pixels and leaves streamed rows unrestricted' do
+    stub_const('TerminalImage::PngDownsampler::ADAM7_MEMORY_BUDGET', 4 * 3 * 8)
+    blob = image.to_blob(interlace: true)
+    expected = encoder.encode(StringIO.new(image.to_blob), width: 4)
+
+    expect(encoder.encode(StringIO.new(blob), width: 4)).to eq(expected)
+    expect { encoder.encode(StringIO.new(blob), width: 5) }.to raise_error(TerminalImage::ImageTooLarge, /Adam7/)
+    expect { encoder.encode(StringIO.new(image.to_blob), width: 5) }.not_to raise_error
+  end
+
   it 'rejects invalid target dimensions before starting the preview decoder' do
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(image.to_blob))
     expect(TerminalImage::PngDownsampler).not_to receive(:new)
@@ -885,13 +895,16 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   { 'no IDAT chunks' => [], 'only an empty IDAT' => [''.b] }.each do |description, payloads|
-    it "rejects a PNG with #{description} before printing any ANSI rows" do
-      stream = image.to_datastream
-      stream.data_chunks = payloads.map { |data| ChunkyPNG::Chunk::ImageData.new('IDAT', data) }
-      input = StringIO.new(stream.to_blob)
+    [false, true].each do |interlace|
+      it "rejects a PNG with #{description} before allocating preview buffers (interlace: #{interlace})" do
+        stream = image.to_datastream(interlace: interlace)
+        stream.data_chunks = payloads.map { |data| ChunkyPNG::Chunk::ImageData.new('IDAT', data) }
+        input = StringIO.new(stream.to_blob)
+        expect(TerminalImage::PngDownsampler).not_to receive(:new)
 
-      expect { TerminalImage.encode(input, sixel: false) }.to raise_error(Zlib::BufError)
-      expect { TerminalImage.show(input, sixel: false) }.to raise_error(Zlib::BufError).and output('').to_stdout
+        expect { TerminalImage.encode(input, sixel: false) }.to raise_error(Zlib::BufError)
+        expect { TerminalImage.show(input, sixel: false) }.to raise_error(Zlib::BufError).and output('').to_stdout
+      end
     end
   end
 

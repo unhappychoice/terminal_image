@@ -54,6 +54,10 @@ module TerminalImage
   private_constant :PngSampling
 
   class PngDownsampler
+    ADAM7_MEMORY_BUDGET = 32 * 1024 * 1024
+    ARRAY_SLOT_BYTES = 8
+    private_constant :ADAM7_MEMORY_BUDGET, :ARRAY_SLOT_BYTES
+
     def initialize(stream, width, height)
       @stream = stream
       @header = stream.header_chunk
@@ -97,7 +101,12 @@ module TerminalImage
     end
 
     def decode_adam7
-      pixels = Array.new(@width * @height)
+      count = @width * @height
+      if count * ARRAY_SLOT_BYTES > ADAM7_MEMORY_BUDGET
+        raise ImageTooLarge, "Adam7 preview exceeds the #{ADAM7_MEMORY_BUDGET}-byte raster budget"
+      end
+
+      pixels = Array.new(count)
       PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass, line_size|
         pass_decoder(sampler, pass, pixels, line_size)
       end
