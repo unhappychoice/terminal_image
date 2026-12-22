@@ -505,7 +505,7 @@ RSpec.describe 'bounded previews' do
 
     it 'scans the Sixel raster once when fitting a preview' do
       source = StringIO.new("\ePq!17~-!17^\e\\")
-      expect(TerminalImage::SixelInputSize).to receive(:sixel_dimensions).once.and_call_original
+      expect(TerminalImage::SixelInputSize).to receive(:raster_dimensions).once.and_call_original
 
       expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;5#')
     end
