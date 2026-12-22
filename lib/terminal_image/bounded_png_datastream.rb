@@ -3,6 +3,7 @@
 require 'chunky_png'
 require 'zlib'
 require 'terminal_image/png_chunk_reader'
+require 'terminal_image/png_downsampler'
 require 'terminal_image/raster_limit'
 
 module TerminalImage
@@ -18,8 +19,8 @@ module TerminalImage
       new.tap { |stream| stream.send(:read_chunks, io) }
     end
 
-    def each_scanline(&block)
-      pending = scanline_passes
+    def each_scanline(sample_columns:, &block)
+      pending = scanline_passes(sample_columns)
       buffer = ''.b
       row = 0
       each_inflated_block(pending) do |output|
@@ -79,7 +80,7 @@ module TerminalImage
       ChunkyPNG::Canvas.adam7_pass_sizes(header.width, header.height)
     end
 
-    def scanline_passes
+    def scanline_passes(sample_columns)
       header = header_chunk
       depth = header.depth
       raise ChunkyPNG::NotSupported, "Unsupported bit depth: #{depth}" unless [1, 2, 4, 8, 16].include?(depth)
@@ -88,14 +89,14 @@ module TerminalImage
         next if width.zero? || height.zero?
 
         line_size = 1 + ChunkyPNG::Color.scanline_bytesize(header.color, depth, width)
-        check_scanline_budget(line_size)
+        check_scanline_budget(line_size, height, sample_columns)
         [pass, line_size, height]
       end
     end
 
-    def check_scanline_budget(line_size)
-      # One inflated scanline plus two scanlines of unfilter scratch space.
-      return if line_size * 3 <= SCANLINE_MEMORY_BUDGET
+    def check_scanline_budget(line_size, height, sample_columns)
+      scratch = PngScanline::Storage.reconstruction_bytes(line_size, height, sample_columns:)
+      return if line_size + scratch <= SCANLINE_MEMORY_BUDGET
 
       raise ImageTooLarge, "PNG scanline exceeds the #{SCANLINE_MEMORY_BUDGET}-byte decoding budget"
     end

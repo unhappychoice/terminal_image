@@ -117,8 +117,13 @@ cannot be determined. In that case, `show` and `show_url` write nothing to stdou
 
 #### Download limits on master
 
-These limits require [installing from Git](#install-from-git). Both URL methods allow
-30 seconds for the entire download, including redirects.
+These limits require [installing from Git](#install-from-git). Both URL methods
+follow up to 64 redirects. They raise `ArgumentError` for redirect loops, a 65th
+redirect, HTTPS-to-HTTP redirects, or embedded credentials in the initial URL
+or any redirect target. A `206 Partial Content` response raises `IOError`.
+Use a trusted URL that serves the complete image.
+
+Both URL methods allow 30 seconds for the entire download, including redirects.
 Pass `download_timeout: 10` to set a different deadline in seconds. The value must
 be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
@@ -145,6 +150,12 @@ the detected terminal width. Native graphics use pixel dimensions reported by th
 If that information is unavailable, a sized preview uses ANSI with the format requirements
 described in [Fallback](#fallback).
 
+For Sixel output, TerminalImage checks source dimensions before resizing or running
+`img2sixel` for formats including PNG, GIF, JPEG, and BMP. If the detected width × height
+exceeds 50 million pixels, it raises `TerminalImage::ImageTooLarge` even when
+the requested preview is small. Resize the source image first. For GIFs, the
+limit applies to the logical canvas, which can be larger than the first frame.
+
 ## Configuration
 
 Configure TerminalImage through Ruby arguments, CLI options, and environment
@@ -165,8 +176,9 @@ Kitty support is unreleased. Use the [Git installation](#install-from-git) to en
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When Kitty resizes a PNG locally, a source image over 50 million pixels (width × height) raises
 `TerminalImage::ImageTooLarge` before decoding.
-Local PNG decoding also checks a 32 MiB budget for each pass's source scanline and two scanlines
-of filter reconstruction space. Exceeding this budget raises `TerminalImage::ImageTooLarge`
+Local PNG decoding also checks a 32 MiB budget for each pass's source scanline and filter
+reconstruction buffers. When downsampling columns in a multi-row pass, the budget includes
+an extra scanline for the Up filter. Exceeding this budget raises `TerminalImage::ImageTooLarge`
 before inflating image data.
 
 ## Fallback
@@ -178,10 +190,14 @@ With the default settings, both versions try iTerm2 when `TERM_PROGRAM` is `iTer
 then sixel if `img2sixel` is available, then ANSI. The unreleased version tries Kitty
 before iTerm2 for PNG images under the conditions above.
 
-With the unreleased version from [Git](#install-from-git), sixel conversions have a 10-second deadline
-and raise `TerminalImage::ConversionError` if it expires.
-For Sixel output, `encode` and `encode_url` raise `TerminalImage::ImageTooLarge` if the encoded
-string would exceed 10 MiB. `show` and `show_url` stream the output without this byte limit.
+With the unreleased version from [Git](#install-from-git), Sixel conversions have a 10-second deadline.
+`show` and `show_url` stream output from `img2sixel` to stdout without a byte limit.
+A conversion failure or timeout can leave a partial preview on screen and raise
+`TerminalImage::ConversionError`.
+
+To avoid printing a partial preview, use `encode` or `encode_url` and print the returned string
+only after conversion succeeds. Both methods raise `TerminalImage::ImageTooLarge` if the encoded
+Sixel string would exceed 10 MiB.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
