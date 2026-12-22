@@ -31,9 +31,13 @@ as its initial choice:
 | Sixel | `img2sixel` is executable on `PATH` | [`SixelEncoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb) passes the image to `img2sixel` on stdin. `show` and `show_url` write and flush chunks to stdout as the converter runs. `encode` and `encode_url` collect the converter's output and return it as a string on success. |
 | ANSI | None of the preceding checks match | [`AnsiEncoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
 
-[`Renderer#with_preview`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/renderer.rb#L15) validates
-`size`, selects a backend, and calls its `prepare(file, size)` method. For
-sized previews, Kitty, iTerm2, and Sixel use
+[`Renderer#with_preview`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/renderer.rb#L33) validates
+`size` and calls `prepare(file, size)` on the selected native backend, if any.
+Kitty selection and ANSI preparation share one lazy image type check per
+preview, including when the type is unknown. The renderer passes the result
+to `AnsiBackend.prepare` as `type:`.
+
+For sized previews, Kitty, iTerm2, and Sixel use
 [`PreviewSize.pixel_bounds`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L13) to
 convert columns and rows to pixel bounds using the terminal's cell dimensions.
 If those dimensions are unavailable, the backend returns `nil` and the
@@ -59,12 +63,12 @@ the fitted dimensions differently:
   `encode`, [`SixelEncoder.render`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L72)
   reads the source dimensions and asks the backend to fit them within the
   bounds. It passes `-w` and `-h` to `img2sixel` only when the image needs to shrink.
-- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L123) caps
+- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L130) caps
   the requested columns at the terminal width and allows two pixel rows per
   requested terminal row. It passes those bounds to the converter for
   supported non-PNG inputs and hands the PNG and bounds to the encoder.
   Both `show` and `encode` use
-  [`AnsiEncoder.each_row_pair`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L52)
+  [`AnsiEncoder.each_row_pair`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L51)
   to fit the PNG with `PreviewSize.fit` and group decoded rows in pairs, even
   when only the terminal width sets the bounds.
 

@@ -17,11 +17,10 @@ module TerminalImage
     def each_metadata_chunk(&)
       yield read_ihdr
       each_remaining_chunk(&)
+      raise Zlib::BufError, 'Missing PNG image data' unless @has_image_data
     end
 
     def each_idat_block(&)
-      return unless @first_idat
-
       # Replay chunk headers without retaining payloads or per-chunk offsets.
       position = @io.pos
       @io.seek(@first_idat)
@@ -64,6 +63,7 @@ module TerminalImage
     end
 
     def skip_idat(length)
+      @has_image_data ||= length.positive?
       @first_idat ||= @io.pos - 8
       skip_chunk(length)
       @end_of_idat = @io.pos
