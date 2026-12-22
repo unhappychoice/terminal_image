@@ -42,6 +42,8 @@ jobs:
           sections = File.read('CHANGELOG.md').split(/^## /)
           notes = sections.find { |section| section.lines.first&.chomp == "[#{version}]" }
           abort "Missing changelog entry for #{version}." unless notes
+          body = notes.lines.drop(1).grep_v(/^\[[^\]]+\]:\s/)
+          abort "Empty changelog entry for #{version}." if body.join.strip.empty?
 
           File.open(ENV.fetch('GITHUB_STEP_SUMMARY'), 'a') { |summary| summary.puts "## #{notes}" }
           RUBY
