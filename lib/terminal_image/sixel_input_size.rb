@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'terminal_image/raster_limit'
+
 module TerminalImage
   module SixelInputSize
     Metadata = Data.define(:dimensions, :header_size, :spaced)
@@ -18,7 +20,9 @@ module TerminalImage
       buffer = ''.b
       raster = SixelRaster.new
       while file.read(16 * 1024, buffer)
-        break if buffer.empty? || raster.terminated_in?(buffer)
+        terminated = buffer.empty? || raster.terminated_in?(buffer)
+        raster.check_painted_bounds
+        break if terminated
       end
       raster.dimensions
     end
@@ -42,6 +46,18 @@ module TerminalImage
       [size + 1, spaced] if byte == 'q'.ord
     end
     private_class_method :read_header_parameters
+
+    def self.hdr_dimensions(file, prefix)
+      header = prefix + file.read((16 * 1024) - prefix.bytesize).to_s.b
+      metadata, _, raster = header.partition("\n\n")
+      return unless metadata.lines(chomp: true).include?('FORMAT=32-bit_rle_rgbe')
+
+      resolution = raster.match(/\A-Y[ \t]+(\d{1,10})[ \t]+\+X[ \t]+(\d{1,10})\n/)
+      return unless resolution
+
+      height, width = resolution.captures.map(&:to_i)
+      [width, height] if width.positive? && height.positive?
+    end
 
     def self.tga_dimensions(file)
       file.rewind
@@ -85,6 +101,11 @@ module TerminalImage
           end
         end
         false
+      end
+
+      # Later attributes can replace declared dimensions, but painted bounds only grow.
+      def check_painted_bounds
+        RasterLimit.check(@width, @height)
       end
 
       def dimensions

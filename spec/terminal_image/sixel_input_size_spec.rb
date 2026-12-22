@@ -3,6 +3,32 @@
 require 'stringio'
 
 RSpec.describe TerminalImage::SixelInputSize do
+  describe '.hdr_dimensions' do
+    def dimensions(source)
+      described_class.hdr_dimensions(source, source.read(24))
+    end
+
+    it 'reads width and height in raster order from an RGBE header' do
+      source = StringIO.new("#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 17\n")
+
+      expect(dimensions(source)).to eq([17, 8])
+    end
+
+    it 'limits the header probe even if the metadata never ends' do
+      source = StringIO.new("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n" + ('x' * 32_768))
+
+      expect(dimensions(source)).to be_nil
+      expect(source.pos).to be <= 16 * 1024
+    end
+
+    ["\n-Y 8 +X 8\n", "FORMAT=32-bit_rle_rgbe\n-Y 8 +X 8\n",
+     "FORMAT=32-bit_rle_rgbe\n\n-Y 0 +X 8\n", "FORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 8"].each do |header|
+      it "rejects incomplete or invalid metadata #{header.inspect}" do
+        expect(dimensions(StringIO.new("#?RADIANCE\n#{header}"))).to be_nil
+      end
+    end
+  end
+
   describe '.read' do
     { '0' => :plain, ' ' => :spaced }.each do |last, format|
       it "measures the raster and records a long #{format} header" do
@@ -23,6 +49,12 @@ RSpec.describe TerminalImage::SixelInputSize do
 
       expect(described_class.read(source).dimensions).to eq([1, 6])
       expect(source.pos).to be <= 3 + (16 * 1024)
+    end
+
+    it 'allows oversized attributes to be replaced after a block of blank columns' do
+      source = StringIO.new("\ePq\"1;1;9000;6000~#{'?' * (16 * 1024)}$\"1;1;17;11~\e\\")
+
+      expect(described_class.read(source).dimensions).to eq([17, 11])
     end
 
     {
@@ -55,7 +87,8 @@ RSpec.describe TerminalImage::SixelInputSize do
       digits = '9' * (64 * 1024)
       source = StringIO.new("\ePq!#{digits}~\e\\")
 
-      expect(described_class.read(source).dimensions).to eq([(2**63) - 1, 6])
+      expect { described_class.read(source) }
+        .to raise_error(TerminalImage::ImageTooLarge, /#{(2**63) - 1}x6 exceeds/)
     end
 
     it 'discards pending attributes at end of input' do

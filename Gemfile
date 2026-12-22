@@ -11,6 +11,7 @@ group :development do
   gem 'guard-rspec'
   gem 'guard-rubocop'
   gem 'irb'
+  gem 'ostruct'
   gem 'rake', '~> 13.4'
   gem 'rspec', '~> 3.13'
   gem 'rubocop'
