@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'chunky_png'
 require 'fastimage'
 require 'io/nonblock'
 require 'strscan'
@@ -13,6 +12,7 @@ require 'terminal_image/sixel_input_size'
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
+    MAX_OUTPUT_BYTES = 10 * 1024 * 1024
     class DeadlineExceeded < Timeout::Error; end
     private_constant :DeadlineExceeded
 
@@ -108,7 +108,7 @@ module TerminalImage
       end
 
       def source_dimensions(file)
-        dimensions = header_dimensions(file)
+        dimensions = SixelInputSize.header_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
         fast_image_dimensions(file) if %i[jpeg bmp psd].include?(FastImage.type(file))
@@ -128,18 +128,6 @@ module TerminalImage
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
       end
-
-      def header_dimensions(file)
-        file.rewind
-        header = file.read(24).to_s.b
-        return SixelInputSize.hdr_dimensions(file, header) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
-        return if header.bytesize < 10
-        return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
-        return unless header.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
-        return unless header.byteslice(12, 4) == 'IHDR'
-
-        header.unpack('NN', offset: 16)
-      end
     end
 
     module InputPreparation
@@ -148,7 +136,7 @@ module TerminalImage
       def with_converter_input(file, header, &)
         case header
         when PNMHeader::Metadata
-          return normalize_pnm(file, header, &) if header.raster_position && (header.commented || header.maximum > 255)
+          return normalize_pnm(file, header, &) if header.normalize?
         when SixelInputSize::Metadata
           header_size = header.header_size if header.spaced
         end
@@ -200,11 +188,11 @@ module TerminalImage
         width, height = header.dimensions
         buffer.binmode
         buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
+        samples = width * height * (header.magic == 'P5' ? 1 : 3)
         if header.maximum > 255
-          channels = header.magic == 'P5' ? 1 : 3
-          write_pnm_samples(file, buffer, width * height * channels, header)
+          write_pnm_samples(file, buffer, samples, header)
         else
-          IO.copy_stream(file, buffer)
+          IO.copy_stream(file, buffer, samples)
         end
         buffer.rewind
       end
@@ -251,9 +239,23 @@ module TerminalImage
         private
 
         def read_conversion(output, wait, stream, error)
-          result = stream ? stream.copy_from(output) : (output.read unless output.eof?)
+          result = stream ? stream.copy_from(output) : read_encoded_output(output)
           check_conversion(result, wait.value, error)
           stream ? stream.finish(result) : result
+        end
+
+        def read_encoded_output(output)
+          result = ''.b
+          chunk = ''.b
+          until output.eof?
+            output.readpartial(16 * 1024, chunk)
+            if result.bytesize + chunk.bytesize > MAX_OUTPUT_BYTES
+              raise ImageTooLarge, "Sixel output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
+            end
+
+            result << chunk
+          end
+          result unless result.empty?
         end
 
         def check_conversion(result, status, error)
@@ -360,7 +362,9 @@ module TerminalImage
     end
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented)
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented, :separator) do
+        def normalize? = raster_position && (commented || maximum > 255 || separator == ' ')
+      end
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
@@ -392,8 +396,9 @@ module TerminalImage
         maximum = number
         return unless (1..65_535).cover?(maximum)
 
+        separator = @buffer.peek(1)
         offset = raster_position if %w[5 6].include?(format)
-        Metadata.new(dimensions, maximum, offset, "P#{format}", @commented)
+        Metadata.new(dimensions, maximum, offset, "P#{format}", @commented, separator)
       end
 
       private

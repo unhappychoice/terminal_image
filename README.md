@@ -93,14 +93,14 @@ remaining inputs, and exits with status 1 after the batch.
 ### Ruby
 
 ```ruby
-# Print image by File object
-TerminalImage.show(File.open('your-image-path.png'))
+# Print a local image
+File.open('your-image-path.png', 'rb') { |image| TerminalImage.show(image) }
 
 # Print image from a trusted URL
 TerminalImage.show_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 
-# Get encoded string ready to be displayed 
-string = TerminalImage.encode(File.open('your-image-path.png'))
+# Get the encoded string for a local image
+string = File.open('your-image-path.png', 'rb') { |image| TerminalImage.encode(image) }
 
 # Get encoded string ready to be displayed from a trusted URL
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
@@ -190,11 +190,14 @@ With the default settings, both versions try iTerm2 when `TERM_PROGRAM` is `iTer
 then sixel if `img2sixel` is available, then ANSI. The unreleased version tries Kitty
 before iTerm2 for PNG images under the conditions above.
 
-With the unreleased version from [Git](#install-from-git), sixel conversions have a 10-second deadline.
-`show` and `show_url` stream output from `img2sixel` to stdout, so a conversion failure or timeout
-can leave a partial preview on screen and raise `TerminalImage::ConversionError`.
+With the unreleased version from [Git](#install-from-git), Sixel conversions have a 10-second deadline.
+`show` and `show_url` stream output from `img2sixel` to stdout without a byte limit.
+A conversion failure or timeout can leave a partial preview on screen and raise
+`TerminalImage::ConversionError`.
+
 To avoid printing a partial preview, use `encode` or `encode_url` and print the returned string
-only after conversion succeeds.
+only after conversion succeeds. Both methods raise `TerminalImage::ImageTooLarge` if the encoded
+Sixel string would exceed 10 MiB.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)
@@ -207,10 +210,17 @@ The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exce
 before resizing, even if the resized image would fit.
 
 With the unreleased version from [Git](#install-from-git), PNG decoding for ANSI uses the same
-scanline budget as Kitty resizing.
+scanline budget as Kitty resizing. When Kitty resizing or ANSI rendering assembles
+an interlaced (Adam7) PNG into a fitted pixel array, the array is limited to 32 MiB (4,194,304 pixels at
+8 bytes per slot). Larger previews raise `TerminalImage::ImageTooLarge` before
+allocation. Use a smaller `size:` or `--size` to reduce the preview.
 When using ANSI, `encode` and `encode_url` raise `TerminalImage::ImageTooLarge` if the encoded
 string would exceed 10 MiB, including escape sequences and newlines.
-ANSI `show` streams non-interlaced PNGs, so malformed image data can raise after some rows have been written.
+
+ANSI `show` and `show_url` stream non-interlaced PNGs and resized Adam7 previews
+whose sampled rows all come from the final pass. These previews need no fitted
+pixel array. Malformed data can raise an error after some lines have reached stdout.
+To avoid partial output, write the result of `encode` or `encode_url` only after it returns.
 
 Supported formats:
 
