@@ -144,6 +144,7 @@ module TerminalImage
       def with_converter_input(file, header, header_size, &)
         return normalize_pnm(file, header, &) if header&.raster_position && header.maximum > 255
 
+        check_pnm_raster(file, header) if header&.raster_position
         file.rewind
         with_file_input(file, header_size, &)
       end
@@ -180,6 +181,13 @@ module TerminalImage
 
       private
 
+      def check_pnm_raster(file, header)
+        file.pos = header.raster_position + header.sample_count - 1
+        return if file.read(1)&.bytesize == 1
+
+        raise ConversionError, "Truncated 8-bit #{header.format} raster"
+      end
+
       def normalize_pnm(file, header)
         file.pos = header.raster_position
         with_conversion_tempfile do |buffer|
@@ -190,20 +198,18 @@ module TerminalImage
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        channels = header.magic == 'P5' ? 1 : 3
         buffer.binmode
         buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
-        write_pnm_samples(file, buffer, width * height * channels, header)
+        write_pnm_samples(file, buffer, header.sample_count, header)
         buffer.rewind
       end
 
       def write_pnm_samples(file, buffer, remaining, header)
-        format = header.magic == 'P5' ? 'PGM' : 'PPM'
         scale = pnm_sample_scaler(header.maximum, remaining)
         while remaining.positive?
           count = [remaining, 8192].min
           samples = file.read(count * 2)
-          raise ConversionError, "Truncated 16-bit #{format} raster" unless samples&.bytesize == count * 2
+          raise ConversionError, "Truncated 16-bit #{header.format} raster" unless samples&.bytesize == count * 2
 
           buffer.write(samples.unpack('n*').map!(&scale).pack('C*'))
           remaining -= count
@@ -347,7 +353,12 @@ module TerminalImage
     end
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic)
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic) do
+        def sample_count = dimensions.reduce(:*) * (magic == 'P5' ? 1 : 3)
+
+        def format = magic == 'P5' ? 'PGM' : 'PPM'
+      end
+
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
       BINARY_SAMPLE_MAGIC = /P([56])[ \t\r\n\v\f]/

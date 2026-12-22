@@ -350,7 +350,7 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
-  describe 'P6 previews' do
+  describe 'binary PGM and PPM previews' do
     before do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
       allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
@@ -383,6 +383,35 @@ RSpec.describe TerminalImage::SixelEncoder do
           end
           expect(header_reads).to eq(1)
           expect(source.pos).to eq(5)
+        end
+      end
+
+      [['P5', 'PGM', 1], ['P6', 'PPM', 3]].each do |magic, format, channels|
+        header = "#{magic}\n# comment\n8 8\n255\n".b
+        raster = "\xff".b * (8 * 8 * channels)
+
+        [raster.chop, raster.byteslice(0, channels)].each do |partial|
+          it "rejects #{partial.bytesize} bytes of #{format} data for #{method} with size #{size.inspect}" do
+            source = StringIO.new(header + partial)
+            source.pos = 3
+            expect(described_class.const_get(:Converter)).not_to receive(:run)
+
+            expect { TerminalImage.public_send(method, source, sixel: true, size: size) }
+              .to raise_error(TerminalImage::ConversionError, "Truncated 8-bit #{format} raster")
+              .and output('').to_stdout
+            expect(source.pos).to eq(3)
+          end
+        end
+
+        it "passes a complete 8-bit #{format} unchanged to #{method} with size #{size.inspect}" do
+          source = StringIO.new(header + raster)
+          source.pos = 3
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, *_|
+            expect(input.read).to eq(header + raster)
+          end
+
+          TerminalImage.public_send(method, source, sixel: true, size: size)
+          expect(source.pos).to eq(3)
         end
       end
 
