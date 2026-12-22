@@ -66,7 +66,31 @@ RSpec.describe TerminalImage, 'renderer discovery' do
     with_converters do
       allow(ENV).to receive(:[]).with('PATH').and_return(['bin', ''].join(File::PATH_SEPARATOR))
 
+      allow(File).to receive(:executable?).and_call_original
+      expect(File).not_to receive(:executable?).with(File.join(Dir.pwd, 'img2sixel'))
       expect(TerminalImage::Renderer.which('img2sixel')).to eq(File.join('bin', 'img2sixel'))
+    end
+  end
+
+  it 'keeps searching when a renderer predicate rejects the first executable' do
+    with_converters do |directory|
+      allow(ENV).to receive(:[]).with('PATH').and_return(['bin', ''].join(File::PATH_SEPARATOR))
+
+      selected = TerminalImage::Renderer.which('img2sixel') { |path| File.absolute_path?(path) }
+      expect(selected).to eq(File.join(directory, 'img2sixel'))
+    end
+  end
+
+  it 'stops probing ImageMagick candidates once the policy is verified' do
+    with_converters do |directory|
+      %w[magick bin/magick convert].each { |path| write_executable(path) }
+      allow(ENV).to receive(:[]).with('PATH').and_return(['', 'bin'].join(File::PATH_SEPARATOR))
+      first = File.join(directory, 'magick')
+      expect(TerminalImage::PngConverter).to receive(:validated_image_magick?).with(first).once.and_return(true)
+      expect(TerminalImage::ImageMagickPolicy).to receive(:with_verified_policy).once.and_yield({})
+
+      selected = TerminalImage::PngConverter.send(:with_verified_converter) { |_command, path| path }
+      expect(selected).to eq(first)
     end
   end
 
