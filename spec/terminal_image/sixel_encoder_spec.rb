@@ -361,9 +361,9 @@ RSpec.describe TerminalImage::SixelEncoder do
         it "scans the header once for #{method} with size #{size.inspect} and maximum #{maximum}" do
           separator = maximum == 255 ? "\n" : "# maximum\n"
           header = "P6\n##{'x' * (1024 * 1024)}\n1 1\n#{maximum}#{separator}"
-          raster = maximum == 255 ? "\xff\x80\0".b : [1023, 512, 0].pack('n*')
+          raster = maximum == 255 ? "\n #".b : [1023, 512, 0].pack('n*')
           source = StringIO.new(header.b + raster)
-          expected_input = maximum == 255 ? header.b + raster : "P6\n1 1\n255\n\xff\x80\0".b
+          expected_input = "P6\n1 1\n255\n".b + (maximum == 255 ? raster : "\xff\x80\0".b)
           source.pos = 5
           header_reads = 0
           allow(source).to receive(:read).and_wrap_original do |read, *args|
@@ -500,6 +500,23 @@ RSpec.describe TerminalImage::SixelEncoder do
           expect { TerminalImage.public_send(method, source, **options) }
             .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
           expect(source.pos).to eq(3)
+        end
+      end
+
+      %w[P5 P6].each do |magic|
+        it "renders the same 8-bit #{magic} pixels with a comment between dimensions via encode and show" do
+          channels = magic == 'P5' ? 1 : 3
+          half_row = 16 * channels
+          raster = (("\n".b * half_row) + ("\xff".b * half_row)) * 32
+          plain = StringIO.new("#{magic}\n32 32\n255\n".b + raster)
+          commented = StringIO.new("#{magic}\n32 # width\n32\n255\n".b + raster)
+          commented.pos = 3
+
+          expected = TerminalImage.encode(plain, **options)
+          expect(TerminalImage.encode(commented, **options)).to eq(expected)
+          expect(commented.pos).to eq(3)
+          expect { TerminalImage.show(commented, **options) }.to output("#{expected.chomp}\n").to_stdout
+          expect(commented.pos).to eq(3)
         end
       end
 

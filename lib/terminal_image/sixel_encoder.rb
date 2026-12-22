@@ -142,7 +142,7 @@ module TerminalImage
       end
 
       def with_converter_input(file, header, header_size, &)
-        return normalize_pnm(file, header, &) if header&.raster_position && header.maximum > 255
+        return normalize_pnm(file, header, &) if header&.raster_position && (header.commented || header.maximum > 255)
 
         file.rewind
         with_file_input(file, header_size, &)
@@ -190,10 +190,14 @@ module TerminalImage
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        channels = header.magic == 'P5' ? 1 : 3
         buffer.binmode
-        buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
-        write_pnm_samples(file, buffer, width * height * channels, header)
+        buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
+        if header.maximum > 255
+          channels = header.magic == 'P5' ? 1 : 3
+          write_pnm_samples(file, buffer, width * height * channels, header)
+        else
+          IO.copy_stream(file, buffer)
+        end
         buffer.rewind
       end
 
@@ -347,7 +351,7 @@ module TerminalImage
     end
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic)
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented)
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
@@ -380,7 +384,7 @@ module TerminalImage
         return unless (1..65_535).cover?(maximum)
 
         offset = raster_position if %w[5 6].include?(format)
-        Metadata.new(dimensions, maximum, offset, "P#{format}")
+        Metadata.new(dimensions, maximum, offset, "P#{format}", @commented)
       end
 
       private
@@ -413,6 +417,7 @@ module TerminalImage
       end
 
       def skip_comment
+        @commented = true
         while buffered?
           return if @buffer.skip_until(/[\r\n]/)
 
