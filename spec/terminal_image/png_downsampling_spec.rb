@@ -189,6 +189,23 @@ RSpec.describe 'PNG preview decoding' do
     expect(decoded.pixels).to eq(image.pixels)
   end
 
+  {
+    RGBA: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, bit_depth: 8 },
+    indexed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2 }
+  }.each do |format, options|
+    it "skips column sampling when reducing only the height of a non-interlaced #{format} PNG" do
+      blob = image.to_blob(**options, filtering: ChunkyPNG::FILTER_UP)
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(image.width, 5)
+      expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
+      expect(TerminalImage.const_get(:PngPixelDecoder)).to receive(:build).and_wrap_original do |build, *args|
+        build.call(*args).tap { |decoder| expect(decoder).not_to receive(:decode_sample) }
+      end
+
+      expect(TerminalImage::PngPreviewDecoder.decode(stream, image.width, 5).pixels).to eq(expected.pixels)
+    end
+  end
+
   def expect_reference_output(blob, width: 7, height: 5)
     resized = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(width, height)
     expected = encoder.encode(StringIO.new(resized.to_blob), width: width)
