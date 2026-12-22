@@ -101,11 +101,12 @@ end
 exit(render_preview(arguments.first, size, nil)) if arguments.one?
 
 module BatchOutput
-  # Sixel streams bytes with write_nonblock and may fail before its final puts.
+  def write(chunk)
+    track_write(chunk, super)
+  end
+
   def write_nonblock(chunk, ...)
-    written = super
-    @unfinished_line = chunk.getbyte(written - 1) != "\n".ord if written.is_a?(Integer) && written.positive?
-    written
+    track_write(chunk, super)
   end
 
   def puts(...)
@@ -116,6 +117,13 @@ module BatchOutput
   def separate_entries
     puts if @unfinished_line
     puts
+  end
+
+  private
+
+  def track_write(chunk, written)
+    @unfinished_line = chunk.getbyte(written - 1) != "\n".ord if written.is_a?(Integer) && written.positive?
+    written
   end
 end
 

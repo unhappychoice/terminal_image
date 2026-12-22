@@ -77,6 +77,27 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.encode(png(rows), width: 80).bytes).to eq(expected.bytes)
     end
 
+    [false, true].each do |interlace|
+      it "rejects an impossible preview before decoding (interlace: #{interlace})" do
+        image = ChunkyPNG::Image.new(2, 3, transparent)
+        blob = image.to_blob(interlace: interlace)
+        row = "\e[49m  \e[0m"
+        stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', row.bytesize * 2)
+        expect(TerminalImage::PngPreviewDecoder).not_to receive(:each_row)
+
+        expect { described_class.encode(StringIO.new(blob), width: 80) }
+          .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
+      end
+    end
+
+    it 'accepts a transparent preview fitted exactly to the byte limit' do
+      image = ChunkyPNG::Image.new(4, 6, transparent)
+      expected = "\e[49m  \e[0m\n\e[49m  \e[0m"
+      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize)
+
+      expect(described_class.encode(StringIO.new(image.to_blob), width: 2)).to eq(expected)
+    end
+
     it 'preserves complete ANSI rows and their separator at the byte limit' do
       expected = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m"
       stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize)
@@ -273,10 +294,18 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
   end
 
   describe '.terminal_width' do
-    it 'uses the console width' do
+    it 'prefers a positive console width over COLUMNS' do
       allow(IO).to receive(:console).and_return(instance_double(IO, winsize: [24, 100]))
+      allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return('42')
 
       expect(described_class.terminal_width).to eq(100)
+    end
+
+    it 'falls back to COLUMNS when the console reports zero columns' do
+      allow(IO).to receive(:console).and_return(instance_double(IO, winsize: [24, 0]))
+      allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return('42')
+
+      expect(described_class.terminal_width).to eq(42)
     end
 
     it 'falls back to COLUMNS without a console' do
@@ -286,11 +315,13 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.terminal_width).to eq(42)
     end
 
-    it 'falls back to 80 columns when nothing is known' do
-      allow(IO).to receive(:console).and_return(nil)
-      allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return(nil)
+    [nil, '', 'invalid', '0', '-1'].each do |columns|
+      it "falls back to 80 columns without a console when COLUMNS is #{columns.inspect}" do
+        allow(IO).to receive(:console).and_return(nil)
+        allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return(columns)
 
-      expect(described_class.terminal_width).to eq(80)
+        expect(described_class.terminal_width).to eq(80)
+      end
     end
   end
 end

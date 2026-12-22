@@ -59,15 +59,18 @@ the fitted dimensions differently:
   the original image data and supplies the fitted dimensions for the inline
   image header.
 - [`SixelEncoder::Backend#prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L24)
-  keeps the original image data and supplies dimensions for `img2sixel`'s
-  `-w` and `-h` options when the image needs to shrink.
-- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L99) caps
+  returns the file and pixel bounds for a sized preview. During `show` or
+  `encode`, [`SixelEncoder.render`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L72)
+  reads the source dimensions and asks the backend to fit them within the
+  bounds. It passes `-w` and `-h` to `img2sixel` only when the image needs to shrink.
+- [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L130) caps
   the requested columns at the terminal width and allows two pixel rows per
   requested terminal row. It passes those bounds to the converter for
   supported non-PNG inputs and hands the PNG and bounds to the encoder.
-  [`AnsiEncoder.each_row`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L37) uses
-  `PreviewSize.fit` to fit PNGs, including when only the terminal width sets
-  the bounds.
+  Both `show` and `encode` use
+  [`AnsiEncoder.each_row_pair`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L51)
+  to fit the PNG with `PreviewSize.fit` and group decoded rows in pairs, even
+  when only the terminal width sets the bounds.
 
 The Sixel encoder checks the converter's exit status after reading its output.
 If the converter emits partial output and then exits unsuccessfully, `show`
