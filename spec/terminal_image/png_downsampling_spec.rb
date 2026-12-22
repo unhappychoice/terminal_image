@@ -545,6 +545,26 @@ RSpec.describe 'PNG preview decoding' do
     stream
   end
 
+  %i[average paeth].each do |filter|
+    it "discards pending Up rows and unsampled #{filter} when the next row is independent" do
+      stream = filtered_stream(image, [:up, filter, :none])
+      data = Zlib.inflate(stream.data_chunks.map(&:content).join)
+      line_size = (image.width * 4) + 1
+      scanline = TerminalImage.const_get(:PngScanline).new(line_size, 4, 8, [0])
+      expect(scanline).not_to receive(:unfilter)
+
+      scanline.decode(data, 0, 0, false)
+      scanline.decode(data, line_size, 1, false)
+      sampled = nil
+      scanline.decode(data, 2 * line_size, 2, true) do |buffer, offset|
+        sampled = buffer.byteslice(offset + 1, line_size - 1)
+      end
+      expect(sampled).to eq(image.row(2).pack('N*'))
+    ensure
+      scanline&.close
+    end
+  end
+
   %i[average paeth].product(%i[none sub]).each do |filter, independent|
     it "skips unsampled #{filter} rows followed by #{independent}" do
       blob = filtered_stream(image, ([filter, independent] * 5) + [filter]).to_blob
