@@ -93,14 +93,14 @@ remaining inputs, and exits with status 1 after the batch.
 ### Ruby
 
 ```ruby
-# Print image by File object
-TerminalImage.show(File.open('your-image-path.png'))
+# Print a local image
+File.open('your-image-path.png', 'rb') { |image| TerminalImage.show(image) }
 
 # Print image from a trusted URL
 TerminalImage.show_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
 
-# Get encoded string ready to be displayed 
-string = TerminalImage.encode(File.open('your-image-path.png'))
+# Get the encoded string for a local image
+string = File.open('your-image-path.png', 'rb') { |image| TerminalImage.encode(image) }
 
 # Get encoded string ready to be displayed from a trusted URL
 string = TerminalImage.encode_url('https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png')
