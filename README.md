@@ -180,6 +180,8 @@ before iTerm2 for PNG images under the conditions above.
 
 With the unreleased version from [Git](#install-from-git), sixel conversions have a 10-second deadline
 and raise `TerminalImage::ConversionError` if it expires.
+For Sixel output, `encode` and `encode_url` raise `TerminalImage::ImageTooLarge` if the encoded
+string would exceed 10 MiB. `show` and `show_url` stream the output without this byte limit.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)

@@ -13,6 +13,7 @@ require 'terminal_image/sixel_input_size'
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
+    MAX_OUTPUT_BYTES = 10 * 1024 * 1024
     class DeadlineExceeded < Timeout::Error; end
     private_constant :DeadlineExceeded
 
@@ -238,9 +239,23 @@ module TerminalImage
         private
 
         def read_conversion(output, wait, stream, error)
-          result = stream ? stream.copy_from(output) : (output.read unless output.eof?)
+          result = stream ? stream.copy_from(output) : read_encoded_output(output)
           check_conversion(result, wait.value, error)
           stream ? stream.finish(result) : result
+        end
+
+        def read_encoded_output(output)
+          result = ''.b
+          chunk = ''.b
+          until output.eof?
+            output.readpartial(16 * 1024, chunk)
+            if result.bytesize + chunk.bytesize > MAX_OUTPUT_BYTES
+              raise ImageTooLarge, "Sixel output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
+            end
+
+            result << chunk
+          end
+          result unless result.empty?
         end
 
         def check_conversion(result, status, error)
