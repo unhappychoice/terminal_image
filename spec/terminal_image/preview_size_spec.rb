@@ -57,11 +57,13 @@ RSpec.describe 'bounded previews' do
     expect(plain(TerminalImage.encode(png(100, 1), size: [100, 1], sixel: false)).length).to eq(80)
   end
 
-  [false, [1], [1, 0], [1, 2.0], ['4', 2]].each do |size|
-    it "rejects size #{size.inspect} before downloading" do
-      expect(TerminalImage::URLDownload).not_to receive(:write)
-      expect { TerminalImage.encode_url('https://example.com/image.png', size: size) }
-        .to raise_error(ArgumentError, /two positive integers/)
+  %i[encode_url show_url].each do |method|
+    [false, [1], [1, 0], [1, 2.0], ['4', 2]].each do |size|
+      it "#{method} rejects size #{size.inspect} before downloading" do
+        expect(TerminalImage::URLDownload).not_to receive(:write)
+        expect { TerminalImage.public_send(method, 'https://example.com/image.png', size: size) }
+          .to raise_error(ArgumentError, /two positive integers/)
+      end
     end
   end
 
@@ -69,6 +71,16 @@ RSpec.describe 'bounded previews' do
     allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(png(20, 80).string) }
     output = TerminalImage.encode_url('https://example.com/image.png', size: [10, 4], sixel: false)
     expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+  end
+
+  { [10, 4] => [2, 8], [1, 4] => [1, 4] }.each do |size, dimensions|
+    it "prints a downloaded PNG fitted to #{size.inspect} with show_url" do
+      allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(png(20, 80).string) }
+      expected = TerminalImage.encode(png(*dimensions), sixel: false)
+
+      expect { TerminalImage.show_url('https://example.com/image.png', size: size, sixel: false) }
+        .to output("#{expected}\n").to_stdout
+    end
   end
 
   it 'renders a bounded ANSI preview when the console rejects the window size request' do
