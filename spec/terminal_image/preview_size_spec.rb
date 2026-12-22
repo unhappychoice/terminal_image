@@ -57,11 +57,13 @@ RSpec.describe 'bounded previews' do
     expect(plain(TerminalImage.encode(png(100, 1), size: [100, 1], sixel: false)).length).to eq(80)
   end
 
-  [false, [1], [1, 0], [1, 2.0], ['4', 2]].each do |size|
-    it "rejects size #{size.inspect} before downloading" do
-      expect(TerminalImage::URLDownload).not_to receive(:write)
-      expect { TerminalImage.encode_url('https://example.com/image.png', size: size) }
-        .to raise_error(ArgumentError, /two positive integers/)
+  %i[encode_url show_url].each do |method|
+    [false, [1], [1, 0], [1, 2.0], ['4', 2]].each do |size|
+      it "#{method} rejects size #{size.inspect} before downloading" do
+        expect(TerminalImage::URLDownload).not_to receive(:write)
+        expect { TerminalImage.public_send(method, 'https://example.com/image.png', size: size) }
+          .to raise_error(ArgumentError, /two positive integers/)
+      end
     end
   end
 
@@ -69,6 +71,16 @@ RSpec.describe 'bounded previews' do
     allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(png(20, 80).string) }
     output = TerminalImage.encode_url('https://example.com/image.png', size: [10, 4], sixel: false)
     expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+  end
+
+  { [10, 4] => [2, 8], [1, 4] => [1, 4] }.each do |size, dimensions|
+    it "prints a downloaded PNG fitted to #{size.inspect} with show_url" do
+      allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(png(20, 80).string) }
+      expected = TerminalImage.encode(png(*dimensions), sixel: false)
+
+      expect { TerminalImage.show_url('https://example.com/image.png', size: size, sixel: false) }
+        .to output("#{expected}\n").to_stdout
+    end
   end
 
   it 'renders a bounded ANSI preview when the console rejects the window size request' do
@@ -303,6 +315,41 @@ RSpec.describe 'bounded previews' do
         end
       end
 
+      context 'with Softimage PIC input' do
+        header = [0x5380f634, 3.0, 'PICT', 8, 8, 1.0, 3, 0].pack('Ngx80a4nngnn')
+
+        it 'encodes and shows an 8x8 raster within 4x4 bounds' do
+          source = StringIO.new(header + [0, 8, 0, 224].pack('C*') + ("\xff\0\0".b * 64))
+          source.pos = 3
+          output = TerminalImage.encode(source, sixel: true, size: [4, 4])
+
+          expect(output).to include('"1;1;4;4#')
+          expect(source.pos).to eq(3)
+          expect { TerminalImage.show(source, sixel: true, size: [4, 4]) }.to output("#{output}\n").to_stdout
+          expect(source.pos).to eq(3)
+        end
+
+        {
+          'a truncated marker' => header.byteslice(0, 91),
+          'a truncated height' => header.byteslice(0, 95),
+          'a truncated header' => header.byteslice(0, 103),
+          'an invalid signature' => header.sub('S', 'X'),
+          'an invalid marker' => header.sub('PICT', 'XXXX'),
+          'a zero width' => header.dup.tap { |data| data.setbyte(93, 0) },
+          'a zero height' => header.dup.tap { |data| data.setbyte(95, 0) }
+        }.each do |description, malformed|
+          it "rejects #{description} before conversion" do
+            source = StringIO.new(malformed)
+            source.pos = 3
+            expect(Process).not_to receive(:spawn)
+
+            expect { TerminalImage.encode(source, sixel: true, size: [4, 4]) }
+              .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+            expect(source.pos).to eq(3)
+          end
+        end
+      end
+
       context 'with Radiance HDR input' do
         let(:header) { "#?RADIANCE\nGAMMA=0.454545\nFORMAT=32-bit_rle_rgbe\n\n" }
         let(:scanline) { [2, 2, 0, 8, 136, 128, 136, 0, 136, 0, 136, 129].pack('C*') }
@@ -470,7 +517,7 @@ RSpec.describe 'bounded previews' do
 
     it 'scans the Sixel raster once when fitting a preview' do
       source = StringIO.new("\ePq!17~-!17^\e\\")
-      expect(TerminalImage::SixelInputSize).to receive(:sixel_dimensions).once.and_call_original
+      expect(TerminalImage::SixelInputSize).to receive(:raster_dimensions).once.and_call_original
 
       expect(TerminalImage.encode(source, sixel: true, size: [1, 1])).to include('"1;1;8;5#')
     end

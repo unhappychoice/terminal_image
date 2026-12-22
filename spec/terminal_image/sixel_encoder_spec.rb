@@ -79,34 +79,45 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
-  context 'with long Sixel headers' do
-    it 'passes a file without header spaces directly to the converter' do
-      Tempfile.create do |file|
-        file.write("\eP#{'0' * (64 * 1024)}q~\e\\")
-        expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
-          expect(input).to equal(file)
-          expect(input.pos).to eq(0)
-        end
+  [nil, [1, 1]].each do |bounds|
+    context "with long Sixel headers and bounds #{bounds.inspect}" do
+      let(:backend) { described_class::Backend.new('img2sixel') }
 
-        described_class.render(file, 'img2sixel', nil)
+      before do
+        expect(TerminalImage::SixelInputSize).to receive(:read_header_parameters).once.and_call_original
       end
-    end
 
-    [0, 1].each do |offset|
-      it "removes only header spaces when q ends #{offset} bytes past a block boundary" do
-        prefix = "\x90 0;\t".b
-        padding = '0' * ((48 * 1024) + offset - prefix.bytesize - 2)
-        raster = " ~\e\\ \xFF".b
-        source = StringIO.new(prefix + padding + ' q' + raster)
-        allow(source).to receive(:read).and_wrap_original do |read, length, *args|
-          expect(length).to be <= 16 * 1024
-          read.call(length, *args)
-        end
-        expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
-          expect(input.read).to eq("\x900;\t".b + padding + 'q' + raster)
-        end
+      it 'passes a file without header spaces directly to the converter' do
+        Tempfile.create do |file|
+          file.write("\eP#{'0' * (64 * 1024)}q~\e\\")
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+            expect(input).to equal(file)
+            expect(input.pos).to eq(0)
+          end
 
-        described_class.render(source, 'img2sixel', nil)
+          backend.encode(file, bounds)
+          expect(file.pos).to eq(file.size)
+        end
+      end
+
+      [0, 1].each do |offset|
+        it "removes only header spaces when q ends #{offset} bytes past a block boundary" do
+          prefix = "\x90 0;\t".b
+          padding = '0' * ((48 * 1024) + offset - prefix.bytesize - 2)
+          raster = " ~\e\\ \xFF".b
+          source = StringIO.new(prefix + padding + ' q' + raster)
+          allow(source).to receive(:read).and_wrap_original do |read, length, *args|
+            expect(length).to be <= 16 * 1024
+            read.call(length, *args)
+          end
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+            expect(input.read).to eq("\x900;\t".b + padding + 'q' + raster)
+          end
+
+          source.pos = 3
+          backend.encode(source, bounds)
+          expect(source.pos).to eq(3)
+        end
       end
     end
   end
@@ -123,6 +134,56 @@ RSpec.describe TerminalImage::SixelEncoder do
     before do
       stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 1)
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
+    end
+
+    context 'with a retained output limit' do
+      let(:url) { 'https://example.com/image.png' }
+      let(:bytes) { "\x90q".b + ('?' * (16 * 1024)) + "\x9c".b }
+
+      before do
+        stub_const('TerminalImage::SixelEncoder::MAX_OUTPUT_BYTES', bytes.bytesize - 1)
+        allow(TerminalImage::URLDownload).to receive(:write) { |_, file, **| file.write('image') }
+      end
+
+      def write_converter(bytes, linger: false)
+        File.write(@converter, <<~RUBY)
+          #!#{RbConfig.ruby}
+          File.write(#{@pid_file.inspect}, Process.pid)
+          STDOUT.syswrite(#{bytes.dump})
+          #{'sleep 5' if linger}
+        RUBY
+        File.chmod(0o755, @converter)
+      end
+
+      it 'preserves every binary byte at the limit across multiple reads' do
+        stub_const('TerminalImage::SixelEncoder::MAX_OUTPUT_BYTES', bytes.bytesize)
+        write_converter(bytes)
+        expect(TerminalImage.encode(StringIO.new('image'), sixel: true)).to eq(bytes)
+      end
+
+      %i[encode encode_url].each do |method|
+        it "terminates and reaps the converter when #{method} exceeds the limit by one byte" do
+          write_converter(bytes, linger: true)
+          source = method == :encode ? StringIO.new('image') : url
+          expect { TerminalImage.public_send(method, source, sixel: true) }
+            .to raise_error(TerminalImage::ImageTooLarge, /Sixel output exceeds/)
+
+          pid = Integer(File.read(@pid_file))
+          expect { Process.kill(0, pid) }.to raise_error(Errno::ESRCH)
+          expect { Process.wait(pid, Process::WNOHANG) }.to raise_error(Errno::ECHILD)
+        end
+      end
+
+      %i[show show_url].each do |method|
+        it "streams output beyond the limit for #{method}" do
+          write_converter(bytes)
+          source = method == :show ? StringIO.new('image') : url
+          expect do
+            $stdout.binmode
+            TerminalImage.public_send(method, source, sixel: true)
+          end.to output(bytes + "\n").to_stdout
+        end
+      end
     end
 
     def render_with_pipe_watchdog(destination)
@@ -384,6 +445,19 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  it 'preserves the 8-bit maximum and copies only the declared raster after a space separator' do
+    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
+    raster = " \t\n\r#\0\x7f".b
+    source = StringIO.new("P5\n7 1\n127 ".b + raster + "trailing data")
+
+    expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+      expect(input.read).to eq("P5\n7 1\n127\n".b + raster)
+      'preview'
+    end
+
+    expect(TerminalImage.encode(source, sixel: true)).to eq('preview')
+  end
+
   it 'normalizes a sized 16-bit PGM before passing it to the converter for resizing' do
     allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
     allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
@@ -523,6 +597,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       end
 
       {
+        'Softimage PIC' => [0x5380f634, 'PICT', 8000, 8000].pack('Nx84a4nnx8'),
         'PSD' => '8BPS'.b + [1, 3, 8000, 8000, 8, 3].pack('nx6nNNnn'),
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
         'P1' => "P1\n8000 8000\n",
@@ -577,6 +652,21 @@ RSpec.describe TerminalImage::SixelEncoder do
 
           expect { TerminalImage.public_send(method, source, **options) }
             .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
+          expect(source.pos).to eq(3)
+        end
+      end
+
+      { 'P5' => "\n\xff", 'P6' => " \t\n\xff\0\0" }.each do |magic, pixels|
+        it "preserves #{magic} pixels after a space separator in encode and show" do
+          header = "#{magic}\n32 32\n255"
+          raster = pixels.b * 512
+          expected = TerminalImage.encode(StringIO.new("#{header}\n".b + raster), **options)
+          source = StringIO.new("#{header} ".b + raster)
+          source.pos = 3
+
+          expect(TerminalImage.encode(source, **options)).to eq(expected)
+          expect(source.pos).to eq(3)
+          expect { TerminalImage.show(source, **options) }.to output("#{expected.chomp}\n").to_stdout
           expect(source.pos).to eq(3)
         end
       end
