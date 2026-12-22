@@ -190,11 +190,14 @@ With the default settings, both versions try iTerm2 when `TERM_PROGRAM` is `iTer
 then sixel if `img2sixel` is available, then ANSI. The unreleased version tries Kitty
 before iTerm2 for PNG images under the conditions above.
 
-With the unreleased version from [Git](#install-from-git), sixel conversions have a 10-second deadline.
-`show` and `show_url` stream output from `img2sixel` to stdout, so a conversion failure or timeout
-can leave a partial preview on screen and raise `TerminalImage::ConversionError`.
+With the unreleased version from [Git](#install-from-git), Sixel conversions have a 10-second deadline.
+`show` and `show_url` stream output from `img2sixel` to stdout without a byte limit.
+A conversion failure or timeout can leave a partial preview on screen and raise
+`TerminalImage::ConversionError`.
+
 To avoid printing a partial preview, use `encode` or `encode_url` and print the returned string
-only after conversion succeeds.
+only after conversion succeeds. Both methods raise `TerminalImage::ImageTooLarge` if the encoded
+Sixel string would exceed 10 MiB.
 
 ANSI output uses 24-bit ("truecolor") colors.
 Each character cell represents two vertically adjacent pixels. When the top pixel is visible, an upper half block (`▀`)

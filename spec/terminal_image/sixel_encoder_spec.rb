@@ -136,6 +136,56 @@ RSpec.describe TerminalImage::SixelEncoder do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
     end
 
+    context 'with a retained output limit' do
+      let(:url) { 'https://example.com/image.png' }
+      let(:bytes) { "\x90q".b + ('?' * (16 * 1024)) + "\x9c".b }
+
+      before do
+        stub_const('TerminalImage::SixelEncoder::MAX_OUTPUT_BYTES', bytes.bytesize - 1)
+        allow(TerminalImage::URLDownload).to receive(:write) { |_, file, **| file.write('image') }
+      end
+
+      def write_converter(bytes, linger: false)
+        File.write(@converter, <<~RUBY)
+          #!#{RbConfig.ruby}
+          File.write(#{@pid_file.inspect}, Process.pid)
+          STDOUT.syswrite(#{bytes.dump})
+          #{'sleep 5' if linger}
+        RUBY
+        File.chmod(0o755, @converter)
+      end
+
+      it 'preserves every binary byte at the limit across multiple reads' do
+        stub_const('TerminalImage::SixelEncoder::MAX_OUTPUT_BYTES', bytes.bytesize)
+        write_converter(bytes)
+        expect(TerminalImage.encode(StringIO.new('image'), sixel: true)).to eq(bytes)
+      end
+
+      %i[encode encode_url].each do |method|
+        it "terminates and reaps the converter when #{method} exceeds the limit by one byte" do
+          write_converter(bytes, linger: true)
+          source = method == :encode ? StringIO.new('image') : url
+          expect { TerminalImage.public_send(method, source, sixel: true) }
+            .to raise_error(TerminalImage::ImageTooLarge, /Sixel output exceeds/)
+
+          pid = Integer(File.read(@pid_file))
+          expect { Process.kill(0, pid) }.to raise_error(Errno::ESRCH)
+          expect { Process.wait(pid, Process::WNOHANG) }.to raise_error(Errno::ECHILD)
+        end
+      end
+
+      %i[show show_url].each do |method|
+        it "streams output beyond the limit for #{method}" do
+          write_converter(bytes)
+          source = method == :show ? StringIO.new('image') : url
+          expect do
+            $stdout.binmode
+            TerminalImage.public_send(method, source, sixel: true)
+          end.to output(bytes + "\n").to_stdout
+        end
+      end
+    end
+
     def render_with_pipe_watchdog(destination)
       watchdog = Thread.new do
         sleep 3
