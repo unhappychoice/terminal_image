@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'chunky_png'
 require 'fastimage'
 require 'io/nonblock'
 require 'strscan'
@@ -13,6 +12,7 @@ require 'terminal_image/sixel_input_size'
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
+    MAX_OUTPUT_BYTES = 10 * 1024 * 1024
     class DeadlineExceeded < Timeout::Error; end
     private_constant :DeadlineExceeded
 
@@ -72,11 +72,10 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         with_conversion_deadline do
-          header = PNMReader.read(file)
-          source, header_size = check_raster(file, header)
+          source, header = check_raster(file)
           dimensions = yield(source || validate_dimensions(FastImage.size(file))) if block_given?
           command = converter_command(executable, dimensions)
-          with_converter_input(file, header, header_size) { |input| Converter.run(input, command, destination) }
+          with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
         end
       ensure
         file.pos = position if position
@@ -96,17 +95,20 @@ module TerminalImage
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def check_raster(file, header)
-        header_size = nil
+      def check_raster(file)
+        header = PNMReader.read(file)
         dimensions = header&.dimensions || source_dimensions(file)
-        dimensions ||= SixelInputSize.sixel_dimensions(file) { |size| header_size = size }
+        unless dimensions
+          header = SixelInputSize.read(file)
+          dimensions = header&.dimensions
+        end
         dimensions ||= SixelInputSize.tga_dimensions(file)
         RasterLimit.check(*dimensions) if dimensions
-        [dimensions, header_size]
+        [dimensions, header]
       end
 
       def source_dimensions(file)
-        dimensions = header_dimensions(file)
+        dimensions = SixelInputSize.header_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
         fast_image_dimensions(file) if %i[jpeg bmp psd].include?(FastImage.type(file))
@@ -126,22 +128,18 @@ module TerminalImage
 
         raise UnsupportedFormat, 'Could not determine image dimensions'
       end
+    end
 
-      def header_dimensions(file)
-        file.rewind
-        header = file.read(24).to_s.b
-        return SixelInputSize.hdr_dimensions(file, header) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
-        return if header.bytesize < 10
-        return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
-        return unless header.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
-        return unless header.byteslice(12, 4) == 'IHDR'
+    module InputPreparation
+      private
 
-        header.unpack('NN', offset: 16)
-      end
-
-      def with_converter_input(file, header, header_size, &)
-        return normalize_pnm(file, header, &) if header&.normalize?
-
+      def with_converter_input(file, header, &)
+        case header
+        when PNMReader::Metadata
+          return normalize_pnm(file, header, &) if header.normalize?
+        when SixelInputSize::Metadata
+          header_size = header.header_size if header.spaced
+        end
         file.rewind
         with_file_input(file, header_size, &)
       end
@@ -190,11 +188,11 @@ module TerminalImage
         width, height = header.dimensions
         buffer.binmode
         buffer.write("#{header.binary_magic}\n#{width} #{height}\n#{header.output_maximum}\n")
+        samples = width * height * (header.binary_magic == 'P5' ? 1 : 3)
         if header.convert_samples?
-          channels = header.binary_magic == 'P5' ? 1 : 3
-          write_pnm_samples(file, buffer, width * height * channels, header)
+          write_pnm_samples(file, buffer, samples, header)
         else
-          IO.copy_stream(file, buffer)
+          IO.copy_stream(file, buffer, samples)
         end
         buffer.rewind
       end
@@ -228,7 +226,8 @@ module TerminalImage
       end
     end
 
-    private_constant :PNMNormalization
+    private_constant :InputPreparation, :PNMNormalization
+    extend InputPreparation
     extend PNMNormalization
 
     class Converter
@@ -246,9 +245,23 @@ module TerminalImage
         private
 
         def read_conversion(output, wait, stream, error)
-          result = stream ? stream.copy_from(output) : (output.read unless output.eof?)
+          result = stream ? stream.copy_from(output) : read_encoded_output(output)
           check_conversion(result, wait.value, error)
           stream ? stream.finish(result) : result
+        end
+
+        def read_encoded_output(output)
+          result = ''.b
+          chunk = ''.b
+          until output.eof?
+            output.readpartial(16 * 1024, chunk)
+            if result.bytesize + chunk.bytesize > MAX_OUTPUT_BYTES
+              raise ImageTooLarge, "Sixel output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
+            end
+
+            result << chunk
+          end
+          result unless result.empty?
         end
 
         def check_conversion(result, status, error)
@@ -355,10 +368,10 @@ module TerminalImage
     end
 
     class PNMReader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented) do
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented, :separator) do
         def ascii? = %w[P2 P3].include?(magic)
 
-        def normalize? = commented || convert_samples?
+        def normalize? = commented || convert_samples? || separator == ' '
 
         def convert_samples? = ascii? || (maximum && maximum > 255)
 
@@ -397,7 +410,8 @@ module TerminalImage
         maximum = header_number
         return unless (1..65_535).cover?(maximum)
 
-        Metadata.new(dimensions, maximum, raster_position, "P#{format}", @commented)
+        separator = @buffer.peek(1)
+        Metadata.new(dimensions, maximum, raster_position, "P#{format}", @commented, separator)
       end
 
       def sample(maximum)

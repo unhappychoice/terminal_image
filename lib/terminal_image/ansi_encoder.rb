@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'chunky_png'
-require 'fastimage'
 require 'io/console'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_converter'
@@ -128,9 +127,9 @@ module TerminalImage
 
   module AnsiBackend
     class << self
-      def prepare(file, size)
+      def prepare(file, size, type:)
         width, height = ansi_bounds(size)
-        [png_source(file, width, height), width, height]
+        [png_source(file, type, width, height), width, height]
       end
 
       def encode(file, width, height)
@@ -155,9 +154,7 @@ module TerminalImage
         [[width, size[0]].min, size[1] * 2]
       end
 
-      def png_source(file, width, height)
-        file.rewind if file.respond_to?(:rewind)
-        type = FastImage.type(file)
+      def png_source(file, type, width, height)
         return file if type == :png
 
         PngConverter.prepare(file, type: type, bounds: [width, height])
