@@ -458,6 +458,7 @@ module TerminalImage
 
       @buffer ||= "\x00".b * Storage.full_buffer_bytes(@line_size)
       restore_previous_row(row) if @previous_source
+      @previous_source = nil
       sample_up(source, source_offset, @buffer, row.even? ? @line_size : 0, final)
     end
 
