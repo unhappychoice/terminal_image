@@ -160,6 +160,36 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'rejects mixed Average and sampled Up rows before inflating ANSI and Kitty previews' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+    stream.header_chunk.width = 1_250_000
+    stream.header_chunk.height = 2
+    stream.header_chunk.depth = 16
+    row = "\x00".b * (stream.header_chunk.width * 8)
+    data = ChunkyPNG::FILTER_AVERAGE.chr << row << ChunkyPNG::FILTER_UP.chr << row
+    stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
+    blob = stream.to_blob
+    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
+    expect(Zlib::Inflate).not_to receive(:new)
+
+    expect { encoder.encode(StringIO.new(blob), width: 80) }
+      .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [40, 1]) }
+      .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+  end
+
+  [[1, 1, 3], [2, 2, 3], [2, 1, 4]].each do |height, target_width, budget_rows|
+    it "accepts a 2 × #{height} PNG at the scanline budget for width #{target_width}" do
+      source = ChunkyPNG::Image.new(2, height, colors.first)
+      blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget_rows * 9)
+
+      expect(TerminalImage::PngPreviewDecoder.decode(stream, target_width, height).pixels)
+        .to eq(Array.new(target_width * height, colors.first))
+    end
+  end
+
   it 'decodes every pixel of an unscaled non-interlaced PNG with filtered rows' do
     blob = image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
