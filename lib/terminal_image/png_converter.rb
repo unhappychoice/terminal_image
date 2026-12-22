@@ -6,6 +6,7 @@ require 'stringio'
 require 'timeout'
 require 'terminal_image/executable_discovery'
 require 'terminal_image/image_magick_policy'
+require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
 
 module TerminalImage
@@ -101,9 +102,9 @@ module TerminalImage
     class << self # rubocop:disable Metrics/ClassLength
       def prepare(file, type:, bounds:)
         decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
-        validate_raster(file)
+        target = fitted_dimensions(file, bounds)
         with_verified_converter do |command, executable, env|
-          return convert(file, decoder: decoder, converter: [command, executable], bounds: bounds, env: env)
+          return convert(file, decoder: decoder, converter: [command, executable], target: target, env: env)
         end
         raise UnsupportedFormat, "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
       end
@@ -127,11 +128,12 @@ module TerminalImage
         "The ANSI fallback supports only #{formats.join(', ')}, and #{last} images"
       end
 
-      def validate_raster(file)
+      def fitted_dimensions(file, bounds)
         width, height = FastImage.size(file)
         raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
 
         RasterLimit.check(width, height)
+        PreviewSize.fit(width, height, bounds[0], bounds[1])
       end
 
       def image_magick_command
@@ -142,9 +144,9 @@ module TerminalImage
         end
       end
 
-      def convert(file, decoder:, converter:, bounds:, env:)
+      def convert(file, decoder:, converter:, target:, env:)
         command, executable = converter
-        args = conversion_args(file, executable, decoder, bounds)
+        args = conversion_args(file, executable, decoder, target)
         file.rewind
         png, status = pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
@@ -167,9 +169,9 @@ module TerminalImage
         nil
       end
 
-      def conversion_args(file, executable, decoder, bounds)
+      def conversion_args(file, executable, decoder, target)
         options = decoder == 'gif' ? gif_canvas_options(file) : []
-        geometry = "#{bounds[0]}x#{bounds[1]}>"
+        geometry = "#{target[0]}x#{target[1]}!>"
         [executable, *RESOURCE_LIMITS, "#{decoder}:-[0]", *options, '-auto-orient', '-sample', geometry, 'png:-']
       end
 

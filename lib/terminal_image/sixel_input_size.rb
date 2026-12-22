@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'chunky_png'
+require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelInputSize
@@ -9,17 +10,24 @@ module TerminalImage
     HEADER_PARAMETER_BYTES = [*(9..13), 32, 59, *(48..57)].freeze
     private_constant :PIC_HEADER_SIZE, :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
 
-    def self.fixed_header_dimensions(file)
+    def self.header_dimensions(file)
       file.rewind
       header = file.read(PIC_HEADER_SIZE).to_s.b
+      return hdr_dimensions(file, header) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
       return if header.bytesize < 10
       return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
       return header.unpack('n2', offset: 92) if softimage_pic_header?(header)
+
+      png_dimensions(header)
+    end
+
+    def self.png_dimensions(header)
       return unless header.bytesize >= 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)
       return unless header.byteslice(12, 4) == 'IHDR'
 
       header.unpack('NN', offset: 16)
     end
+    private_class_method :png_dimensions
 
     def self.softimage_pic_header?(header)
       header.bytesize == PIC_HEADER_SIZE && header.start_with?("\x53\x80\xf6\x34".b) &&
@@ -33,13 +41,20 @@ module TerminalImage
 
       yield file.pos if format == :spaced && block_given?
 
+      read_raster(file)
+    end
+
+    def self.read_raster(file)
       buffer = ''.b
       raster = SixelRaster.new
       while file.read(16 * 1024, buffer)
-        break if buffer.empty? || raster.terminated_in?(buffer)
+        terminated = buffer.empty? || raster.terminated_in?(buffer)
+        raster.check_painted_bounds
+        break if terminated
       end
       raster.dimensions
     end
+    private_class_method :read_raster
 
     def self.sixel_header(file)
       DCS_PREFIXES.each do |prefix|
@@ -57,6 +72,18 @@ module TerminalImage
       format if byte == 'q'.ord
     end
     private_class_method :read_header_parameters
+
+    def self.hdr_dimensions(file, prefix)
+      header = prefix + file.read((16 * 1024) - prefix.bytesize).to_s.b
+      metadata, _, raster = header.partition("\n\n")
+      return unless metadata.lines(chomp: true).include?('FORMAT=32-bit_rle_rgbe')
+
+      resolution = raster.match(/\A-Y[ \t]+(\d{1,10})[ \t]+\+X[ \t]+(\d{1,10})\n/)
+      return unless resolution
+
+      height, width = resolution.captures.map(&:to_i)
+      [width, height] if width.positive? && height.positive?
+    end
 
     def self.tga_dimensions(file)
       file.rewind
@@ -100,6 +127,11 @@ module TerminalImage
           end
         end
         false
+      end
+
+      # Later attributes can replace declared dimensions, but painted bounds only grow.
+      def check_painted_bounds
+        RasterLimit.check(@width, @height)
       end
 
       def dimensions

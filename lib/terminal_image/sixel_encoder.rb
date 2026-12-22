@@ -71,9 +71,9 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil)
         position = file.pos
         with_conversion_deadline do
-          header = PNMHeader.read(file, block_given? ? PNMHeader::MAGIC : PNMHeader::BINARY_SAMPLE_MAGIC)
+          header = PNMHeader.read(file)
           source, header_size = check_raster(file, header)
-          dimensions = yield(source || preview_dimensions(file)) if block_given?
+          dimensions = yield(source || validate_dimensions(FastImage.size(file))) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header, header_size) { |input| Converter.run(input, command, destination) }
         end
@@ -99,15 +99,16 @@ module TerminalImage
         header_size = nil
         dimensions = header&.dimensions || source_dimensions(file)
         dimensions ||= SixelInputSize.sixel_dimensions(file) { |size| header_size = size }
+        dimensions ||= SixelInputSize.tga_dimensions(file)
         RasterLimit.check(*dimensions) if dimensions
         [dimensions, header_size]
       end
 
       def source_dimensions(file)
-        dimensions = SixelInputSize.fixed_header_dimensions(file)
+        dimensions = SixelInputSize.header_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
-        fast_image_dimensions(file) if %i[jpeg bmp].include?(FastImage.type(file))
+        fast_image_dimensions(file) if %i[jpeg bmp psd].include?(FastImage.type(file))
       end
 
       def fast_image_dimensions(file)
@@ -118,10 +119,6 @@ module TerminalImage
         image.type == :jpeg && image.orientation >= 5 ? dimensions.reverse : dimensions
       end
 
-      def preview_dimensions(file)
-        validate_dimensions(FastImage.size(file) || SixelInputSize.tga_dimensions(file))
-      end
-
       def validate_dimensions(dimensions)
         width, height = dimensions
         return dimensions if width&.positive? && height&.positive?
@@ -130,7 +127,7 @@ module TerminalImage
       end
 
       def with_converter_input(file, header, header_size, &)
-        return normalize_pnm(file, header, &) if header&.raster_position && header.maximum > 255
+        return normalize_pnm(file, header, &) if header&.raster_position && (header.commented || header.maximum > 255)
 
         file.rewind
         with_file_input(file, header_size, &)
@@ -178,10 +175,14 @@ module TerminalImage
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        channels = header.magic == 'P5' ? 1 : 3
         buffer.binmode
-        buffer.write("#{header.magic}\n#{width} #{height}\n255\n")
-        write_pnm_samples(file, buffer, width * height * channels, header)
+        buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
+        if header.maximum > 255
+          channels = header.magic == 'P5' ? 1 : 3
+          write_pnm_samples(file, buffer, width * height * channels, header)
+        else
+          IO.copy_stream(file, buffer)
+        end
         buffer.rewind
       end
 
@@ -335,10 +336,9 @@ module TerminalImage
     end
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic)
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented)
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
-      BINARY_SAMPLE_MAGIC = /P([56])[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
@@ -369,7 +369,7 @@ module TerminalImage
         return unless (1..65_535).cover?(maximum)
 
         offset = raster_position if %w[5 6].include?(format)
-        Metadata.new(dimensions, maximum, offset, "P#{format}")
+        Metadata.new(dimensions, maximum, offset, "P#{format}", @commented)
       end
 
       private
@@ -402,6 +402,7 @@ module TerminalImage
       end
 
       def skip_comment
+        @commented = true
         while buffered?
           return if @buffer.skip_until(/[\r\n]/)
 
