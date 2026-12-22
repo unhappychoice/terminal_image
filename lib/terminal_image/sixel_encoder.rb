@@ -149,7 +149,7 @@ module TerminalImage
       def with_converter_input(file, header, &)
         case header
         when PNMHeader::Metadata
-          return normalize_pnm(file, header, &) if header.raster_position && (header.commented || header.maximum > 255)
+          return normalize_pnm(file, header, &) if header.normalize?
         when SixelInputSize::Metadata
           header_size = header.header_size if header.spaced
         end
@@ -201,11 +201,11 @@ module TerminalImage
         width, height = header.dimensions
         buffer.binmode
         buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
+        samples = width * height * (header.magic == 'P5' ? 1 : 3)
         if header.maximum > 255
-          channels = header.magic == 'P5' ? 1 : 3
-          write_pnm_samples(file, buffer, width * height * channels, header)
+          write_pnm_samples(file, buffer, samples, header)
         else
-          IO.copy_stream(file, buffer)
+          IO.copy_stream(file, buffer, samples)
         end
         buffer.rewind
       end
@@ -375,7 +375,9 @@ module TerminalImage
     end
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented)
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented, :separator) do
+        def normalize? = raster_position && (commented || maximum > 255 || separator == ' ')
+      end
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
@@ -407,8 +409,9 @@ module TerminalImage
         maximum = number
         return unless (1..65_535).cover?(maximum)
 
+        separator = @buffer.peek(1)
         offset = raster_position if %w[5 6].include?(format)
-        Metadata.new(dimensions, maximum, offset, "P#{format}", @commented)
+        Metadata.new(dimensions, maximum, offset, "P#{format}", @commented, separator)
       end
 
       private
