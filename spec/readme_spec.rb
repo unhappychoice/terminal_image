@@ -1,9 +1,17 @@
 # frozen_string_literal: true
 
-RSpec.describe 'README release guidance' do
+RSpec.describe 'README' do
   subject(:readme) { File.read(File.expand_path('../README.md', __dir__)) }
 
   let(:git_link) { /\]\(#install-from-git\)/ }
+
+  it 'uses binary file blocks for both local Ruby examples' do
+    examples = readme[/^### Ruby\n.*?^```$/m]
+    expect(examples).to include(
+      "File.open('your-image-path.png', 'rb') { |image| TerminalImage.show(image) }",
+      "string = File.open('your-image-path.png', 'rb') { |image| TerminalImage.encode(image) }"
+    )
+  end
 
   it 'links to the master dependency from each source-only behavior' do
     git_install = readme[/^### Install from Git\n.*?(?=^## )/m]
