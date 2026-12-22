@@ -4,20 +4,19 @@ require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelInputSize
+    Metadata = Data.define(:dimensions, :header_size, :spaced)
     DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
     HEADER_PARAMETER_BYTES = [*(9..13), 32, 59, *(48..57)].freeze
     private_constant :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
 
-    def self.sixel_dimensions(file)
-      format = sixel_header(file)
-      return unless format
+    def self.read(file)
+      header_size, spaced = sixel_header(file)
+      return unless header_size
 
-      yield file.pos if format == :spaced && block_given?
-
-      read_raster(file)
+      Metadata.new(raster_dimensions(file), header_size, spaced)
     end
 
-    def self.read_raster(file)
+    def self.raster_dimensions(file)
       buffer = ''.b
       raster = SixelRaster.new
       while file.read(16 * 1024, buffer)
@@ -27,22 +26,24 @@ module TerminalImage
       end
       raster.dimensions
     end
-    private_class_method :read_raster
+    private_class_method :raster_dimensions
 
     def self.sixel_header(file)
       DCS_PREFIXES.each do |prefix|
         file.rewind
-        return read_header_parameters(file) if file.read(prefix.bytesize)&.b == prefix
+        return read_header_parameters(file, prefix.bytesize) if file.read(prefix.bytesize)&.b == prefix
       end
       nil
     end
+    private_class_method :sixel_header
 
-    def self.read_header_parameters(file)
-      format = :plain
+    def self.read_header_parameters(file, size)
+      spaced = false
       while (byte = file.getbyte) && HEADER_PARAMETER_BYTES.include?(byte)
-        format = :spaced if byte == 32
+        size += 1
+        spaced = true if byte == 32
       end
-      format if byte == 'q'.ord
+      [size + 1, spaced] if byte == 'q'.ord
     end
     private_class_method :read_header_parameters
 
