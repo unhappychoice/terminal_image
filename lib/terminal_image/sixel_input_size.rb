@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'terminal_image/raster_limit'
+
 module TerminalImage
   module SixelInputSize
     DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
@@ -12,13 +14,20 @@ module TerminalImage
 
       yield file.pos if format == :spaced && block_given?
 
+      read_raster(file)
+    end
+
+    def self.read_raster(file)
       buffer = ''.b
       raster = SixelRaster.new
       while file.read(16 * 1024, buffer)
-        break if buffer.empty? || raster.terminated_in?(buffer)
+        terminated = buffer.empty? || raster.terminated_in?(buffer)
+        raster.check_painted_bounds
+        break if terminated
       end
       raster.dimensions
     end
+    private_class_method :read_raster
 
     def self.sixel_header(file)
       DCS_PREFIXES.each do |prefix|
@@ -91,6 +100,11 @@ module TerminalImage
           end
         end
         false
+      end
+
+      # Later attributes can replace declared dimensions, but painted bounds only grow.
+      def check_painted_bounds
+        RasterLimit.check(@width, @height)
       end
 
       def dimensions

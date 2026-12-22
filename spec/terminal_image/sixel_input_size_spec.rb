@@ -52,6 +52,12 @@ RSpec.describe TerminalImage::SixelInputSize do
       expect(source.pos).to be <= 3 + (16 * 1024)
     end
 
+    it 'allows oversized attributes to be replaced after a block of blank columns' do
+      source = StringIO.new("\ePq\"1;1;9000;6000~#{'?' * (16 * 1024)}$\"1;1;17;11~\e\\")
+
+      expect(described_class.sixel_dimensions(source)).to eq([17, 11])
+    end
+
     {
       'raster attribute width' => ['"1;1;1', '7;11$' + "~\e\\", [17, 11]],
       'raster attribute height' => ['"1;1;17;1', "1~\e\\", [17, 11]],
@@ -82,7 +88,8 @@ RSpec.describe TerminalImage::SixelInputSize do
       digits = '9' * (64 * 1024)
       source = StringIO.new("\ePq!#{digits}~\e\\")
 
-      expect(described_class.sixel_dimensions(source)).to eq([(2**63) - 1, 6])
+      expect { described_class.sixel_dimensions(source) }
+        .to raise_error(TerminalImage::ImageTooLarge, /#{(2**63) - 1}x6 exceeds/)
     end
 
     it 'discards pending attributes at end of input' do
