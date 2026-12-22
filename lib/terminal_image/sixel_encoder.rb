@@ -106,7 +106,7 @@ module TerminalImage
       end
 
       def source_dimensions(file)
-        dimensions = png_or_gif_dimensions(file)
+        dimensions = header_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
         fast_image_dimensions(file) if %i[jpeg bmp psd].include?(FastImage.type(file))
@@ -127,9 +127,10 @@ module TerminalImage
         raise UnsupportedFormat, 'Could not determine image dimensions'
       end
 
-      def png_or_gif_dimensions(file)
+      def header_dimensions(file)
         file.rewind
         header = file.read(24).to_s.b
+        return SixelInputSize.hdr_dimensions(file, header) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
         return if header.bytesize < 10
         return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
         return unless header.bytesize == 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)

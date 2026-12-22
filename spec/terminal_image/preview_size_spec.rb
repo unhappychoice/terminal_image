@@ -303,6 +303,43 @@ RSpec.describe 'bounded previews' do
         end
       end
 
+      context 'with Radiance HDR input' do
+        let(:header) { "#?RADIANCE\nGAMMA=0.454545\nFORMAT=32-bit_rle_rgbe\n\n" }
+        let(:scanline) { [2, 2, 0, 8, 136, 128, 136, 0, 136, 0, 136, 129].pack('C*') }
+
+        { 4 => 4, 12 => 8 }.each do |bound, pixels|
+          it "encodes and shows an 8x8 image within #{bound}x#{bound} pixels" do
+            source = StringIO.new("#{header}-Y 8 +X 8\n".b + (scanline * 8))
+            source.pos = 3
+            size = [bound, bound]
+            output = TerminalImage.encode(source, sixel: true, size: size)
+
+            expect(output).to match(/"1;1;#{pixels};#{pixels}(?!\d)/)
+            expect(source.pos).to eq(3)
+            expect { TerminalImage.show(source, sixel: true, size: size) }.to output("#{output}\n").to_stdout
+            expect(source.pos).to eq(3)
+          end
+        end
+
+        [nil, [4, 4]].each do |size|
+          it "checks the source pixel limit before conversion with size #{size.inspect}" do
+            source = StringIO.new("#{header}-Y 8000 +X 7000\n")
+
+            expect(Process).not_to receive(:spawn)
+            expect { TerminalImage.encode(source, sixel: true, size: size) }
+              .to raise_error(TerminalImage::ImageTooLarge, /7000x8000 exceeds/)
+          end
+        end
+
+        it 'rejects a malformed resolution before conversion' do
+          source = StringIO.new("#{header}-Y 8 +X 8junk\n")
+
+          expect(Process).not_to receive(:spawn)
+          expect { TerminalImage.show(source, sixel: true, size: [4, 4]) }
+            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+        end
+      end
+
       { [4, 2] => '3;1', [2, 1] => '2;1' }.each do |size, dimensions|
         context "with a JPEG and size #{size.inspect}" do
           let(:source) { StringIO.new(File.binread('spec/files/orientation-6.jpg')) }

@@ -3,6 +3,32 @@
 require 'stringio'
 
 RSpec.describe TerminalImage::SixelInputSize do
+  describe '.hdr_dimensions' do
+    def dimensions(source)
+      described_class.hdr_dimensions(source, source.read(24))
+    end
+
+    it 'reads width and height in raster order from an RGBE header' do
+      source = StringIO.new("#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 17\n")
+
+      expect(dimensions(source)).to eq([17, 8])
+    end
+
+    it 'limits the header probe even if the metadata never ends' do
+      source = StringIO.new("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n" + ('x' * 32_768))
+
+      expect(dimensions(source)).to be_nil
+      expect(source.pos).to be <= 16 * 1024
+    end
+
+    ["\n-Y 8 +X 8\n", "FORMAT=32-bit_rle_rgbe\n-Y 8 +X 8\n",
+     "FORMAT=32-bit_rle_rgbe\n\n-Y 0 +X 8\n", "FORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 8"].each do |header|
+      it "rejects incomplete or invalid metadata #{header.inspect}" do
+        expect(dimensions(StringIO.new("#?RADIANCE\n#{header}"))).to be_nil
+      end
+    end
+  end
+
   describe '.sixel_header' do
     { '0' => :plain, ' ' => :spaced }.each do |last, format|
       it "returns only the format of a long #{format} header" do

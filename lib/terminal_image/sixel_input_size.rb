@@ -37,6 +37,18 @@ module TerminalImage
     end
     private_class_method :read_header_parameters
 
+    def self.hdr_dimensions(file, prefix)
+      header = prefix + file.read((16 * 1024) - prefix.bytesize).to_s.b
+      metadata, _, raster = header.partition("\n\n")
+      return unless metadata.lines(chomp: true).include?('FORMAT=32-bit_rle_rgbe')
+
+      resolution = raster.match(/\A-Y[ \t]+(\d{1,10})[ \t]+\+X[ \t]+(\d{1,10})\n/)
+      return unless resolution
+
+      height, width = resolution.captures.map(&:to_i)
+      [width, height] if width.positive? && height.positive?
+    end
+
     def self.tga_dimensions(file)
       file.rewind
       header = file.read(18)
