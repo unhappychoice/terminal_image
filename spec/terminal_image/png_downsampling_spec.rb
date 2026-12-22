@@ -695,6 +695,27 @@ RSpec.describe 'PNG preview decoding' do
     replay&.clear
   end
 
+  %i[average paeth].product(%i[in_memory creation_failure]).each do |filter, storage|
+    it "restores a deferred Sub row only once before Up and #{filter} with #{storage} replay storage" do
+      blob = filtered_stream(image, [:sub, :up, filter] + ([:none] * 8)).to_blob
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 2)
+      if storage == :creation_failure
+        stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
+        expect(Tempfile).to receive(:new).once.and_raise(Errno::EACCES)
+      end
+
+      expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+        build.call(*args).tap do |scanline|
+          allow(scanline).to receive(:unfilter).and_call_original
+          expect(scanline).to receive(:unfilter).with(anything, anything, 0).once.and_call_original
+        end
+      end
+
+      expect(TerminalImage::PngDownsampler.new(stream, 7, 2).decode.pixels).to eq(expected.pixels)
+    end
+  end
+
   %i[in_memory spilled creation_failure first_write_failure migration_failure append_failure
      batch_failure flush_failure].each do |storage|
     it "matches full decode when Average and Paeth follow Up runs with #{storage} replay storage" do
