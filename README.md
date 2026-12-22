@@ -150,6 +150,12 @@ the detected terminal width. Native graphics use pixel dimensions reported by th
 If that information is unavailable, a sized preview uses ANSI with the format requirements
 described in [Fallback](#fallback).
 
+For Sixel output, TerminalImage checks source dimensions before resizing or running
+`img2sixel` for formats including PNG, GIF, JPEG, and BMP. If the detected width × height
+exceeds 50 million pixels, it raises `TerminalImage::ImageTooLarge` even when
+the requested preview is small. Resize the source image first. For GIFs, the
+limit applies to the logical canvas, which can be larger than the first frame.
+
 ## Configuration
 
 Configure TerminalImage through Ruby arguments, CLI options, and environment
