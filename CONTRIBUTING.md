@@ -27,7 +27,7 @@ bundle exec rake build
 ```
 
 The `lint` task runs RuboCop on the library, CLI, and Ruby development and packaging files.
-It also runs RuboCop's Lint and Layout cops on the RSpec suite.
+It also runs RuboCop's Lint, Layout, and Security cops on the RSpec suite.
 
 Run `bundle exec rake format` to apply RuboCop's automatic layout corrections
 to the same files, including specs. Run `bundle exec rake lint` afterward to
@@ -54,7 +54,8 @@ Please follow the [code of conduct](CODE_OF_CONDUCT.md).
 ## Release a gem
 
 Update `lib/terminal_image/version.rb` and `Gemfile.lock` to the same version, and
-add a `## [X.Y.Z]` section to `CHANGELOG.md`. After the version change merges
+add a `## [X.Y.Z]` section with release notes to `CHANGELOG.md`. A heading and
+link references alone will fail the release check. After the version change merges
 and CI passes, tag that commit as `vX.Y.Z` and push the tag. The release workflow
 checks the version, records the matching changelog entry in the GitHub Actions
 job summary, and builds and publishes the gem to RubyGems.org.

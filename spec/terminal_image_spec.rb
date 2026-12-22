@@ -821,21 +821,44 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(ArgumentError, 'HTTPS to HTTP redirect is forbidden')
     end
 
-    it 'retries once when a reused socket closes before the redirect response arrives' do
-      redirect = Net::HTTPFound.new('1.1', '302', 'Found')
-      redirect['Location'] = '/redirected.png'
-      allow(redirect).to receive(:read_body)
-      expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
-                                       .ordered.and_yield(redirect).and_return(redirect)
-      expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
-                                       .ordered.and_raise(EOFError)
-      expect(http).to receive(:request).with(have_attributes(path: '/redirected.png'))
-                                       .ordered.and_yield(response).and_return(response)
-      expect(TerminalImage).to receive(:encode).with(an_instance_of(File), sixel: nil, size: nil) do |file|
-        expect(file.read).to eq(image)
+    context 'when a redirect reuses the HTTP connection' do
+      let(:target) { have_attributes(path: '/redirected.png') }
+
+      before do
+        redirect = Net::HTTPFound.new('1.1', '302', 'Found')
+        redirect['Location'] = '/redirected.png'
+        allow(redirect).to receive(:read_body)
+        expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
+                                         .ordered.and_yield(redirect).and_return(redirect)
       end
 
-      TerminalImage.encode_url(url)
+      it 'retries once when the socket closes before the response arrives' do
+        expect(http).to receive(:request).with(target).ordered.and_raise(EOFError)
+        expect(http).to receive(:request).with(target).ordered.and_yield(response).and_return(response)
+        expect(TerminalImage).to receive(:encode).with(an_instance_of(File), sixel: nil, size: nil) do |file|
+          expect(file.read).to eq(image)
+        end
+
+        TerminalImage.encode_url(url)
+      end
+
+      it 'propagates the second connection failure without retrying again' do
+        expect(http).to receive(:request).with(target).ordered.and_raise(Errno::EPIPE)
+        expect(http).to receive(:request).with(target).ordered.and_raise(Errno::ECONNRESET)
+        expect(TerminalImage).not_to receive(:encode)
+
+        expect { TerminalImage.encode_url(url) }.to raise_error(Errno::ECONNRESET)
+      end
+
+      it 'does not retry or render a truncated response after receiving image bytes' do
+        response['Content-Length'] = image.bytesize.to_s
+        allow(response).to receive(:read_body).and_yield(image.byteslice(0, 16))
+        expect(http).to receive(:request).with(target).once.ordered.and_yield(response)
+        expect(TerminalImage).not_to receive(:encode)
+
+        expect { TerminalImage.encode_url(url) }
+          .to raise_error(EOFError, "Incomplete image download: received 16 of #{image.bytesize} bytes")
+      end
     end
 
     it 'follows a signed relative redirect from a signed URL and writes only the final response' do
@@ -1316,7 +1339,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       let(:gif) { File.open('spec/files/sample.gif') }
       let(:status) { instance_double(Process::Status, success?: true) }
       let(:png) { File.binread('spec/files/sample.png') }
-      let(:gif_options) { %w[gif:-[0] -background #ffffff -coalesce -auto-orient -sample 30x> png:-] }
+      let(:gif_options) { %w[gif:-[0] -background #ffffff -coalesce -auto-orient -sample 30x30!> png:-] }
       let(:probe_timeout) { TerminalImage::PngConverter::PROBE_TIMEOUT }
       let(:conversion_timeout) { TerminalImage::PngConverter::CONVERSION_TIMEOUT }
       let(:policy_env) { hash_including('HOME' => nil, 'XDG_CONFIG_HOME' => kind_of(String)) }

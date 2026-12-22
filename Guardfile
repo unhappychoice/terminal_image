@@ -43,7 +43,31 @@ guard :rspec, cmd: 'bundle exec rspec' do
   dsl.watch_spec_files_for(ruby.lib_files)
 end
 
-guard :rubocop do
-  watch(/.+\.rb$/)
-  watch(%r{(?:.+/)?\.rubocop(?:_todo)?\.yml$}) { |m| File.dirname(m[0]) }
+require 'guard/rubocop'
+require 'tempfile'
+
+module ::Guard
+  class ScopedRuboCop < RuboCop
+    def run_all
+      run_on_modifications(options.fetch(:targets))
+    end
+  end
+end
+
+ruby_files = %w[exe/terminal_image bin/console Gemfile Rakefile Guardfile terminal_image.gemspec]
+ruby_targets = ['lib', *ruby_files]
+config = /\A\.rubocop(?:_todo)?\.yml\z/
+
+guard :scoped_rubocop, targets: ruby_targets do
+  watch(%r{\Alib/.+\.rb\z})
+  ruby_files.each { |path| watch(path) }
+  watch(config) { ruby_targets }
+  watch(%r{\A(exe|bin)/\.rubocop(?:_todo)?\.yml\z}) { |m| ruby_files.grep(%r{\A#{m[1]}/}) }
+  watch(%r{\Alib/(?:.+/)?\.rubocop(?:_todo)?\.yml\z}) { |m| File.dirname(m[0]) }
+end
+
+guard :scoped_rubocop, targets: ['spec'], cli: %w[--only Lint,Layout,Security] do
+  watch(%r{\Aspec/.+\.rb\z})
+  watch(config) { 'spec' }
+  watch(%r{\Aspec/(?:.+/)?\.rubocop(?:_todo)?\.yml\z}) { |m| File.dirname(m[0]) }
 end
