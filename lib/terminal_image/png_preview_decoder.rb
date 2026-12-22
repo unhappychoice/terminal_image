@@ -15,7 +15,8 @@ module TerminalImage
     end
 
     def self.downsampler(stream, width, height)
-      unless width.positive? && height.positive?
+      header = stream.header_chunk
+      unless width.between?(1, header.width) && height.between?(1, header.height)
         raise ChunkyPNG::ExpectationFailed, "Invalid PNG preview dimensions: #{width}x#{height}"
       end
 
