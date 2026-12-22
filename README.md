@@ -117,8 +117,13 @@ cannot be determined. In that case, `show` and `show_url` write nothing to stdou
 
 #### Download limits on master
 
-These limits require [installing from Git](#install-from-git). Both URL methods allow
-30 seconds for the entire download, including redirects.
+These limits require [installing from Git](#install-from-git). Both URL methods
+follow up to 64 redirects. They raise `ArgumentError` for redirect loops, a 65th
+redirect, HTTPS-to-HTTP redirects, or embedded credentials in the initial URL
+or any redirect target. A `206 Partial Content` response raises `IOError`.
+Use a trusted URL that serves the complete image.
+
+Both URL methods allow 30 seconds for the entire download, including redirects.
 Pass `download_timeout: 10` to set a different deadline in seconds. The value must
 be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
