@@ -23,7 +23,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       source = StringIO.new('source image')
       prepared = StringIO.new('prepared image')
       backend = double('selected backend')
-      expect(described_class).to receive(:select_backend).with(source, sixel: nil).twice.and_return(backend)
+      expect(described_class).to receive(:select_native_backend).with(anything, sixel: nil).twice.and_return(backend)
       expect(backend).to receive(:prepare).with(source, size).ordered.and_return([prepared, :render_option])
       expect(backend).to receive(:encode).with(prepared, :render_option).ordered.and_return('encoded image')
       expect(backend).to receive(:prepare).with(source, size).ordered.and_return([prepared, :render_option])
@@ -1093,6 +1093,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
 
       it 'selects sixel for an explicit sixel destination' do
+        expect(FastImage).not_to receive(:type)
         expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter,
                                                                      nil).and_return('sixel output')
         expect(TerminalImage.encode(file, sixel: true)).to eq('sixel output')
@@ -1101,6 +1102,42 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it 'selects ANSI for an explicit ANSI destination' do
         expect(TerminalImage::Renderer).not_to receive(:which)
         expect(TerminalImage.encode(file, sixel: false)).to eq(TerminalImage::AnsiEncoder.encode(file))
+      end
+
+      context 'without img2sixel' do
+        let(:sixel_converter) { nil }
+
+        it 'reuses the JPEG type for ANSI conversion' do
+          image = StringIO.new(File.binread('spec/files/sample.jpg'))
+          expect(FastImage).to receive(:type).with(image).once.and_call_original
+          expect(TerminalImage::PngConverter).to receive(:prepare)
+            .with(image, type: :jpeg, bounds: anything).and_return(file)
+
+          expect(TerminalImage.encode(image)).to eq(TerminalImage::AnsiEncoder.encode(file))
+        end
+
+        it 'reuses the PNG type when Kitty cannot determine pixel bounds' do
+          allow(TerminalImage::PreviewSize).to receive(:pixel_bounds).and_return(nil)
+          expect(FastImage).to receive(:type).with(file).once.and_call_original
+
+          expect(TerminalImage.encode(file, size: [1, 1]))
+            .to eq(TerminalImage::AnsiEncoder.encode(file, width: 1, height: 2))
+        end
+
+        it 'detects the type again when the same input changes between previews' do
+          image = StringIO.new(File.binread(png_path))
+          expect(TerminalImage.encode(image)).to eq(kitty_encoding)
+
+          image.string = 'unknown format'
+          expect { TerminalImage.encode(image) }.to raise_error(TerminalImage::UnsupportedFormat)
+        end
+
+        it 'reuses an unknown type when ANSI rejects the input' do
+          image = StringIO.new('unknown format')
+          expect(FastImage).to receive(:type).with(image).once.and_call_original
+
+          expect { TerminalImage.encode(image) }.to raise_error(TerminalImage::UnsupportedFormat)
+        end
       end
 
       it 'restores the input position when the Kitty probe raises' do
