@@ -214,8 +214,31 @@ module TerminalImage
     private
 
     def advance
-      @target += 1
-      @next_row = @target < @height ? PngSampling.source_index(@target, @source_height, @height) : nil
+      @next_row = nil
+      while (@target += 1) < @height
+        source = PngSampling.source_index(@target, @source_height, @height)
+        @next_row = row_for(source)
+        break if @next_row
+      end
+    end
+
+    def row_for(source)
+      source
+    end
+  end
+
+  class PngPassRows < PngRowSampler
+    def initialize(source_height, target_height, (shift, offset))
+      @shift = shift
+      @offset = offset
+      @mask = (1 << shift) - 1
+      super(source_height, target_height)
+    end
+
+    private
+
+    def row_for(source)
+      source >> @shift if (source & @mask) == @offset
     end
   end
 
@@ -246,38 +269,6 @@ module TerminalImage
     private_class_method :collect_samples
   end
   private_constant :PngPassColumns
-
-  class PngPassRows
-    attr_reader :next_row
-
-    def initialize(source_height, target_height, (shift, offset))
-      @source_height = source_height
-      @target_height = target_height
-      @shift = shift
-      @offset = offset
-      @mask = (1 << shift) - 1
-      @target = -1
-      advance
-    end
-
-    def take_target(row)
-      return unless row == @next_row
-
-      @target.tap { advance }
-    end
-
-    private
-
-    def advance
-      @target += 1
-      @target += 1 while @target < @target_height && (source_row & @mask) != @offset
-      @next_row = @target < @target_height ? source_row >> @shift : nil
-    end
-
-    def source_row
-      PngSampling.source_index(@target, @source_height, @target_height)
-    end
-  end
 
   class PngPixelDecoder
     include ChunkyPNG::Canvas::PNGDecoding
