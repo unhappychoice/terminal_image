@@ -78,7 +78,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           archive="sixel-${LIBSIXEL_VERSION}.tar.gz"
-          curl --fail --silent --show-error --location --output "$archive" \
+          curl --retry 2 --fail --silent --show-error --location --output "$archive" \
             "https://github.com/saitoha/libsixel/releases/download/v${LIBSIXEL_VERSION}/$archive"
           printf '%s  %s\n' "$LIBSIXEL_SHA256" "$archive" | sha256sum --check
           tar -xzf "$archive"

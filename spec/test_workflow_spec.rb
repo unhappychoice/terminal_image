@@ -113,6 +113,12 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(steps.index(install)).to be < steps.index { |step| step['run'] == 'bundle exec rspec' }
   end
 
+  it 'retries transient libsixel download failures and verifies the archive' do
+    install = test_job.fetch('steps').find { |step| step.dig('env', 'LIBSIXEL_VERSION') }
+
+    expect(install.fetch('run')).to include('curl --retry 2 --fail', 'sha256sum --check')
+  end
+
   it 'builds the gem in the Ruby test matrix' do
     build_step = test_job.fetch('steps').find { |step| step['run'] == 'bundle exec rake build' }
 
