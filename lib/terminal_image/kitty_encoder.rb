@@ -5,6 +5,7 @@ require 'stringio'
 require 'terminal_image/base64_payload'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_preview_decoder'
+require 'terminal_image/png_preview_writer'
 require 'terminal_image/preview_size'
 
 module TerminalImage
@@ -59,6 +60,8 @@ module TerminalImage
       stream = BoundedPngDatastream.from_io(file)
       header = stream.header_chunk
       fitted = PreviewSize.fit(header.width, header.height, *bounds)
+      return PngPreviewWriter.spool(stream, *fitted) if header.interlace == ChunkyPNG::INTERLACING_NONE
+
       StringIO.new(PngPreviewDecoder.decode(stream, *fitted).to_blob)
     end
     private_class_method :resized_png

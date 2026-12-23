@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fastimage'
+require 'tempfile'
 require 'terminal_image/executable_discovery'
 
 module TerminalImage
@@ -35,12 +36,12 @@ module TerminalImage
       image = PreviewImage.new(file)
       backend = select_native_backend(image, sixel: sixel)
       prepared = backend&.prepare(file, size)
-      unless prepared
-        backend = AnsiBackend
-        prepared = backend.prepare(file, size, type: image.type)
-      end
+      return yield AnsiBackend, *AnsiBackend.prepare(file, size, type: image.type) unless prepared
 
       yield backend, *prepared
+    ensure
+      source = prepared&.first
+      source.close! if source.is_a?(Tempfile) && !source.equal?(file)
     end
 
     def select_native_backend(image, sixel:)
