@@ -118,6 +118,9 @@ jobs:
   coverage:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: test
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-24.04
     strategy:
       matrix: *ruby_matrix
@@ -133,6 +136,6 @@ jobs:
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          use_oidc: true
           files: coverage/coverage.xml
           disable_search: true
