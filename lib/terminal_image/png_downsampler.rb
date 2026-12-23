@@ -121,7 +121,7 @@ module TerminalImage
       columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.next_row
       return PngScanline.method(:validate_filter) unless columns
 
-      sparse_columns = columns.sources unless columns.whole_row?
+      sparse_columns = columns.sources unless columns.full_source?
       sampler.decoder(rows, sparse_columns, line_size, &pass_row_writer(pixels, columns, line_size))
     end
 
@@ -147,7 +147,7 @@ module TerminalImage
     end
 
     def pass_row_writer(pixels, columns, line_size)
-      if columns.whole_row?
+      if columns.full_source?
         return lambda do |target, data, offset|
           pixels[target * @width, @width] = pixel_decoder.decode_full_row(data, offset, line_size, @width)
         end
@@ -158,7 +158,10 @@ module TerminalImage
 
     def write_sampled_row(pixels, row, buffer, offset, columns)
       sample = pixel_decoder.decode_sample(buffer, offset, columns.sources)
-      columns.targets.each_with_index { |x, index| pixels[(row * @width) + x] = sample[index] }
+      start = row * @width
+      return pixels[start, @width] = sample if columns.targets.size == @width
+
+      columns.targets.each_with_index { |x, index| pixels[start + x] = sample[index] }
     end
   end
 
@@ -242,8 +245,12 @@ module TerminalImage
     end
   end
 
-  PngPassColumns = Data.define(:sources, :targets, :whole_row?) do
+  PngPassColumns = Data.define(:sources, :targets, :full_source?) do
     def self.samples(width, target_width, (shift, offset))
+      if shift.zero? && width != target_width
+        return new(PngSampling.indices(width, target_width), 0...target_width, false)
+      end
+
       stride = 1 << shift
       return collect_samples(width, target_width, shift, offset) unless width == target_width * stride
 
