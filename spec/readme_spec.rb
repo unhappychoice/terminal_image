@@ -5,6 +5,13 @@ RSpec.describe 'README' do
 
   let(:git_link) { /\]\(#install-from-git\)/ }
 
+  it 'runs the unreleased CLI from the checkout without installing a local gem' do
+    cli = readme[/^### Command line\n.*?(?=^### )/m]
+    expect(cli).to include('bundle install', 'bundle exec exe/terminal_image --help',
+                           'bundle exec exe/terminal_image --size 40x12 images/sample.png')
+    expect(cli).not_to match(/^gem (build|install) |^terminal_image /)
+  end
+
   it 'uses binary file blocks for both local Ruby examples' do
     examples = readme[/^### Ruby\n.*?^```$/m]
     expect(examples).to include(
