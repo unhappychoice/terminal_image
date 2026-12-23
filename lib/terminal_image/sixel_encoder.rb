@@ -31,22 +31,11 @@ module TerminalImage
       end
 
       def encode(file, bounds = nil)
-        return SixelEncoder.render(file, @executable, nil) unless bounds
-
-        SixelEncoder.render(file, @executable, nil) { |dimensions| fitted_dimensions(dimensions, bounds) }
+        SixelEncoder.render(file, @executable, nil, bounds: bounds)
       end
 
       def show(file, output, bounds = nil)
-        return SixelEncoder.render(file, @executable, output) unless bounds
-
-        SixelEncoder.render(file, @executable, output) { |dimensions| fitted_dimensions(dimensions, bounds) }
-      end
-
-      private
-
-      def fitted_dimensions(dimensions, bounds)
-        fitted = PreviewSize.fit(*dimensions, *bounds)
-        fitted unless fitted == dimensions
+        SixelEncoder.render(file, @executable, output, bounds: bounds)
       end
     end
 
@@ -69,11 +58,11 @@ module TerminalImage
 
       def ppm_dimensions(file) = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC)&.dimensions
 
-      def render(file, executable, destination, dimensions = nil)
+      def render(file, executable, destination, bounds: nil)
         position = file.pos
         with_conversion_deadline do
           source, header = check_raster(file)
-          dimensions = yield(source || validate_dimensions(FastImage.size(file))) if block_given?
+          dimensions = fitted_dimensions(file, source, bounds) if bounds
           command = converter_command(executable, dimensions)
           with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
         end
@@ -82,6 +71,12 @@ module TerminalImage
       end
 
       private
+
+      def fitted_dimensions(file, source, bounds)
+        source ||= validate_dimensions(FastImage.size(file))
+        fitted = PreviewSize.fit(*source, *bounds)
+        fitted unless fitted == source
+      end
 
       def converter_command(executable, dimensions)
         command = [[executable, 'img2sixel'], '-S']

@@ -60,9 +60,9 @@ the fitted dimensions differently:
   image header.
 - [`SixelEncoder::Backend#prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L24)
   returns the file and pixel bounds for a sized preview. During `show` or
-  `encode`, [`SixelEncoder.render`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L72)
-  reads the source dimensions and asks the backend to fit them within the
-  bounds. It passes `-w` and `-h` to `img2sixel` only when the image needs to shrink.
+  `encode`, [`SixelEncoder.render`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L61)
+  inspects the source and fits it within any requested bounds under the conversion
+  deadline. It passes `-w` and `-h` to `img2sixel` only when the image needs to shrink.
 - [`AnsiBackend.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb#L130) caps
   the requested columns at the terminal width and allows two pixel rows per
   requested terminal row. It passes those bounds to the converter for
