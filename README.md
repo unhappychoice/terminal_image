@@ -8,7 +8,8 @@
 ![](http://ruby-gem-downloads-badge.herokuapp.com/terminal_image?type=total)
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
-TerminalImage is a library to show images on terminals. 
+TerminalImage is a Ruby library that lets developers preview images from local files or trusted HTTP(S) URLs directly in the terminal.
+
 TerminalImage supports [iTerm2](https://iterm2.com/index.html), sixel via [libsixel](https://github.com/saitoha/libsixel), and 24-bit ANSI colors (see [Fallback](#fallback)). Support for [Kitty](#kitty) is unreleased.
 
 ![](./images/example.png)
