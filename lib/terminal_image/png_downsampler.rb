@@ -364,7 +364,7 @@ module TerminalImage
     def decode_up(source, source_offset, row, final)
       return unless @up_replay || start_up_replay
 
-      return sample_up(source, source_offset, @sample_buffer, 0, final) if row.zero? || !@up_replay.empty?
+      return sample_up(source, source_offset, @sample_buffer, 0, final) unless @up_replay.empty?
       return sample_up(source, source_offset, @previous_source, @previous_offset, final) if previous_unfiltered?
 
       sample_reconstructed_up(source, source_offset, row, final)
@@ -436,7 +436,7 @@ module TerminalImage
     end
 
     def decode(source, source_offset, row, sampled, final: false, &)
-      filter = source.getbyte(source_offset)
+      filter = effective_filter(source.getbyte(source_offset), row)
       resolve_deferred(filter, row) if @deferred_source
       if !sampled && DEFERRED_FILTERS.include?(filter)
         @deferred_source = source
@@ -454,6 +454,10 @@ module TerminalImage
     end
 
     private
+
+    def effective_filter(filter, row)
+      row.zero? && filter == ChunkyPNG::FILTER_UP ? ChunkyPNG::FILTER_NONE : filter
+    end
 
     def depends_on_previous?(filter)
       filter > ChunkyPNG::FILTER_SUB
@@ -480,7 +484,9 @@ module TerminalImage
       yield @buffer, offset if sampled
     end
 
-    def previous_unfiltered? = @previous_source&.getbyte(@previous_offset)&.zero?
+    def previous_unfiltered?
+      @previous_source && @previous_source.getbyte(@previous_offset) != ChunkyPNG::FILTER_SUB
+    end
 
     def finish_up_run(row, filter)
       return unless @up_replay
@@ -508,9 +514,7 @@ module TerminalImage
     end
 
     def restore_previous_row(row)
-      unless @previous_source.getbyte(@previous_offset).zero?
-        return unfilter(@previous_source, @previous_offset, row - 1)
-      end
+      return unfilter(@previous_source, @previous_offset, row - 1) unless previous_unfiltered?
 
       offset = row.even? ? @line_size : 0
       @buffer.bytesplice(offset, @line_size, @previous_source, @previous_offset, @line_size)
