@@ -37,6 +37,16 @@ RSpec.describe TerminalImage::PngConverter do
   let(:executable) { described_class.send(:with_verified_converter) { |_command, path| path } }
 
   describe 'conversion input' do
+    it 'checks the full GIF canvas from byte zero before converting a small preview' do
+      file = StringIO.new('GIF89a'.b + [10_000, 5001].pack('v2') + ("\0" * 3))
+      file.pos = 4
+      expect(FastImage).to receive(:size).with(have_attributes(pos: 0)).and_call_original
+      expect(described_class).not_to receive(:convert)
+
+      expect { TerminalImage.encode(file, sixel: false, size: [1, 1]) }
+        .to raise_error(TerminalImage::ImageTooLarge, /10000x5001/)
+    end
+
     %w[jpeg webp].each do |decoder|
       it "builds #{decoder.upcase} arguments without reading the source" do
         file = StringIO.new
@@ -64,6 +74,18 @@ RSpec.describe TerminalImage::PngConverter do
 
   describe 'conversion with ImageMagick' do
     before { skip 'ImageMagick is not installed' unless executable }
+
+    %w[jpg gif webp].product([nil, [4, 2]]).each do |extension, size|
+      it "renders the same ANSI #{extension} preview from byte 4 with size #{size.inspect}" do
+        File.open("spec/files/sample.#{extension}", 'rb') do |file|
+          preview = TerminalImage.encode(file, sixel: false, size: size)
+          file.pos = 4
+          expect(TerminalImage.encode(file, sixel: false, size: size)).to eq(preview)
+          file.pos = 4
+          expect { TerminalImage.show(file, sixel: false, size: size) }.to output("#{preview}\n").to_stdout
+        end
+      end
+    end
 
     def image_input(*args)
       bytes, error, status = Open3.capture3(executable, *args, binmode: true)
