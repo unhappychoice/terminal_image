@@ -321,15 +321,23 @@ RSpec.describe 'PNG preview decoding' do
     it 'covers the whole row when pass and output columns align' do
       selection = columns.samples(4096, 2048, [1, 1])
 
-      expect(selection).to be_whole_row
+      expect(selection).to be_full_source
       expect(selection.sources.to_a).to eq((0...2048).to_a)
       expect(selection.targets.to_a).to eq((0...2048).to_a)
+    end
+
+    it 'samples final-pass source columns while covering the output row in order' do
+      selection = columns.samples(120, 80, [0, 0, 1, 1])
+
+      expect(selection).not_to be_full_source
+      expect(selection.sources).to eq((0...120).reject { |x| x % 3 == 1 })
+      expect(selection.targets).to eq(0...80)
     end
 
     it 'maps a contiguous subset to its output columns' do
       selection = columns.samples(10, 4, [1, 0])
 
-      expect(selection).not_to be_whole_row
+      expect(selection).not_to be_full_source
       expect(selection.sources.to_a).to eq([3, 4])
       expect(selection.targets.to_a).to eq([2, 3])
     end
@@ -337,6 +345,29 @@ RSpec.describe 'PNG preview decoding' do
     it 'skips passes with no selected columns' do
       expect(columns.samples(4096, 2048, [1, 0])).to be_nil
       expect(columns.samples(10, 4, [3, 4])).to be_nil
+    end
+  end
+
+  [[15, 11, 5, 7], [48, 12, 8, 8]].each do |width, height, target_width, target_height|
+    it "preserves packed transparent pixels across mixed Adam7 passes at #{target_width} × #{target_height}" do
+      source = ChunkyPNG::Image.new(width, height, Array.new(width * height) do |index|
+        colors[((index % width) + (index / width)) % colors.size]
+      end)
+      blob = source.to_blob(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2, interlace: true,
+                            filtering: ChunkyPNG::FILTER_UP)
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      decoder = TerminalImage::PngDownsampler.new(stream, target_width, target_height)
+      allow(decoder).to receive(:pass_decoder).and_call_original
+      expect(decoder).to receive(:pass_decoder)
+        .with(anything, 6, anything, anything)
+        .and_wrap_original do |build, sampler, pass, pixels, size|
+          expect(pixels).to receive(:[]=)
+            .with(anything, target_width, kind_of(Array))
+            .exactly(target_height / 2).times.and_call_original
+          build.call(sampler, pass, pixels, size)
+        end
+
+      expect(decoder.decode.pixels).to eq(source.resample_nearest_neighbor(target_width, target_height).pixels)
     end
   end
 
@@ -387,7 +418,7 @@ RSpec.describe 'PNG preview decoding' do
     stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
     expected = source.resample_nearest_neighbor(2, 2_048)
     decoder = TerminalImage::PngDownsampler.new(stream, 2, 2_048)
-    expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
+    expect(TerminalImage.const_get(:PngSampling)).to receive(:indices).with(5, 2).once.and_call_original
 
     expect(decoder.decode.pixels).to eq(expected.pixels)
   end
