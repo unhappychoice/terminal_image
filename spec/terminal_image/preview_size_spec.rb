@@ -73,6 +73,19 @@ RSpec.describe 'bounded previews' do
     expect(plain(TerminalImage.encode(png(100, 1), size: [100, 1], sixel: false)).length).to eq(80)
   end
 
+  %i[encode show].each do |method|
+    [false, [1], [1, 2, 3], [0, 2], [1, -1], [1, 2.0], ['4', 2]].each do |size|
+      it "#{method} rejects size #{size.inspect} before reading the image or printing a preview" do
+        source = png(2, 2)
+        expect(source).not_to receive(:read)
+
+        expect { TerminalImage.public_send(method, source, size: size) }
+          .to raise_error(ArgumentError, 'size must be [columns, rows] with two positive integers')
+          .and output('').to_stdout
+      end
+    end
+  end
+
   %i[encode_url show_url].each do |method|
     [false, [1], [1, 0], [1, 2.0], ['4', 2]].each do |size|
       it "#{method} rejects size #{size.inspect} before downloading" do
