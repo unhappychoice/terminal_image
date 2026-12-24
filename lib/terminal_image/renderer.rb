@@ -41,7 +41,7 @@ module TerminalImage
         return yield backend, *backend.prepare(file, bounds) if bounds
       end
 
-      yield AnsiBackend, *AnsiBackend.prepare(file, size, type: image.type)
+      AnsiBackend.prepare(file, size, type: image.type) { |*args| yield AnsiBackend, *args }
     end
 
     def select_native_backend(image, sixel:)
