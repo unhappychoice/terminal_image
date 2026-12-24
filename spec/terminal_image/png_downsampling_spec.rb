@@ -158,6 +158,19 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'rejects oversized non-interlaced scanlines before mapping columns for ANSI and Kitty' do
+    stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, bit_depth: 8)
+    stream.header_chunk.width = 12_000_000
+    stream.header_chunk.height = 1
+    blob = stream.to_blob
+    expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
+
+    expect { encoder.encode(StringIO.new(blob), width: 10_000_000) }
+      .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [10_000_000, 1]) }
+      .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+  end
+
   it 'rejects mixed Average and sampled Up rows before inflating ANSI and Kitty previews' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
     stream.header_chunk.width = 1_250_000
