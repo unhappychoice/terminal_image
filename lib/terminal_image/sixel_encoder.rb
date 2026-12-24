@@ -220,6 +220,8 @@ module TerminalImage
     extend PNMNormalization
 
     class Converter
+      MAX_DIAGNOSTIC_BYTES = 4096
+
       extend ConversionTempfile
 
       def self.run(file, command, destination)
@@ -256,7 +258,14 @@ module TerminalImage
         def check_conversion(result, status, error)
           return if status.success? && !result.nil?
 
-          raise ConversionError, "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
+          raise ConversionError, "img2sixel could not convert the image (#{status}): #{diagnostic_excerpt(error)}"
+        end
+
+        def diagnostic_excerpt(error)
+          bytes = File.binread(error.path, MAX_DIAGNOSTIC_BYTES + 1).to_s
+          return bytes.strip if bytes.bytesize <= MAX_DIAGNOSTIC_BYTES
+
+          "#{bytes.byteslice(0, MAX_DIAGNOSTIC_BYTES).strip} [truncated]"
         end
 
         def run_converter(file, command, stream, error)

@@ -136,6 +136,46 @@ RSpec.describe TerminalImage::SixelEncoder do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
     end
 
+    %i[show encode].each do |method|
+      it "bounds diagnostics and cleans up after #{method} fails with 64 MiB of stderr" do
+        stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 10)
+        File.write(@converter, <<~RUBY)
+          #!#{RbConfig.ruby}
+          File.write(#{@pid_file.inspect}, Process.pid)
+          chunk = 'x' * (64 * 1024)
+          1024.times { STDERR.write(chunk) }
+          exit 7
+        RUBY
+        File.chmod(0o755, @converter)
+
+        diagnostic_path = nil
+        expect(File).to receive(:binread).and_wrap_original do |read, path, length|
+          diagnostic_path = path
+          expect(length).to eq(4097)
+          read.call(path, length)
+        end
+
+        File.open('spec/files/sample.png', 'rb') do |file|
+          expect { TerminalImage.public_send(method, file, sixel: true) }
+            .to raise_error(TerminalImage::ConversionError, /exit 7.*: x{4096} \[truncated\]\z/)
+        end
+        expect(File.exist?(diagnostic_path)).to be(false)
+        pid = Integer(File.read(@pid_file))
+        expect { Process.wait(pid, Process::WNOHANG) }.to raise_error(Errno::ECHILD)
+      end
+    end
+
+    it 'preserves diagnostics exactly at the limit when the converter produces no output' do
+      File.write(@converter, <<~RUBY)
+        #!#{RbConfig.ruby}
+        STDERR.write('x' * 4096)
+      RUBY
+      File.chmod(0o755, @converter)
+
+      expect { TerminalImage.encode(StringIO.new('image'), sixel: true) }
+        .to raise_error(TerminalImage::ConversionError, /exit 0.*: x{4096}\z/)
+    end
+
     context 'with a retained output limit' do
       let(:url) { 'https://example.com/image.png' }
       let(:bytes) { "\x90q".b + ('?' * (16 * 1024)) + "\x9c".b }
