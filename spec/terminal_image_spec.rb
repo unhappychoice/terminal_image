@@ -93,6 +93,53 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
   end
 
+  shared_examples 'bounded inline output' do
+    include_context 'with an image URL'
+
+    it 'stops reading as soon as the first payload exceeds the limit' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 4095)
+      input = StringIO.new(File.binread('images/sample.png'))
+
+      expect { described_class.encode(input) }.to raise_error(TerminalImage::ImageTooLarge)
+      expect(input).not_to be_eof
+    end
+
+    it 'returns the complete framed output at the byte limit' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+
+      expect(described_class.encode(StringIO.new(image))).to eq(expected)
+      expect(described_class.encode_url(url)).to eq(expected)
+    end
+
+    it 'rejects one extra framing byte while still streaming the entire preview' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+
+      expect { described_class.encode(StringIO.new(image)) }.to raise_error(TerminalImage::ImageTooLarge)
+      expect { described_class.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge)
+      expect { described_class.show(StringIO.new(image)) }.to output("#{expected}\n").to_stdout
+      expect { described_class.show_url(url) }.to output("#{expected}\n").to_stdout
+    end
+  end
+
+  context 'with an iTerm2 output limit' do
+    before { allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app') }
+
+    let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
+
+    include_examples 'bounded inline output'
+  end
+
+  context 'with a Kitty output limit' do
+    include_examples 'bounded inline output'
+    include_context 'with direct Kitty'
+
+    let(:image) { File.binread(png_path).ljust(3073, 'a') }
+    let(:expected) do
+      "\e_Ga=T,f=100,t=d,q=2,m=1;#{Base64.strict_encode64(image.byteslice(0, 3072))}\e\\" \
+        "\e_Gm=0;YQ==\e\\"
+    end
+  end
+
   context 'when the PNG source exceeds the Sixel raster limit' do
     let(:oversized_png) do
       stream = ChunkyPNG::Image.new(1, 1).to_datastream

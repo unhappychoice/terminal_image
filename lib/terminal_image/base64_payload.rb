@@ -4,6 +4,16 @@ require 'base64'
 
 module TerminalImage
   module Base64Payload
+    MAX_OUTPUT_BYTES = 10 * 1024 * 1024
+
+    def self.append(output, chunk)
+      if output.bytesize + chunk.bytesize > MAX_OUTPUT_BYTES
+        raise ImageTooLarge, "Inline image output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
+      end
+
+      output << chunk
+    end
+
     # The read limit must be a multiple of three.
     def self.each_chunk(file, read_limit, check_eof: false)
       pending = ''.b
