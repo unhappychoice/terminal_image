@@ -3,6 +3,7 @@
 require 'fastimage'
 require 'tempfile'
 require 'terminal_image/executable_discovery'
+require 'terminal_image/preview_size'
 
 module TerminalImage
   module Renderer
@@ -30,14 +31,22 @@ module TerminalImage
 
     private
 
-    # Backends prepare the source and render arguments, or return nil to use ANSI.
-    def with_preview(file, sixel:, size:)
+    def with_preview(file, sixel:, size:, &)
       PreviewSize.validate(size)
       image = PreviewImage.new(file)
       backend = select_native_backend(image, sixel: sixel)
-      prepared = backend&.prepare(file, size)
-      return yield AnsiBackend, *AnsiBackend.prepare(file, size, type: image.type) unless prepared
+      if backend
+        return yield backend, file unless size
 
+        bounds = PreviewSize.pixel_bounds(size)
+        return with_native_preview(backend, file, bounds, &) if bounds
+      end
+
+      yield AnsiBackend, *AnsiBackend.prepare(file, size, type: image.type)
+    end
+
+    def with_native_preview(backend, file, bounds)
+      prepared = backend.prepare(file, bounds)
       yield backend, *prepared
     ensure
       source = prepared&.first

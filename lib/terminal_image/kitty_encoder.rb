@@ -13,12 +13,7 @@ module TerminalImage
     CHUNK_SIZE = 4096
     RAW_CHUNK_SIZE = CHUNK_SIZE / 4 * 3
 
-    def self.prepare(file, size)
-      return [file] unless size
-
-      bounds = PreviewSize.pixel_bounds(size)
-      return unless bounds
-
+    def self.prepare(file, bounds)
       dimensions = image_dimensions(file)
       return [file] if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
 

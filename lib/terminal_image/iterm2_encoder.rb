@@ -10,11 +10,8 @@ module TerminalImage
     private_constant :READ_SIZE
 
     class << self
-      def prepare(file, size)
-        return [file] unless size
-
-        bounds = PreviewSize.pixel_bounds(size)
-        [file, PreviewSize.fit(*image_dimensions(file), *bounds)] if bounds
+      def prepare(file, bounds)
+        [file, PreviewSize.fit(*image_dimensions(file), *bounds)]
       end
 
       def show(file, output, dimensions = nil)

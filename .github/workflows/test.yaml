@@ -78,7 +78,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           archive="sixel-${LIBSIXEL_VERSION}.tar.gz"
-          curl --fail --silent --show-error --location --output "$archive" \
+          curl --retry 2 --fail --silent --show-error --location --output "$archive" \
             "https://github.com/saitoha/libsixel/releases/download/v${LIBSIXEL_VERSION}/$archive"
           printf '%s  %s\n' "$LIBSIXEL_SHA256" "$archive" | sha256sum --check
           tar -xzf "$archive"
@@ -118,6 +118,9 @@ jobs:
   coverage:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: test
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-24.04
     strategy:
       matrix: *ruby_matrix
@@ -133,6 +136,6 @@ jobs:
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          use_oidc: true
           files: coverage/coverage.xml
           disable_search: true

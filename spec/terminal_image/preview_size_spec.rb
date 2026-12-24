@@ -22,12 +22,28 @@ RSpec.describe 'bounded previews' do
     expect(plain(TerminalImage.encode(png(20, 80), size: [20, 4]))).to eq((['▀▀'] * 4).join("\n"))
   end
 
-  it 'falls back to ANSI for explicit Sixel previews sized without a console' do
-    expect(TerminalImage.encode(png(20, 80), sixel: true)).to start_with("\eP")
+  {
+    'Kitty' => ['xterm-kitty', nil, "\e_G"],
+    'iTerm2' => [nil, nil, "\e]1337;"],
+    'explicit Sixel' => [nil, true, "\eP"]
+  }.each do |backend, (term, sixel, prefix)|
+    context "with #{backend} selected" do
+      before { allow(ENV).to receive(:[]).with('TERM').and_return(term) }
 
-    output = TerminalImage.encode(png(20, 80), sixel: true, size: [20, 4])
-    expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
-    expect { TerminalImage.show(png(20, 80), sixel: true, size: [20, 4]) }.to output("#{output}\n").to_stdout
+      it 'skips geometry lookup for unsized previews' do
+        expect(TerminalImage::PreviewSize).not_to receive(:pixel_bounds)
+
+        encoded = TerminalImage.encode(png(20, 80), sixel: sixel)
+        expect(encoded).to start_with(prefix)
+        expect { TerminalImage.show(png(20, 80), sixel: sixel) }.to output("#{encoded}\n").to_stdout
+      end
+
+      it 'preserves the cell limits for ANSI when pixel bounds are unavailable' do
+        output = TerminalImage.encode(png(20, 80), sixel: sixel, size: [20, 4])
+        expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+        expect { TerminalImage.show(png(20, 80), sixel: sixel, size: [20, 4]) }.to output("#{output}\n").to_stdout
+      end
+    end
   end
 
   it 'limits a wide PNG to the requested columns' do

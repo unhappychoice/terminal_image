@@ -314,13 +314,21 @@ RSpec.describe 'URL downloads' do
     end
 
     it "enforces the same deadline across redirect connections from #{method}" do
-      image = File.binread('spec/files/sample.png')
-      redirect = "HTTP/1.1 302 Found\r\nLocation: /redirected.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-      response = "HTTP/1.1 200 OK\r\nContent-Length: #{image.bytesize}\r\n\r\n#{image}"
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+      http_class = TerminalImage::URLDownload.const_get(:HTTP)
+      expect(http_class).to receive(:start).twice.and_wrap_original do |start, *args, &block|
+        start.call(*args, &block).tap { now += 30 }
+      end
       expect(TerminalImage).not_to receive(renderer)
 
-      with_responses(redirect, response, delay: 0.3) do |url|
-        expect { TerminalImage.public_send(method, url, download_timeout: 0.5) }.to raise_error(Timeout::Error)
+      with_responses("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") do |destination|
+        redirect = "HTTP/1.1 302 Found\r\nLocation: #{destination}\r\nContent-Length: 0\r\n\r\n"
+        with_responses(redirect) do |url|
+          expect { TerminalImage.public_send(method, url, download_timeout: 30) }
+            .to raise_error(Timeout::Error, 'execution expired')
+        end
       end
     end
 
