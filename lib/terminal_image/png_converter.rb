@@ -91,6 +91,7 @@ module TerminalImage
     COMMANDS = %w[magick convert].freeze
     DECODERS = { jpeg: 'JPEG', gif: 'GIF', webp: 'WebP' }.freeze
     RESOURCE_LIMITS = %w[-limit memory 256MiB -limit disk 1GiB].freeze
+    WEBP_EXIF_FLAG = 0x08
     GIF_HEADER_SIZE = 13
     GIF_GLOBAL_COLOR_TABLE = 0x80
     GIF_MAX_PALETTE_SIZE = 256 * 3
@@ -102,9 +103,10 @@ module TerminalImage
     class << self # rubocop:disable Metrics/ClassLength
       def prepare(file, type:, bounds:)
         decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
-        target = fitted_dimensions(file, bounds)
+        dimensions = source_dimensions(file)
         with_verified_converter do |command, executable, env|
-          return convert(file, decoder: decoder, converter: [command, executable], target: target, env: env)
+          return convert(file, decoder: decoder, converter: [command, executable, env],
+                               dimensions: dimensions, bounds: bounds)
         end
         raise UnsupportedFormat, "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
       end
@@ -128,12 +130,42 @@ module TerminalImage
         "The ANSI fallback supports only #{formats.join(', ')}, and #{last} images"
       end
 
-      def fitted_dimensions(file, bounds)
+      def source_dimensions(file)
         width, height = FastImage.size(file)
         raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
 
         RasterLimit.check(width, height)
-        PreviewSize.fit(width, height, bounds[0], bounds[1])
+        [width, height]
+      end
+
+      def webp_exif?(file)
+        file.rewind
+        header = file.read(21)
+        header.byteslice(12, 4) == 'VP8X' && header.getbyte(20).anybits?(WEBP_EXIF_FLAG)
+      end
+
+      # FastImage reports the stored WebP canvas. ImageMagick needs a full read to apply EXIF orientation.
+      def oriented_webp_dimensions(file, converter)
+        _, executable, env = converter
+        args = [executable, *RESOURCE_LIMITS, 'webp:-[0]', '-auto-orient', '-format', '%w %h', 'info:']
+        output, status = read_image(file, args, env, CONVERSION_TIMEOUT)
+        unless status.success? && /\A[1-9]\d* [1-9]\d*\z/.match?(output)
+          raise UnsupportedFormat, 'Could not determine WebP dimensions'
+        end
+
+        output.split.map(&:to_i)
+      end
+
+      def sampling_target(file, decoder, converter, dimensions, bounds)
+        timeout = CONVERSION_TIMEOUT
+        if decoder == 'webp' && webp_exif?(file)
+          start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          dimensions = oriented_webp_dimensions(file, converter)
+          timeout -= Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
+          raise Timeout::Error unless timeout.positive?
+        end
+
+        [PreviewSize.fit(*dimensions, bounds[0], bounds[1]), timeout]
       end
 
       def image_magick_command
@@ -144,11 +176,11 @@ module TerminalImage
         end
       end
 
-      def convert(file, decoder:, converter:, target:, env:)
-        command, executable = converter
+      def convert(file, decoder:, converter:, dimensions:, bounds:)
+        command, executable, env = converter
+        target, timeout = sampling_target(file, decoder, converter, dimensions, bounds)
         args = conversion_args(file, executable, decoder, target)
-        file.rewind
-        png, status = pipe(args, CONVERSION_TIMEOUT, input: file, env: env)
+        png, status = read_image(file, args, env, timeout)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
 
         StringIO.new(png)
@@ -156,6 +188,11 @@ module TerminalImage
         raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
       rescue Timeout::Error
         raise ConversionTimeout, "#{command} conversion timed out after #{CONVERSION_TIMEOUT} seconds"
+      end
+
+      def read_image(file, args, env, timeout)
+        file.rewind
+        pipe(args, timeout, input: file, env: env)
       end
 
       def validated_image_magick?(path)
