@@ -46,14 +46,13 @@ RSpec.describe 'PNG preview decoding' do
     stream = image.to_datastream
     stream.header_chunk.interlace = 2
     blob = stream.to_blob
-    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
     expect(TerminalImage::PngDownsampler).not_to receive(:new)
     expect(ChunkyPNG::Image).not_to receive(:from_datastream)
     expect(Zlib::Inflate).not_to receive(:new)
 
     expect { encoder.encode(StringIO.new(blob), width: 1) }
       .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
-    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1]) }
+    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2]) }
       .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
   end
 
@@ -108,7 +107,7 @@ RSpec.describe 'PNG preview decoding' do
       expect_kitty_resize(blob, image)
 
       source = StringIO.new(blob)
-      expect(TerminalImage::KittyEncoder.prepare(source, [8, 6])).to eq([source])
+      expect(TerminalImage::KittyEncoder.prepare(source, [16, 12])).to eq([source])
     end
   end
 
@@ -150,12 +149,11 @@ RSpec.describe 'PNG preview decoding' do
       stream.header_chunk.height = interlace ? 2 : 1
       stream.header_chunk.depth = 16
       blob = stream.to_blob
-      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
       expect(Zlib::Inflate).not_to receive(:new)
 
       expect { encoder.encode(StringIO.new(blob), width: 1) }
         .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
-      expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1]) }
+      expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2]) }
         .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
     end
   end
@@ -169,12 +167,11 @@ RSpec.describe 'PNG preview decoding' do
     data = ChunkyPNG::FILTER_AVERAGE.chr << row << ChunkyPNG::FILTER_UP.chr << row
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
     blob = stream.to_blob
-    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
     expect(Zlib::Inflate).not_to receive(:new)
 
     expect { encoder.encode(StringIO.new(blob), width: 80) }
       .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
-    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [40, 1]) }
+    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [80, 2]) }
       .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
   end
 
@@ -257,8 +254,7 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   def expect_kitty_resize(blob, reference)
-    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
-    resized, = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2])
+    resized, = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [4, 4])
     expected = reference.resample_nearest_neighbor(4, 3)
 
     expect(ChunkyPNG::Image.from_io(resized)).to eq(expected)
@@ -920,9 +916,7 @@ RSpec.describe 'PNG preview decoding' do
     end
 
     it "preserves the full 16-bit #{format} transparency key when resizing for Kitty" do
-      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 160, 48])
-
-      resized, = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [1, 1])
+      resized, = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [2, 2])
       image = ChunkyPNG::Image.from_io(resized)
 
       expect([image.width, image.height]).to eq([2, 1])

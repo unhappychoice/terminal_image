@@ -18,22 +18,23 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     %w[TERM TMUX STY].each { |key| allow(ENV).to receive(:[]).with(key).and_return(nil) }
   end
 
-  [nil, [12, 4]].each do |size|
-    it "delegates preparation and rendering to the selected backend with size #{size.inspect}" do
-      source = StringIO.new('source image')
-      prepared = StringIO.new('prepared image')
-      backend = double('selected backend')
-      expect(described_class).to receive(:select_native_backend).with(anything, sixel: nil).twice.and_return(backend)
-      expect(backend).to receive(:prepare).with(source, size).ordered.and_return([prepared, :render_option])
-      expect(backend).to receive(:encode).with(prepared, :render_option).ordered.and_return('encoded image')
-      expect(backend).to receive(:prepare).with(source, size).ordered.and_return([prepared, :render_option])
-      expect(backend).to receive(:show).with(prepared, anything, :render_option).ordered do |_, output|
-        output.write('streamed image')
-      end
-
-      expect(described_class.encode(source, size: size)).to eq('encoded image')
-      expect { described_class.show(source, size: size) }.to output('streamed image').to_stdout
+  it 'passes resolved pixel bounds to the selected backend before encoding and streaming' do
+    size = [12, 4]
+    bounds = [96, 64]
+    source = StringIO.new('source image')
+    prepared = StringIO.new('prepared image')
+    backend = double('selected backend')
+    expect(TerminalImage::PreviewSize).to receive(:pixel_bounds).with(size).twice.and_return(bounds)
+    expect(described_class).to receive(:select_native_backend).with(anything, sixel: nil).twice.and_return(backend)
+    expect(backend).to receive(:prepare).with(source, bounds).ordered.and_return([prepared, :render_option])
+    expect(backend).to receive(:encode).with(prepared, :render_option).ordered.and_return('encoded image')
+    expect(backend).to receive(:prepare).with(source, bounds).ordered.and_return([prepared, :render_option])
+    expect(backend).to receive(:show).with(prepared, anything, :render_option).ordered do |_, output|
+      output.write('streamed image')
     end
+
+    expect(described_class.encode(source, size: size)).to eq('encoded image')
+    expect { described_class.show(source, size: size) }.to output('streamed image').to_stdout
   end
 
   shared_context 'with an img2sixel reference' do

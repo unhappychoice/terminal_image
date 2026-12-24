@@ -21,12 +21,7 @@ module TerminalImage
         @executable = executable
       end
 
-      def prepare(file, size)
-        return [file] unless size
-
-        bounds = PreviewSize.pixel_bounds(size)
-        return unless bounds
-
+      def prepare(file, bounds)
         [file, bounds]
       end
 
