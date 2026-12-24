@@ -564,6 +564,8 @@ RSpec.describe TerminalImage::SixelEncoder do
         'Softimage PIC' => [0x5380f634, 'PICT', 8000, 8000].pack('Nx84a4nnx8'),
         'PSD' => '8BPS'.b + [1, 3, 8000, 8000, 8, 3].pack('nx6nNNnn'),
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
+        'BMP V4' => 'BM'.b + [122, 0, 122, 108, 8000, 8000, 1, 24].pack('V6v2x92'),
+        'BMP V5' => 'BM'.b + [138, 0, 138, 124, 8000, -8000, 1, 24].pack('V6v2x108'),
         'P1' => "P1\n8000 8000\n",
         'P2' => "P2\n8000 8000\n255\n",
         'P3' => "P3\n8000 8000\n255\n",
@@ -583,6 +585,21 @@ RSpec.describe TerminalImage::SixelEncoder do
               .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
             expect(source.pos).to eq(3)
           end
+        end
+      end
+
+      { 'V4' => 108, 'V5' => 124 }.each do |version, dib_size|
+        it "renders BMP #{version} at the expected dimensions without relying on FastImage" do
+          pixels = "\x00\x00\xff".b * (32 * 24)
+          offset = 14 + dib_size
+          header = 'BM'.b + [offset + pixels.bytesize, 0, offset, dib_size, 32, 24, 1, 24].pack('V6v2')
+          source = StringIO.new(header.ljust(offset, "\0") + pixels)
+          source.pos = 3
+          expect(FastImage).not_to receive(:type)
+
+          dimensions = size ? '16;12' : '32;24'
+          expect(TerminalImage.encode(source, **options)).to include(%("1;1;#{dimensions}))
+          expect(source.pos).to eq(3)
         end
       end
 
