@@ -55,6 +55,11 @@ module TerminalImage
       length, type = read_header
       raise ChunkyPNG::ExpectationFailed, 'IHDR must be the first PNG chunk' unless type == 'IHDR'
 
+      expected = METADATA_MAX_LENGTHS.fetch(type)
+      unless length == expected
+        raise ChunkyPNG::ExpectationFailed, "Invalid IHDR length: expected #{expected} bytes, got #{length}"
+      end
+
       read_chunk(length, type)
     end
 

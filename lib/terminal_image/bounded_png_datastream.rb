@@ -69,9 +69,13 @@ module TerminalImage
       end
 
       RasterLimit.check(header.width, header.height)
-      return if [ChunkyPNG::INTERLACING_NONE, ChunkyPNG::INTERLACING_ADAM7].include?(header.interlace)
+      validate_method!(:compression, header.compression, [ChunkyPNG::COMPRESSION_DEFAULT])
+      validate_method!(:filtering, header.filtering, [ChunkyPNG::FILTERING_DEFAULT])
+      validate_method!(:interlace, header.interlace, [ChunkyPNG::INTERLACING_NONE, ChunkyPNG::INTERLACING_ADAM7])
+    end
 
-      raise ChunkyPNG::NotSupported, "Invalid PNG interlace method: #{header.interlace}"
+    def validate_method!(name, value, supported)
+      raise ChunkyPNG::NotSupported, "Invalid PNG #{name} method: #{value}" unless supported.include?(value)
     end
 
     def pass_sizes(header)
