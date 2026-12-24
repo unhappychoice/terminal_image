@@ -617,6 +617,16 @@ RSpec.describe 'PNG preview decoding' do
     stream
   end
 
+  it 'samples Up rows after reconstructed even and odd predecessors' do
+    # Sampling rows 1, 4, 6 and 9 reads deferred Sub rows 0 and 3, Paeth row 5 and Average row 8.
+    filters = %i[sub up average sub up paeth up none average up none]
+    blob = filtered_stream(image, filters).to_blob
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 4)
+
+    expect(TerminalImage::PngDownsampler.new(stream, 7, 4).decode.pixels).to eq(expected.pixels)
+  end
+
   %i[up average paeth].each do |filter|
     it "uses the raw first Up row as the predecessor for #{filter}" do
       blob = filtered_stream(image, [:up, filter]).to_blob

@@ -381,7 +381,7 @@ module TerminalImage
       @buffer ||= "\x00".b * PngScanline::Storage.full_buffer_bytes(@line_size)
       restore_previous_row(row) if @previous_source
       @previous_source = nil
-      sample_up(source, source_offset, @buffer, row.even? ? @line_size : 0, final)
+      sample_up(source, source_offset, @buffer, PngScanline::Storage.previous_offset(row, @line_size), final)
     end
 
     def sample_up(source, source_offset, previous, offset, final)
@@ -426,6 +426,14 @@ module TerminalImage
 
       def self.full_buffer_bytes(line_size)
         2 * line_size
+      end
+
+      def self.current_offset(row, line_size)
+        row.even? ? 0 : line_size
+      end
+
+      def self.previous_offset(row, line_size)
+        current_offset(row - 1, line_size) unless row.zero?
       end
     end
 
@@ -523,15 +531,15 @@ module TerminalImage
     def restore_previous_row(row)
       return unfilter(@previous_source, @previous_offset, row - 1) unless previous_unfiltered?
 
-      offset = row.even? ? @line_size : 0
+      offset = Storage.previous_offset(row, @line_size)
       @buffer.bytesplice(offset, @line_size, @previous_source, @previous_offset, @line_size)
     end
 
     def unfilter(source, source_offset, row)
-      # Alternate slots so ChunkyPNG can read the previous row in place.
-      offset = row.even? ? 0 : @line_size
+      offset = Storage.current_offset(row, @line_size)
+      previous = Storage.previous_offset(row, @line_size)
       @buffer.bytesplice(offset, @line_size, source, source_offset, @line_size)
-      decode_png_str_scanline(@buffer, offset, row.zero? ? nil : @line_size - offset, @line_size - 1, @pixel_size)
+      decode_png_str_scanline(@buffer, offset, previous, @line_size - 1, @pixel_size)
       offset
     end
   end
