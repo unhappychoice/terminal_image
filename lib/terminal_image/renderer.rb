@@ -53,7 +53,7 @@ module TerminalImage
       end
 
       converter = Renderer.which('img2sixel')
-      SixelEncoder::Backend.new(converter) if converter
+      SixelEncoder::Backend.new(converter, image) if converter
     end
 
     def direct_kitty?
