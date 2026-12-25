@@ -667,6 +667,21 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  %i[none sub].each do |independent|
+    it "skips Sub reconstruction and Up replay before independent #{independent} rows" do
+      source = image.resample_nearest_neighbor(image.width, 100)
+      blob = filtered_stream(source, [:none, :sub, :up, independent, :none] * 20).to_blob
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 2)
+      expect(TerminalImage.const_get(:PngUpReplay)).not_to receive(:new)
+      expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+        build.call(*args).tap { |scanline| expect(scanline).not_to receive(:unfilter) }
+      end
+
+      expect(TerminalImage::PngDownsampler.new(stream, 7, 2).decode.pixels).to eq(expected.pixels)
+    end
+  end
+
   %i[average paeth].product(%i[none sub]).each do |filter, independent|
     it "skips unsampled #{filter} rows followed by #{independent}" do
       blob = filtered_stream(image, ([filter, independent] * 5) + [filter]).to_blob
@@ -684,6 +699,7 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   [
+    %i[sub up up none none sub up up average none none],
     %i[none average up sub paeth average paeth average paeth none sub],
     %i[sub paeth average none up up average paeth up sub none]
   ].each do |filters|
