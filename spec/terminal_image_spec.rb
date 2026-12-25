@@ -1187,7 +1187,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           image = StringIO.new(File.binread('spec/files/sample.jpg'))
           expect(FastImage).to receive(:type).with(image).once.and_call_original
           expect(TerminalImage::PngConverter).to receive(:prepare)
-            .with(image, type: :jpeg, bounds: anything).and_return(file)
+            .with(image, type: :jpeg, bounds: anything).and_yield(file)
 
           expect(TerminalImage.encode(image)).to eq(TerminalImage::AnsiEncoder.encode(file))
         end
@@ -1480,7 +1480,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:[]).with('PATH').and_return(@command_directory) }
       before { allow(ENV).to receive(:[]).with('PATHEXT').and_return(nil) }
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
-      before { allow(TerminalImage::PngConverter).to receive(:pipe) { [png, status] } }
+      before do
+        allow(TerminalImage::PngConverter).to receive(:pipe) do |*_args, &collect|
+          [collect.call(StringIO.new(png)), status]
+        end
+      end
       before { allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true) }
 
       def stub_command(path, version: 'Version: ImageMagick')

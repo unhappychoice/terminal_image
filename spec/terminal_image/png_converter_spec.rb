@@ -30,7 +30,8 @@ RSpec.describe TerminalImage::PngConverter do
   def convert_with_policy(file, decoder:, command:, executable:, target:)
     probe = described_class.send(:policy_probe, executable)
     TerminalImage::ImageMagickPolicy.with_verified_policy(probe) do |env|
-      described_class.send(:convert, file, decoder: decoder, converter: [command, executable], target: target, env: env)
+      converter = [command, executable, env]
+      described_class.send(:convert, file, StringIO.new, decoder: decoder, converter: converter, target: target)
     end
   end
 
@@ -64,9 +65,10 @@ RSpec.describe TerminalImage::PngConverter do
 
         Dir.mktmpdir do |directory|
           path = write_converter(directory, 'STDOUT.binmode.write(STDIN.binmode.read)')
-          result = described_class.send(:convert, file, decoder: decoder, converter: ['magick', path],
-                                                        target: [80, 80], env: {})
-          expect(result.read).to eq(bytes)
+          result = StringIO.new.binmode
+          converter = ['magick', path, {}]
+          described_class.send(:convert, file, result, decoder: decoder, converter: converter, target: [80, 80])
+          expect(result.string).to eq(bytes)
         end
       end
     end
@@ -108,24 +110,24 @@ RSpec.describe TerminalImage::PngConverter do
 
     it 'keeps the dimensions of a GIF narrower than the terminal' do
       File.open('spec/files/sample.gif', 'rb') do |file|
-        png = described_class.prepare(file, type: :gif, bounds: [200])
-
-        expect(FastImage.type(png)).to eq(:png)
-        expect(FastImage.size(png)).to eq([150, 150])
+        described_class.prepare(file, type: :gif, bounds: [200]) do |png|
+          expect(FastImage.type(png)).to eq(:png)
+          expect(FastImage.size(png)).to eq([150, 150])
+        end
       end
     end
 
     it 'samples a GIF to fit the height limit while preserving its aspect ratio' do
       File.open('spec/files/sample.gif', 'rb') do |file|
-        png = described_class.prepare(file, type: :gif, bounds: [80, 10])
-        expect(FastImage.size(png)).to eq([10, 10])
+        described_class.prepare(file, type: :gif, bounds: [80, 10]) do |png|
+          expect(FastImage.size(png)).to eq([10, 10])
+        end
       end
     end
 
     it 'samples the logical canvas after placing the first GIF frame' do
       File.open('spec/files/offset-opaque.gif', 'rb') do |file|
-        png = described_class.prepare(file, type: :gif, bounds: [5])
-        image = ChunkyPNG::Image.from_io(png)
+        image = described_class.prepare(file, type: :gif, bounds: [5]) { |png| ChunkyPNG::Image.from_io(png) }
         green = ChunkyPNG::Color.rgb(0, 255, 0)
         red = ChunkyPNG::Color.rgb(255, 0, 0)
 
@@ -136,8 +138,7 @@ RSpec.describe TerminalImage::PngConverter do
 
     it 'samples the first frame without blending its colors or transparency' do
       gif = image_input('-size', '8x6', 'xc:none', '-fill', 'red', '-draw', 'rectangle 0,0 3,5', 'xc:blue', 'gif:-')
-      png = described_class.prepare(gif, type: :gif, bounds: [4])
-      image = ChunkyPNG::Image.from_io(png)
+      image = described_class.prepare(gif, type: :gif, bounds: [4]) { |png| ChunkyPNG::Image.from_io(png) }
 
       expect([image.width, image.height]).to eq([4, 3])
       red = ChunkyPNG::Color.rgb(255, 0, 0)
@@ -168,8 +169,9 @@ RSpec.describe TerminalImage::PngConverter do
         end
 
         File.open('spec/files/sample.gif', 'rb') do |file|
-          png = described_class.prepare(file, type: :gif, bounds: [10])
-          expect(FastImage.type(png)).to eq(:png)
+          described_class.prepare(file, type: :gif, bounds: [10]) do |png|
+            expect(FastImage.type(png)).to eq(:png)
+          end
         end
       end
     end
@@ -217,8 +219,7 @@ RSpec.describe TerminalImage::PngConverter do
     ].each do |filename, dimensions, description|
       it description do
         image = File.open("spec/files/#{filename}", 'rb') do |jpeg|
-          png = described_class.prepare(jpeg, type: :jpeg, bounds: [dimensions.first])
-          ChunkyPNG::Image.from_io(png)
+          described_class.prepare(jpeg, type: :jpeg, bounds: [dimensions.first]) { |png| ChunkyPNG::Image.from_io(png) }
         end
 
         expect([image.width, image.height]).to eq(dimensions)
@@ -261,6 +262,55 @@ RSpec.describe TerminalImage::PngConverter do
       marker
     end
 
+    it 'spools 64 MiB to a seekable file with bounded reads and removes it after decoding' do
+      allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true)
+      path = write_policy_converter('magick', probe: 'exit 1', conversion: <<~RUBY)
+        chunk = 'x' * (1024 * 1024)
+        64.times { STDOUT.write(chunk) }
+      RUBY
+      allow(IO).to receive(:copy_stream).and_call_original
+      expect(IO).to receive(:copy_stream).with(kind_of(IO), kind_of(File)).and_call_original
+
+      result = described_class.prepare(StringIO.new(gif_bytes), type: :gif, bounds: [4]) do |png|
+        expect(png).to be_a(File)
+        expect(png.pos).to eq(0)
+        expect(png.size).to eq(64 * 1024 * 1024)
+        png.seek(-1, IO::SEEK_END)
+        expect(png.read(1)).to eq('x')
+        png
+      end
+      expect(result).to be_closed
+      expect(File).not_to exist(result.path)
+      expect(File.binread(path)).to eq(gif_bytes)
+    end
+
+    it 'removes converted output when decoding fails' do
+      allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true)
+      write_policy_converter('magick', probe: 'exit 1', conversion: "puts 'invalid'")
+      output = nil
+      expect do
+        described_class.prepare(StringIO.new(gif_bytes), type: :gif, bounds: [4]) do |png|
+          output = png
+          raise 'decode failed'
+        end
+      end.to raise_error('decode failed')
+      expect(output).to be_closed
+      expect(File).not_to exist(output.path)
+    end
+
+    it 'rejects an oversized policy even if the rules fit in the allowed prefix' do
+      marker = write_policy_converter('magick', probe: <<~RUBY, conversion: 'exit 1')
+        puts 'Path: ' + File.join(ENV.fetch('XDG_CONFIG_HOME'), 'ImageMagick', 'policy.xml')
+        puts 'Policy: Delegate rights: None pattern: *'
+        puts 'Policy: Path rights: None pattern: @*'
+        print ' ' * #{described_class::PROBE_MAX_BYTES}
+      RUBY
+
+      expect { TerminalImage.encode(StringIO.new(gif_bytes), sixel: false) }
+        .to raise_error(TerminalImage::UnsupportedFormat, /Could not verify/)
+      expect(File).not_to exist(marker)
+    end
+
     it 'renders a GIF with the later converter using the environment it verified' do
       rejected = write_policy_converter('magick', probe: 'exit 1', conversion: 'exit 1')
       verified_home = File.join(@converter_directory, 'verified-home')
@@ -287,8 +337,16 @@ RSpec.describe TerminalImage::PngConverter do
     it 'preserves the conversion timeout when ImageMagick exits before it can be killed' do
       executable = write_converter(@converter_directory, "puts 'Version: ImageMagick'")
       allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true)
+      output = nil
+      allow(Tempfile).to receive(:create).and_wrap_original do |create, *args, &block|
+        create.call(*args) do |png|
+          output = png
+          block.call(png)
+        end
+      end
       stdout = StringIO.new
-      allow(stdout).to receive(:read).and_raise(Timeout::Error)
+      allow(IO).to receive(:copy_stream).and_call_original
+      allow(IO).to receive(:copy_stream).with(stdout, kind_of(File)).and_raise(Timeout::Error)
       waiter = double('converter waiter', alive?: true, pid: 1234)
       allow(Open3).to receive(:popen2).and_call_original
       allow(Open3).to receive(:popen2).with(kind_of(Hash), executable, '-limit', any_args)
@@ -297,6 +355,8 @@ RSpec.describe TerminalImage::PngConverter do
 
       expect { TerminalImage.encode(StringIO.new(gif_bytes), sixel: false) }
         .to raise_error(TerminalImage::ConversionTimeout, 'magick conversion timed out after 10 seconds')
+      expect(output).to be_closed
+      expect(File).not_to exist(output.path)
     end
 
     it 'raises without sending image bytes when every candidate fails policy verification' do
@@ -431,6 +491,22 @@ RSpec.describe TerminalImage::PngConverter do
   end
 
   describe 'subprocess deadlines' do
+    it 'reaps an oversized version probe without waiting for EOF or its deadline' do
+      stub_const('TerminalImage::PngConverter::PROBE_TIMEOUT', 10)
+      Dir.mktmpdir do |directory|
+        pid_path = File.join(directory, 'probe.pid')
+        path = write_converter(directory, <<~RUBY)
+          File.write(#{pid_path.inspect}, Process.pid)
+          STDOUT.write('ImageMagick'.ljust(#{described_class::PROBE_MAX_BYTES + 1}))
+          STDOUT.flush
+          sleep 5
+        RUBY
+
+        Timeout.timeout(3, RuntimeError) { expect(described_class.send(:probe_version, path)).to be_nil }
+        expect { Process.kill(0, File.read(pid_path).to_i) }.to raise_error(Errno::ESRCH)
+      end
+    end
+
     it 'reaps a stalled version probe while another executable is validated' do
       stub_const('TerminalImage::PngConverter::PROBE_TIMEOUT', 1)
       Dir.mktmpdir do |directory|
@@ -582,6 +658,17 @@ RSpec.describe TerminalImage::PngConverter do
   end
 
   describe '.probe_version' do
+    it 'accepts exactly the probe limit and rejects one extra byte on merged stderr' do
+      Dir.mktmpdir do |directory|
+        script = "STDERR.write('ImageMagick'.ljust(#{described_class::PROBE_MAX_BYTES}))"
+        path = write_converter(directory, script)
+        expect(described_class.send(:probe_version, path)).to be(true)
+
+        write_converter(directory, script + "; STDERR.write('x')")
+        expect(described_class.send(:probe_version, path)).to be_nil
+      end
+    end
+
     it 'accepts a command that reports ImageMagick' do
       allow(described_class).to receive(:pipe) { ["Version: ImageMagick 7.1.1\n", instance_double(Process::Status, success?: true)] }
       expect(described_class.send(:probe_version, 'convert')).to be(true)
