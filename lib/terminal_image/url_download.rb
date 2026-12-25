@@ -92,6 +92,8 @@ module TerminalImage
     end
 
     module ImageURI
+      TCP_PORTS = (1..65_535)
+
       private
 
       def parse_image_uri(url)
@@ -117,6 +119,7 @@ module TerminalImage
 
         host = uri.hostname.downcase
         port = uri.port
+        raise ArgumentError, 'Invalid HTTP port' unless TCP_PORTS.cover?(port)
         raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
 
         [host, port, proxy_arguments(uri), uri.is_a?(URI::HTTPS)]
@@ -125,6 +128,7 @@ module TerminalImage
       def proxy_arguments(uri)
         return [nil] unless (proxy = uri.find_proxy)
         raise ArgumentError, 'Expected an HTTP proxy URL' unless proxy.instance_of?(URI::HTTP)
+        raise ArgumentError, 'Invalid HTTP proxy port' unless TCP_PORTS.cover?(proxy.port)
 
         user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
         [proxy.hostname, proxy.port, user, password]

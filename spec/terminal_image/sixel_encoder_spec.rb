@@ -136,6 +136,46 @@ RSpec.describe TerminalImage::SixelEncoder do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
     end
 
+    %i[show encode].each do |method|
+      it "bounds diagnostics and cleans up after #{method} fails with 64 MiB of stderr" do
+        stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 10)
+        File.write(@converter, <<~RUBY)
+          #!#{RbConfig.ruby}
+          File.write(#{@pid_file.inspect}, Process.pid)
+          chunk = 'x' * (64 * 1024)
+          1024.times { STDERR.write(chunk) }
+          exit 7
+        RUBY
+        File.chmod(0o755, @converter)
+
+        diagnostic_path = nil
+        expect(File).to receive(:binread).and_wrap_original do |read, path, length|
+          diagnostic_path = path
+          expect(length).to eq(4097)
+          read.call(path, length)
+        end
+
+        File.open('spec/files/sample.png', 'rb') do |file|
+          expect { TerminalImage.public_send(method, file, sixel: true) }
+            .to raise_error(TerminalImage::ConversionError, /exit 7.*: x{4096} \[truncated\]\z/)
+        end
+        expect(File.exist?(diagnostic_path)).to be(false)
+        pid = Integer(File.read(@pid_file))
+        expect { Process.wait(pid, Process::WNOHANG) }.to raise_error(Errno::ECHILD)
+      end
+    end
+
+    it 'preserves diagnostics exactly at the limit when the converter produces no output' do
+      File.write(@converter, <<~RUBY)
+        #!#{RbConfig.ruby}
+        STDERR.write('x' * 4096)
+      RUBY
+      File.chmod(0o755, @converter)
+
+      expect { TerminalImage.encode(StringIO.new('image'), sixel: true) }
+        .to raise_error(TerminalImage::ConversionError, /exit 0.*: x{4096}\z/)
+    end
+
     context 'with a retained output limit' do
       let(:url) { 'https://example.com/image.png' }
       let(:bytes) { "\x90q".b + ('?' * (16 * 1024)) + "\x9c".b }
@@ -564,6 +604,8 @@ RSpec.describe TerminalImage::SixelEncoder do
         'Softimage PIC' => [0x5380f634, 'PICT', 8000, 8000].pack('Nx84a4nnx8'),
         'PSD' => '8BPS'.b + [1, 3, 8000, 8000, 8, 3].pack('nx6nNNnn'),
         'BMP' => 'BM'.b + [54, 0, 54, 40, 8000, 8000, 1, 24].pack('V6v2x24'),
+        'BMP V4' => 'BM'.b + [122, 0, 122, 108, 8000, 8000, 1, 24].pack('V6v2x92'),
+        'BMP V5' => 'BM'.b + [138, 0, 138, 124, 8000, -8000, 1, 24].pack('V6v2x108'),
         'P1' => "P1\n8000 8000\n",
         'P2' => "P2\n8000 8000\n255\n",
         'P3' => "P3\n8000 8000\n255\n",
@@ -583,6 +625,21 @@ RSpec.describe TerminalImage::SixelEncoder do
               .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
             expect(source.pos).to eq(3)
           end
+        end
+      end
+
+      { 'V4' => 108, 'V5' => 124 }.each do |version, dib_size|
+        it "renders BMP #{version} at the expected dimensions without relying on FastImage" do
+          pixels = "\x00\x00\xff".b * (32 * 24)
+          offset = 14 + dib_size
+          header = 'BM'.b + [offset + pixels.bytesize, 0, offset, dib_size, 32, 24, 1, 24].pack('V6v2')
+          source = StringIO.new(header.ljust(offset, "\0") + pixels)
+          source.pos = 3
+          expect(FastImage).not_to receive(:type)
+
+          dimensions = size ? '16;12' : '32;24'
+          expect(TerminalImage.encode(source, **options)).to include(%("1;1;#{dimensions}))
+          expect(source.pos).to eq(3)
         end
       end
 
@@ -618,6 +675,35 @@ RSpec.describe TerminalImage::SixelEncoder do
             .to raise_error(TerminalImage::ImageTooLarge, /8000x8000 exceeds the 50000000 pixel limit/)
           expect(source.pos).to eq(3)
         end
+      end
+
+      [9, 16, 17].each do |width|
+        it "renders #{width}-pixel PBM rows like the corresponding PGM regardless of padding" do
+          white = '0' * width
+          black = '1' * width
+          rows = [white, black, "1#{white[1...-1]}1", "0#{black[1...-1]}0"] * 6
+          samples = rows.join.chars.map { |bit| bit == '1' ? 0 : 255 }.pack('C*')
+          expected = TerminalImage.encode(StringIO.new("P5\n#{width} 24\n255\n".b + samples), **options)
+
+          %w[0 1].each do |padding|
+            raster = rows.map { |row| [row.ljust(width.ceildiv(8) * 8, padding)].pack('B*') }.join
+            source = StringIO.new("P4\n#{width} 24\n".b + raster)
+            source.pos = 3
+
+            expect(TerminalImage.encode(source, **options)).to eq(expected)
+            expect { TerminalImage.show(source, **options) }.to output("#{expected}\n").to_stdout
+            expect(source.pos).to eq(3)
+          end
+        end
+      end
+
+      it 'reports a truncated final PBM row and restores the input position' do
+        source = StringIO.new("P4\n9 2\n\0\0\0".b)
+        source.pos = 3
+
+        expect { TerminalImage.encode(source, **options) }
+          .to raise_error(TerminalImage::ConversionError, 'Truncated PBM raster')
+        expect(source.pos).to eq(3)
       end
 
       { 'P5' => "\n\xff", 'P6' => " \t\n\xff\0\0" }.each do |magic, pixels|
