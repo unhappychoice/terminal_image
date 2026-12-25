@@ -37,7 +37,20 @@ redirects but rejects embedded credentials, redirect loops, and redirects from
 HTTPS to HTTP. If a redirect fails, try the final trusted image URL directly.
 If the server returns `206 Partial Content`, use a URL that serves the full image.
 
-If the download exceeds 10 MiB, use a smaller copy or preview a local file.
 If the download times out, pass `download_timeout:` to the unreleased Ruby
 API's `show_url` or `encode_url`. See the [Ruby API reference](usage.md#ruby-api)
 for the default and accepted values.
+
+## Why does a small image hit the 10 MiB download limit?
+
+In the current source, the CLI and both Ruby URL methods check two limits
+before rendering. The error message tells you which limit was exceeded.
+
+- `Image download exceeds the 10485760-byte limit` means the image and any
+  redirect bodies read along the way share a 10 MiB budget. Try the final
+  trusted image URL directly. If the image alone is too large, use a smaller
+  copy or preview a local file.
+- `HTTP chunk framing exceeds the 10485760-byte limit` means the chunk-size
+  lines (including extensions) and trailer lines in one response exceeded
+  10 MiB. This limit is independent of the image size. Try a trusted URL
+  that serves the image without chunked transfer encoding.
