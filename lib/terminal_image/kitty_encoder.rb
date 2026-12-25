@@ -26,7 +26,7 @@ module TerminalImage
 
     def self.encode(file)
       output = +''
-      each_frame(file) { |frame| output << frame }
+      each_frame(file) { |frame| Base64Payload.append(output, frame) }
       output
     end
 

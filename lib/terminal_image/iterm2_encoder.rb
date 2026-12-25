@@ -24,9 +24,10 @@ module TerminalImage
       end
 
       def encode(file, dimensions = nil)
-        frame = iterm2_header(file, dimensions)
-        each_encoded_chunk(file) { |chunk| frame << chunk }
-        frame << "\a"
+        frame = +''
+        Base64Payload.append(frame, iterm2_header(file, dimensions))
+        each_encoded_chunk(file) { |chunk| Base64Payload.append(frame, chunk) }
+        Base64Payload.append(frame, "\a")
       end
 
       def image_dimensions(file)

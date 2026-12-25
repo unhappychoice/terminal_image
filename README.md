@@ -105,6 +105,12 @@ With the unreleased version from [Git](#install-from-git), the iTerm2 backend ra
 (a subclass of `TerminalImage::UnsupportedFormat`) when the image width or height
 cannot be determined. In that case, `show` and `show_url` write nothing to stdout.
 
+With the unreleased version from [Git](#install-from-git), iTerm2 and Kitty
+raise `TerminalImage::ImageTooLarge` if the string returned by `encode` or
+`encode_url` would exceed 10 MiB, including Base64 data and protocol framing.
+Use `show` or `show_url` to stream larger previews. The download limits below
+still apply to URL inputs.
+
 #### Download limits on master
 
 These limits require [installing from Git](#install-from-git). Both URL methods
