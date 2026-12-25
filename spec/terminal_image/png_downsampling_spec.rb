@@ -20,6 +20,45 @@ RSpec.describe 'PNG preview decoding' do
     end)
   end
 
+  describe 'indexed PNG palettes' do
+    let(:source) { ChunkyPNG::Image.new(2, 1, colors.first) }
+    let(:stream) { source.to_datastream(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 8) }
+
+    def expect_palette_error(blob, message)
+      [2, 1].each do |width|
+        expect { encoder.encode(StringIO.new(blob), width: width) }
+          .to raise_error(ChunkyPNG::ExpectationFailed, message)
+      end
+      expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1]) }
+        .to raise_error(ChunkyPNG::ExpectationFailed, message)
+    end
+
+    it 'rejects a missing palette' do
+      stream.palette_chunk = nil
+      expect_palette_error(stream.to_blob, /Missing PNG palette/)
+    end
+
+    it 'rejects empty and incomplete palette entries' do
+      [''.b, "\xff\x00".b].each do |content|
+        stream.palette_chunk.content = content
+        expect_palette_error(stream.to_blob, /Invalid PNG palette/)
+      end
+    end
+
+    it 'rejects an undefined palette index in full and sampled rows' do
+      stream.data_chunks = [ChunkyPNG::Chunk::ImageData.new('IDAT', Zlib.deflate("\x00\x00\x01".b))]
+      expect_palette_error(stream.to_blob, /Invalid PNG palette index/)
+    end
+
+    it 'preserves a transparent palette entry in the sampled column' do
+      source[1, 0] = ChunkyPNG::Color::TRANSPARENT
+      blob = stream.to_blob
+      expect(encoder.encode(StringIO.new(blob), width: 1)).to eq("\e[49m \e[0m")
+      resized, = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1])
+      expect(ChunkyPNG::Image.from_io(resized)[0, 0]).to eq(ChunkyPNG::Color::TRANSPARENT)
+    end
+  end
+
   it 'checks source dimensions before inflating PNG scanlines' do
     stream = image.to_datastream
     stream.header_chunk.width = stream.header_chunk.height = 8000

@@ -318,6 +318,8 @@ module TerminalImage
 
     def decode_row_pixels(buffer, offset, width)
       pixels = send(@decoder, buffer, offset, width, @palette)
+      raise ChunkyPNG::ExpectationFailed, 'Invalid PNG palette index' if @palette && pixels.include?(nil)
+
       pixels.map! { |pixel| pixel == @transparent_color ? ChunkyPNG::Color::TRANSPARENT : pixel } if @transparent_color
       pixels
     end
@@ -353,15 +355,25 @@ module TerminalImage
     def transparency(stream)
       chunk = stream.transparency_chunk
       case @header.color
-      when ChunkyPNG::COLOR_INDEXED
-        palette = ChunkyPNG::Palette.from_chunks(stream.palette_chunk, chunk)
-        raise ChunkyPNG::ExpectationFailed, 'This palette is not suitable for decoding!' unless palette.can_decode?
-
-        [palette, nil]
+      when ChunkyPNG::COLOR_INDEXED then [indexed_palette(stream.palette_chunk, chunk), nil]
       when ChunkyPNG::COLOR_TRUECOLOR then [nil, chunk&.truecolor_entry(@header.depth)]
       when ChunkyPNG::COLOR_GRAYSCALE then [nil, chunk&.grayscale_entry(@header.depth)]
       else [nil, nil]
       end
+    end
+
+    def indexed_palette(chunk, transparency)
+      raise ChunkyPNG::ExpectationFailed, 'Missing PNG palette (PLTE)' unless chunk
+
+      length = chunk.content.bytesize
+      unless length.positive? && (length % 3).zero?
+        raise ChunkyPNG::ExpectationFailed, "Invalid PNG palette length: #{length}"
+      end
+
+      palette = ChunkyPNG::Palette.from_chunks(chunk, transparency)
+      raise ChunkyPNG::ExpectationFailed, 'Invalid PNG palette' unless palette&.can_decode?
+
+      palette
     end
   end
 
