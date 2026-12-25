@@ -180,14 +180,17 @@ module TerminalImage
       def normalize_pnm(file, header)
         file.pos = header.raster_position
         with_conversion_tempfile do |buffer|
+          buffer.binmode
           write_normalized_pnm(file, buffer, header)
+          buffer.rewind
           yield buffer
         end
       end
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        buffer.binmode
+        return write_pbm_as_pgm(file, buffer, width, height) if header.magic == 'P4'
+
         buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
         samples = width * height * (header.magic == 'P5' ? 1 : 3)
         if header.maximum > 255
@@ -195,7 +198,20 @@ module TerminalImage
         else
           IO.copy_stream(file, buffer, samples)
         end
-        buffer.rewind
+      end
+
+      def write_pbm_as_pgm(file, buffer, width, height)
+        buffer.write("P5\n#{width} #{height}\n255\n")
+        height.times do
+          0.step(width - 1, 8192) do |offset|
+            pixels = [width - offset, 8192].min
+            bytes = pixels.ceildiv(8)
+            packed = file.read(bytes)
+            raise ConversionError, 'Truncated PBM raster' unless packed&.bytesize == bytes
+
+            buffer.write(packed.unpack1("B#{pixels}").tr('01', "\xff\x00".b))
+          end
+        end
       end
 
       def write_pnm_samples(file, buffer, remaining, header)
@@ -364,7 +380,7 @@ module TerminalImage
 
     class PNMHeader
       Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented, :separator) do
-        def normalize? = raster_position && (commented || maximum > 255 || separator == ' ')
+        def normalize? = raster_position && (magic == 'P4' || commented || maximum > 255 || separator == ' ')
       end
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
@@ -392,13 +408,12 @@ module TerminalImage
         format = @buffer[1]
         dimensions = Array.new(2) { number }
         return unless dimensions.all?
-        return Metadata.new(dimensions) if %w[1 4].include?(format)
 
-        maximum = number
+        maximum = %w[1 4].include?(format) ? 1 : number
         return unless (1..65_535).cover?(maximum)
 
         separator = @buffer.peek(1)
-        offset = raster_position if %w[5 6].include?(format)
+        offset = raster_position if %w[4 5 6].include?(format)
         Metadata.new(dimensions, maximum, offset, "P#{format}", @commented, separator)
       end
 
