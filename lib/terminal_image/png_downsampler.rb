@@ -20,16 +20,23 @@ module TerminalImage
 
         packed_byte_positions(columns, depth)
       elsif columns.size * pixel_size != byte_count
-        byte_positions(columns.to_a, pixel_size)
+        BytePositions.new(columns, pixel_size)
       end
     end
 
-    def self.byte_positions(columns, pixel_size)
-      Array.new(columns.size * pixel_size) do |index|
-        column = columns[index / pixel_size]
-        1 + (column * pixel_size) + (index % pixel_size)
+    BytePositions = Data.define(:columns, :pixel_size) do
+      def each
+        columns.each do |column|
+          start = 1 + (column * pixel_size)
+          pixel_size.times { |index| yield start + index }
+        end
+      end
+
+      def size
+        columns.size * pixel_size
       end
     end
+    private_constant :BytePositions
 
     def self.packed_byte_positions(columns, depth)
       columns.each_with_object([]) do |x, positions|

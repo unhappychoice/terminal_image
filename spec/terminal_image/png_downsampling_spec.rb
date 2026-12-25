@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'objspace'
 require 'stringio'
 require 'terminal_image'
 
@@ -526,6 +527,19 @@ RSpec.describe 'PNG preview decoding' do
 
     expect(allocated).to be < 1_000
     expect(sampled).to eq("\x00".b + ("\x00\x00\x00\x00efgh".b * columns.size))
+  end
+
+  it 'keeps the byte-position map small for a densely sampled RGBA16 Up row' do
+    columns = TerminalImage.const_get(:PngSampling).indices(1_000_000, 900_000)
+    row = "\x02".b + ("abcdefgh".b * 1_000_000)
+    scanline = TerminalImage.const_get(:PngScanline).new(row.bytesize, 8, 16, columns)
+    scanline.decode("\x00".b + ("\x01".b * 8_000_000), 0, 0, false)
+
+    scanline.decode(row, 0, 1, true, final: true) do |buffer, offset|
+      expect(buffer.byteslice(offset + 1, 80)).to eq(("bcdefghi" * 4) + ("\x00" * 8) + ("bcdefghi" * 5))
+    end
+    positions = scanline.instance_variable_get(:@sample_positions)
+    expect(ObjectSpace.memsize_of(positions)).to be < 1024
   end
 
   it 'returns the first RGBA16 Up row directly without allocating reconstruction storage' do
