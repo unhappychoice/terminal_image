@@ -188,7 +188,35 @@ RSpec.describe 'PNG preview decoding' do
       .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
   end
 
-  [[1, 1, 3], [2, 2, 3], [2, 1, 4]].each do |height, target_width, budget_rows|
+  [%i[none paeth average none], %i[sub average paeth none]].each do |filters|
+    context "when resizing rows filtered with #{filters.join(' ')}" do
+      let(:source) { image.crop(0, 0, 15, 4) }
+      let(:blob) { filtered_stream(source, filters).to_blob }
+      let(:budget) { 6 * ((source.width * 4) + 1) }
+
+      it 'rejects retained and deferred rows over budget before inflating for ANSI and Kitty' do
+        stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget - 1)
+        input = StringIO.new(blob)
+        expect(Zlib::Inflate).not_to receive(:new)
+
+        expect { encoder.encode(input, width: 3) }.to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+        expect { TerminalImage::KittyEncoder.prepare(input, [3, 1]) }
+          .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+      end
+
+      it 'preserves the sampled pixels at the budget for ANSI and Kitty' do
+        stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget)
+        expected = source.resample_nearest_neighbor(3, 1)
+
+        expect(encoder.encode(StringIO.new(blob), width: 3))
+          .to eq(encoder.encode(StringIO.new(expected.to_blob), width: 3))
+        resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [3, 1]).first
+        expect(ChunkyPNG::Image.from_io(resized).pixels).to eq(expected.pixels)
+      end
+    end
+  end
+
+  [[1, 1, 3], [2, 2, 4], [2, 1, 5]].each do |height, target_width, budget_rows|
     it "accepts a 2 × #{height} PNG at the scanline budget for width #{target_width}" do
       source = ChunkyPNG::Image.new(2, height, colors.first)
       blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
