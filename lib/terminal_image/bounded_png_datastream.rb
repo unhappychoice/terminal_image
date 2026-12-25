@@ -8,8 +8,9 @@ require 'terminal_image/raster_limit'
 
 module TerminalImage
   class BoundedPngDatastream
+    ScanlinePass = Data.define(:index, :width, :height, :line_size)
     SCANLINE_MEMORY_BUDGET = 32 * 1024 * 1024
-    private_constant :SCANLINE_MEMORY_BUDGET
+    private_constant :ScanlinePass, :SCANLINE_MEMORY_BUDGET
 
     attr_reader :header_chunk, :palette_chunk, :transparency_chunk
 
@@ -27,7 +28,7 @@ module TerminalImage
         next if pending.empty?
 
         buffer = buffer.empty? ? output : buffer << output
-        next if buffer.bytesize < pending.first[1]
+        next if buffer.bytesize < pending.first.line_size
 
         # Replace the buffer after yielding rows that a decoder can retain.
         row, buffer = consume_scanlines(buffer, pending, row, &block)
@@ -38,7 +39,7 @@ module TerminalImage
     private
 
     def each_inflated_block(passes)
-      limit = passes.sum { |_, line_size, height| line_size * height }
+      limit = passes.sum { |pass| pass.line_size * pass.height }
       bytes = 0
       inflate_chunks do |chunk|
         bytes += chunk.bytesize
@@ -94,24 +95,26 @@ module TerminalImage
 
         line_size = 1 + ChunkyPNG::Color.scanline_bytesize(header.color, depth, width)
         check_scanline_budget(line_size, height, sample_columns)
-        [pass, line_size, height]
+        ScanlinePass.new(pass, width, height, line_size)
       end
     end
 
     def check_scanline_budget(line_size, height, sample_columns)
+      # The current row can arrive while both a previous row and a deferred Average or Paeth row are retained.
+      source_bytes = [height, 3].min * line_size
       scratch = PngScanline::Storage.reconstruction_bytes(line_size, height, sample_columns:)
-      return if line_size + scratch <= SCANLINE_MEMORY_BUDGET
+      return if source_bytes + scratch <= SCANLINE_MEMORY_BUDGET
 
       raise ImageTooLarge, "PNG scanline exceeds the #{SCANLINE_MEMORY_BUDGET}-byte decoding budget"
     end
 
     def consume_scanlines(buffer, pending, row, offset: 0, &)
-      while (entry = pending.first)
-        _, line_size, height = entry
-        count = [(buffer.bytesize - offset) / line_size, height - row].min
-        yield_scanlines(buffer, offset, entry, row, count, &)
-        offset += count * line_size
-        return [row + count, buffer.byteslice(offset..)] if row + count < height
+      while (pass = pending.first)
+        count = [(buffer.bytesize - offset) / pass.line_size, pass.height - row].min
+        yield_scanlines(buffer, offset, pass, row, count, &)
+        offset += count * pass.line_size
+        row += count
+        return [row, buffer.byteslice(offset..)] if row < pass.height
 
         pending.shift
         row = 0
@@ -119,8 +122,8 @@ module TerminalImage
       [row, ''.b]
     end
 
-    def yield_scanlines(buffer, offset, (pass, line_size), row, count)
-      count.times { |index| yield pass, buffer, offset + (index * line_size), line_size, row + index }
+    def yield_scanlines(buffer, offset, pass, row, count)
+      count.times { |index| yield pass, buffer, offset + (index * pass.line_size), row + index }
     end
 
     def inflate_chunks(&append)

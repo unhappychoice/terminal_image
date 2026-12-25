@@ -32,18 +32,21 @@ as its initial choice:
 | ANSI | None of the preceding checks match | [`AnsiEncoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/ansi_encoder.rb) decodes PNG and renders pairs of pixel rows as truecolor terminal cells. [`PngConverter`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_converter.rb) uses ImageMagick to convert other formats first. |
 
 [`Renderer#with_preview`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/renderer.rb#L33) validates
-`size` and calls `prepare(file, size)` on the selected native backend, if any.
-Kitty selection and ANSI preparation share one lazy image type check per
-preview, including when the type is unknown. The renderer passes the result
-to `AnsiBackend.prepare` as `type:`.
+`size` before selecting a backend. If it selects Kitty, iTerm2, or Sixel
+and no size was requested, it passes the file directly to the backend's
+`show` or `encode` method without querying the terminal dimensions.
 
-For sized previews, Kitty, iTerm2, and Sixel use
-[`PreviewSize.pixel_bounds`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L13) to
-convert columns and rows to pixel bounds using the terminal's cell dimensions.
-If those dimensions are unavailable, the backend returns `nil` and the
-renderer retries preparation with ANSI using the original file and requested
-size. This also applies when `sixel: true` selects Sixel explicitly. Unsized
-previews use the initially selected backend.
+For a sized preview on one of these backends, the renderer calls
+[`PreviewSize.pixel_bounds(size)`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L13)
+to convert the requested columns and rows to pixel bounds. If both bounds
+are positive, the renderer calls `prepare(file, bounds)` on the selected
+backend. Otherwise it falls back to ANSI, even when `sixel: true` selected Sixel.
+
+Whether selected initially or as a fallback, `AnsiBackend.prepare` receives
+the original file and the requested size in terminal cells (or `nil` for an
+unsized preview). The renderer passes the image type as `type:`. Kitty
+selection and ANSI preparation share one lazy type check per preview,
+even when the type is unknown.
 
 [`PreviewSize.fit`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L29) preserves the
 image's aspect ratio when shrinking it to fit the bounds. Each backend uses
