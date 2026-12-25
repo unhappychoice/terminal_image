@@ -172,8 +172,9 @@ Kitty support is unreleased. Use the [Git installation](#install-from-git) to en
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When Kitty resizes a PNG locally, a source image over 50 million pixels (width × height) raises
 `TerminalImage::ImageTooLarge` before decoding.
-Local PNG decoding also checks a 32 MiB budget for each pass's source scanline and filter
-reconstruction buffers. When downsampling columns in a multi-row pass, the budget includes
+Local PNG decoding checks a 32 MiB budget per pass for two filter reconstruction rows and
+up to three source rows (current, previous, and deferred Average or Paeth). When
+downsampling columns in a multi-row pass, the budget includes
 an extra scanline for the Up filter. Exceeding this budget raises `TerminalImage::ImageTooLarge`
 before inflating image data.
 
