@@ -277,6 +277,17 @@ RSpec.describe 'terminal_image command' do
     expect(stderr).to eq("terminal_image: Invalid image URL\n")
   end
 
+  it 'redacts URL credentials from batch labels and errors and renders the next image' do
+    url = 'https://user:private-password@example.com/image.png?token=private-token#private-fragment'
+    label = '[1] https://example.com/image.png'
+    preview, = run_command(image)
+    stdout, stderr, status = run_command(url, image)
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout).to eq("#{label}\n\n[2] #{image}\n#{preview}")
+    expect(stderr).to eq("terminal_image: #{label}: Expected an HTTP or HTTPS URL without userinfo\n")
+  end
+
   it 'omits malformed URL details from batch labels and errors' do
     url = 'https://user:private-password@example.com/invalid path.png?token=private-token'
     preview, = run_command(image)
