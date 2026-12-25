@@ -90,7 +90,8 @@ module TerminalImage
 
     def stream_rows(&emit)
       rows = PngRowSampler.new(@header.height, @height)
-      PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, _, line_size|
+      PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass|
+        line_size = pass.line_size
         columns = PngSampling.indices(@header.width, @width) if @width < @header.width
         sampler.decoder(rows, columns, line_size) do |_, buffer, offset|
           next emit.call(pixel_decoder.decode_sample(buffer, offset, columns)) if columns
@@ -107,31 +108,31 @@ module TerminalImage
       end
 
       pixels = Array.new(count)
-      PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass, line_size|
-        pass_decoder(sampler, pass, pixels, line_size)
+      PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass|
+        pass_decoder(sampler, pass, pixels)
       end
       pixels
     end
 
-    def pass_decoder(sampler, pass, pixels, line_size)
-      offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
-      return decode_full_pass(pixels, offsets, line_size) if @unscaled
+    def pass_decoder(sampler, pass, pixels)
+      offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass.index)
+      return decode_full_pass(pixels, offsets, pass) if @unscaled
 
       rows = PngPassRows.new(@header.height, @height, offsets.last(2))
       columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.next_row
       return PngScanline.method(:validate_filter) unless columns
 
+      line_size = pass.line_size
       sparse_columns = columns.sources unless columns.full_source?
       sampler.decoder(rows, sparse_columns, line_size, &pass_row_writer(pixels, columns, line_size))
     end
 
-    def decode_full_pass(pixels, (x_shift, x_offset, y_shift, y_offset), line_size)
-      scanline = PngScanline.new(line_size, @pixel_size)
-      width = ((@width - 1 - x_offset) >> x_shift) + 1
+    def decode_full_pass(pixels, (x_shift, x_offset, y_shift, y_offset), pass)
+      scanline = PngScanline.new(pass.line_size, @pixel_size)
       write_row = full_pass_row_writer(pixels, x_shift, x_offset)
       lambda do |source, source_offset, y|
         scanline.decode(source, source_offset, y, true) do |buffer, offset|
-          row = pixel_decoder.decode_full_row(buffer, offset, line_size, width)
+          row = pixel_decoder.decode_full_row(buffer, offset, pass.line_size, pass.width)
           write_row.call((y << y_shift) + y_offset, row)
         end
       end
@@ -174,8 +175,8 @@ module TerminalImage
     def each_pass(target_width)
       decode_line = nil
       sample_columns = target_width < @stream.header_chunk.width
-      @stream.each_scanline(sample_columns:) do |pass, source, offset, line_size, y|
-        decode_line = yield self, pass, line_size if y.zero?
+      @stream.each_scanline(sample_columns:) do |pass, source, offset, y|
+        decode_line = yield self, pass if y.zero?
         decode_line.call(source, offset, y)
       end
     ensure

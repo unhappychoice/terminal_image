@@ -288,6 +288,21 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  it 'decodes the exact pixel count of each one-byte row in odd-width 1-bit Adam7 passes' do
+    source = ChunkyPNG::Image.new(15, 5, Array.new(75) { |index| colors[index % 2] })
+    blob = source.to_blob(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 1, interlace: true)
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, 1)
+    allow(TerminalImage.const_get(:PngPixelDecoder)).to receive(:build).and_return(decoder)
+    counts = []
+    allow(decoder).to receive(:decode_full_row).and_wrap_original do |decode, buffer, offset, line_size, width|
+      decode.call(buffer, offset, line_size, width).tap { |row| counts << row.size if line_size == 2 }
+    end
+
+    expect(TerminalImage::PngDownsampler.new(stream, 15, 5).decode.pixels).to eq(source.pixels)
+    expect(counts).to eq([2, 2, 4, 4, 4, 8, 7, 7, 7])
+  end
+
   it 'skips empty Adam7 passes' do
     source = ChunkyPNG::Image.new(3, 1, colors.values_at(0, 2, 3))
     stream = source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace: true)
@@ -368,12 +383,12 @@ RSpec.describe 'PNG preview decoding' do
       decoder = TerminalImage::PngDownsampler.new(stream, target_width, target_height)
       allow(decoder).to receive(:pass_decoder).and_call_original
       expect(decoder).to receive(:pass_decoder)
-        .with(anything, 6, anything, anything)
-        .and_wrap_original do |build, sampler, pass, pixels, size|
+        .with(anything, have_attributes(index: 6), anything)
+        .and_wrap_original do |build, sampler, pass, pixels|
           expect(pixels).to receive(:[]=)
             .with(anything, target_width, kind_of(Array))
             .exactly(target_height / 2).times.and_call_original
-          build.call(sampler, pass, pixels, size)
+          build.call(sampler, pass, pixels)
         end
 
       expect(decoder.decode.pixels).to eq(source.resample_nearest_neighbor(target_width, target_height).pixels)
