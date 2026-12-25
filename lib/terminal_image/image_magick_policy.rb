@@ -56,7 +56,7 @@ module TerminalImage
 
       def policy_verified?(probe, env, policy)
         output, status = probe.call(env)
-        status.success? && policy_loaded_last?(output, policy)
+        status&.success? && policy_loaded_last?(output, policy)
       rescue SystemCallError, Timeout::Error
         false
       end

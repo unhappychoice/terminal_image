@@ -8,7 +8,8 @@
 ![](http://ruby-gem-downloads-badge.herokuapp.com/terminal_image?type=total)
 ![GitHub](https://img.shields.io/github/license/unhappychoice/terminal_image.svg)
 
-TerminalImage is a library to show images on terminals. 
+TerminalImage is a Ruby library that lets developers preview images from local files or trusted HTTP(S) URLs directly in the terminal.
+
 TerminalImage supports [iTerm2](https://iterm2.com/index.html), sixel via [libsixel](https://github.com/saitoha/libsixel), and 24-bit ANSI colors (see [Fallback](#fallback)). Support for [Kitty](#kitty) is unreleased.
 
 ![](./images/example.png)
@@ -54,34 +55,23 @@ See the [getting started guide](docs/getting-started.md) for a first walkthrough
 
 ### Command line
 
-The CLI is unreleased. With Git and Ruby 3.3 or later, build and install the gem from
-`master` to use the executable with `--size`.
+The CLI is unreleased. Run it from a checkout of `master` with Git, Ruby 3.3 or
+later, and Bundler 4.1. The checkout and the published gem share version
+`1.1.0`, so installing a gem built from the checkout can overwrite the release.
 
 ```sh
 git clone --branch master https://github.com/unhappychoice/terminal_image.git
 cd terminal_image
-gem build terminal_image.gemspec
-gem install ./terminal_image-1.1.0.gem
+bundle install
 ```
 
-Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`.
-Pass one or more local image paths or trusted HTTP(S) URLs. Local paths must
-point to regular files. Symlinks to regular files work too.
-
-```sh
-terminal_image --help
-terminal_image --size 40x12 images/sample.png
-terminal_image --size 40x12 images/*.png
-terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
-```
-
-Once a RubyGems release includes the CLI and `--size`, install it with `gem install terminal_image`.
-
-To run the CLI directly from a checkout of `master`, run `bundle install` in the checkout and use:
+From the checkout root, pass one or more local image paths or trusted HTTP(S)
+URLs. Local paths must point to regular files. Symlinks to regular files work too.
 
 ```sh
 bundle exec exe/terminal_image --help
 bundle exec exe/terminal_image --size 40x12 images/sample.png
+bundle exec exe/terminal_image --size 40x12 images/*.png
 bundle exec exe/terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 
@@ -114,6 +104,12 @@ With the unreleased version from [Git](#install-from-git), the iTerm2 backend ra
 `TerminalImage::InvalidImage` from `encode`, `show`, and their URL variants
 (a subclass of `TerminalImage::UnsupportedFormat`) when the image width or height
 cannot be determined. In that case, `show` and `show_url` write nothing to stdout.
+
+With the unreleased version from [Git](#install-from-git), iTerm2 and Kitty
+raise `TerminalImage::ImageTooLarge` if the string returned by `encode` or
+`encode_url` would exceed 10 MiB, including Base64 data and protocol framing.
+Use `show` or `show_url` to stream larger previews. The download limits below
+still apply to URL inputs.
 
 #### Download limits on master
 
@@ -176,8 +172,9 @@ Kitty support is unreleased. Use the [Git installation](#install-from-git) to en
 PNG images use the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) automatically when `TERM=xterm-kitty` and neither `TMUX` nor `STY` is set to a nonempty value, even when `TERM_PROGRAM=iTerm.app`. The PNG is sent inline without external tools and is resized in Ruby when it exceeds a requested size.
 When Kitty resizes a PNG locally, a source image over 50 million pixels (width × height) raises
 `TerminalImage::ImageTooLarge` before decoding.
-Local PNG decoding also checks a 32 MiB budget for each pass's source scanline and filter
-reconstruction buffers. When downsampling columns in a multi-row pass, the budget includes
+Local PNG decoding checks a 32 MiB budget per pass for two filter reconstruction rows and
+up to three source rows (current, previous, and deferred Average or Paeth). When
+downsampling columns in a multi-row pass, the budget includes
 an extra scanline for the Up filter. Exceeding this budget raises `TerminalImage::ImageTooLarge`
 before inflating image data.
 
