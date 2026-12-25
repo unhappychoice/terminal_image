@@ -96,6 +96,48 @@ RSpec.describe 'URL downloads' do
     expect(body.string.b).to eq(image)
   end
 
+  def with_wrapped_port
+    TCPServer.open('127.0.0.1', 0) do |server|
+      yield server.addr[1] + 65_536
+      expect(server.wait_readable(0)).to be_nil
+    end
+  end
+
+  it 'rejects an initial URL before connecting to the truncated port' do
+    with_wrapped_port do |port|
+      url = "http://127.0.0.1:#{port}/sample.png?signature=private"
+      expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 2) }
+        .to raise_error(ArgumentError, 'Invalid HTTP port')
+    end
+  end
+
+  it 'rejects a redirect before connecting to the truncated port' do
+    with_wrapped_port do |port|
+      target = "http://127.0.0.1:#{port}/sample.png?signature=private"
+      with_responses("HTTP/1.1 302 Found\r\nLocation: #{target}\r\nContent-Length: 0\r\n\r\n") do |url|
+        expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 2) }
+          .to raise_error(ArgumentError, 'Invalid HTTP port')
+      end
+    end
+  end
+
+  it 'rejects a proxy before connecting to the truncated port without exposing credentials' do
+    with_wrapped_port do |port|
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with('https_proxy').and_return("http://user:secret@127.0.0.1:#{port}")
+      allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+      expect { TerminalImage::URLDownload.write('https://192.0.2.1/sample.png', StringIO.new, timeout: 2) }
+        .to raise_error(ArgumentError, 'Invalid HTTP proxy port')
+    end
+  end
+
+  [0, 65_536].each do |port|
+    it "rejects port #{port}" do
+      expect { TerminalImage::URLDownload.write("http://127.0.0.1:#{port}/sample.png", StringIO.new, timeout: 2) }
+        .to raise_error(ArgumentError, 'Invalid HTTP port')
+    end
+  end
+
   it 'requests different queries on one connection' do
     image = File.binread('spec/files/sample.png')
     TCPServer.open('127.0.0.1', 0) do |server|
