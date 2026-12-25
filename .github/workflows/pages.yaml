@@ -15,6 +15,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      pages_enabled: ${{ steps.pages.outputs.enabled }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,12 +26,24 @@ jobs:
         with:
           source: docs
           destination: _site
-      - name: Upload Pages artifact
+      - name: Check whether GitHub Pages is enabled
+        id: pages
         if: github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          enabled=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.has_pages')
+          case "$enabled" in
+            true) echo "enabled=true" >> "$GITHUB_OUTPUT" ;;
+            false) echo "::notice::GitHub Pages is disabled. Skipping deployment." ;;
+            *) echo "::error::Could not determine GitHub Pages status." >&2; exit 1 ;;
+          esac
+      - name: Upload Pages artifact
+        if: steps.pages.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
 
   deploy:
-    if: github.ref == 'refs/heads/master'
+    if: needs.build.outputs.pages_enabled == 'true'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
