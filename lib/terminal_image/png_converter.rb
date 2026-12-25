@@ -129,6 +129,7 @@ module TerminalImage
       end
 
       def fitted_dimensions(file, bounds)
+        file.rewind
         width, height = FastImage.size(file)
         raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
 
