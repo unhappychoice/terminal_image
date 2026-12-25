@@ -54,34 +54,23 @@ See the [getting started guide](docs/getting-started.md) for a first walkthrough
 
 ### Command line
 
-The CLI is unreleased. With Git and Ruby 3.3 or later, build and install the gem from
-`master` to use the executable with `--size`.
+The CLI is unreleased. Run it from a checkout of `master` with Git, Ruby 3.3 or
+later, and Bundler 4.1. The checkout and the published gem share version
+`1.1.0`, so installing a gem built from the checkout can overwrite the release.
 
 ```sh
 git clone --branch master https://github.com/unhappychoice/terminal_image.git
 cd terminal_image
-gem build terminal_image.gemspec
-gem install ./terminal_image-1.1.0.gem
+bundle install
 ```
 
-Make sure the `EXECUTABLE DIRECTORY` shown by `gem environment` is on `PATH`.
-Pass one or more local image paths or trusted HTTP(S) URLs. Local paths must
-point to regular files. Symlinks to regular files work too.
-
-```sh
-terminal_image --help
-terminal_image --size 40x12 images/sample.png
-terminal_image --size 40x12 images/*.png
-terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
-```
-
-Once a RubyGems release includes the CLI and `--size`, install it with `gem install terminal_image`.
-
-To run the CLI directly from a checkout of `master`, run `bundle install` in the checkout and use:
+From the checkout root, pass one or more local image paths or trusted HTTP(S)
+URLs. Local paths must point to regular files. Symlinks to regular files work too.
 
 ```sh
 bundle exec exe/terminal_image --help
 bundle exec exe/terminal_image --size 40x12 images/sample.png
+bundle exec exe/terminal_image --size 40x12 images/*.png
 bundle exec exe/terminal_image https://raw.githubusercontent.com/unhappychoice/terminal_image/master/images/sample.png
 ```
 

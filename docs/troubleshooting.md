@@ -2,10 +2,10 @@
 
 ## Why is `terminal_image` missing after I install the gem?
 
-The RubyGems release `1.1.0` provides the Ruby API. To use the unreleased CLI,
-follow the [source installation instructions](https://github.com/unhappychoice/terminal_image/blob/master/README.md#command-line).
-If your shell still cannot find the executable, run `gem environment` and
-add the directory listed as `EXECUTABLE DIRECTORY` to `PATH`.
+The RubyGems release `1.1.0` includes only the Ruby API. To try the unreleased
+CLI, [clone the repository](https://github.com/unhappychoice/terminal_image/blob/master/README.md#command-line)
+and run `bundle install` from the checkout root. In the same directory, run
+`bundle exec exe/terminal_image --help` to check that the CLI works.
 
 ## Why does the preview show blocks or escape sequences?
 
