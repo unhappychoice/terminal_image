@@ -87,8 +87,10 @@ ANSI PNG decoding and Kitty PNG resizing both use
 limit inflated scanline data.
 [`PngDownsampler`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_downsampler.rb)
 decodes supported non-interlaced and Adam7 PNGs scanline by scanline, including
-ANSI previews that already fit. ANSI streams non-interlaced rows in pairs.
-Adam7 decoding and Kitty resizing assemble an output-sized raster. For PNGs
+ANSI previews that already fit. ANSI streams rows in pairs for non-interlaced PNGs
+and for resized Adam7 previews that sample only odd source rows. The final
+Adam7 pass contains every column of those rows. Other Adam7 previews and
+Kitty resizing assemble an output-sized raster. For PNGs
 with a 16-bit grayscale or truecolor transparency key, the decoder compares
 the original 16-bit samples.
 
