@@ -5,6 +5,7 @@ require 'stringio'
 require 'terminal_image/base64_payload'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/png_preview_decoder'
+require 'terminal_image/png_preview_writer'
 require 'terminal_image/preview_size'
 
 module TerminalImage
@@ -12,12 +13,7 @@ module TerminalImage
     CHUNK_SIZE = 4096
     RAW_CHUNK_SIZE = CHUNK_SIZE / 4 * 3
 
-    def self.prepare(file, size)
-      return [file] unless size
-
-      bounds = PreviewSize.pixel_bounds(size)
-      return unless bounds
-
+    def self.prepare(file, bounds)
       dimensions = image_dimensions(file)
       return [file] if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
 
@@ -31,7 +27,7 @@ module TerminalImage
 
     def self.encode(file)
       output = +''
-      each_frame(file) { |frame| output << frame }
+      each_frame(file) { |frame| Base64Payload.append(output, frame) }
       output
     end
 
@@ -59,6 +55,8 @@ module TerminalImage
       stream = BoundedPngDatastream.from_io(file)
       header = stream.header_chunk
       fitted = PreviewSize.fit(header.width, header.height, *bounds)
+      return PngPreviewWriter.spool(stream, *fitted) if header.interlace == ChunkyPNG::INTERLACING_NONE
+
       StringIO.new(PngPreviewDecoder.decode(stream, *fitted).to_blob)
     end
     private_class_method :resized_png
