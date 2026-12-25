@@ -17,32 +17,32 @@ module TerminalImage
     private_constant :DeadlineExceeded
 
     class Backend
-      def initialize(executable)
+      def initialize(executable, preview = nil)
         @executable = executable
+        @preview = preview
       end
 
-      def prepare(file, size)
-        return [file] unless size
-
-        bounds = PreviewSize.pixel_bounds(size)
-        return unless bounds
-
+      def prepare(file, bounds)
         [file, bounds]
       end
 
       def encode(file, bounds = nil)
-        return SixelEncoder.render(file, @executable, nil) unless bounds
-
-        SixelEncoder.render(file, @executable, nil) { |dimensions| fitted_dimensions(dimensions, bounds) }
+        render(file, nil, bounds)
       end
 
       def show(file, output, bounds = nil)
-        return SixelEncoder.render(file, @executable, output) unless bounds
-
-        SixelEncoder.render(file, @executable, output) { |dimensions| fitted_dimensions(dimensions, bounds) }
+        render(file, output, bounds)
       end
 
       private
+
+      def render(file, output, bounds)
+        return SixelEncoder.render(file, @executable, output, preview: @preview) unless bounds
+
+        SixelEncoder.render(file, @executable, output, preview: @preview) do |dimensions|
+          fitted_dimensions(dimensions, bounds)
+        end
+      end
 
       def fitted_dimensions(dimensions, bounds)
         fitted = PreviewSize.fit(*dimensions, *bounds)
@@ -69,10 +69,10 @@ module TerminalImage
 
       def ppm_dimensions(file) = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC)&.dimensions
 
-      def render(file, executable, destination, dimensions = nil)
+      def render(file, executable, destination, dimensions = nil, preview: nil)
         position = file.pos
         with_conversion_deadline do
-          source, header = check_raster(file)
+          source, header = check_raster(file, preview)
           dimensions = yield(source || validate_dimensions(FastImage.size(file.tap(&:rewind)))) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
@@ -95,9 +95,9 @@ module TerminalImage
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def check_raster(file)
+      def check_raster(file, preview)
         header = PNMHeader.read(file)
-        dimensions = header&.dimensions || source_dimensions(file)
+        dimensions = header&.dimensions || source_dimensions(file, preview)
         unless dimensions
           header = SixelInputSize.read(file)
           dimensions = header&.dimensions
@@ -107,12 +107,12 @@ module TerminalImage
         [dimensions, header]
       end
 
-      def source_dimensions(file)
+      def source_dimensions(file, preview)
         dimensions = SixelInputSize.header_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
-        file.rewind
-        fast_image_dimensions(file) if %i[jpeg bmp psd].include?(FastImage.type(file))
+        type = preview ? preview.type : FastImage.type(file.tap(&:rewind))
+        fast_image_dimensions(file) if %i[jpeg bmp psd].include?(type)
       end
 
       def fast_image_dimensions(file)
@@ -181,14 +181,17 @@ module TerminalImage
       def normalize_pnm(file, header)
         file.pos = header.raster_position
         with_conversion_tempfile do |buffer|
+          buffer.binmode
           write_normalized_pnm(file, buffer, header)
+          buffer.rewind
           yield buffer
         end
       end
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        buffer.binmode
+        return write_pbm_as_pgm(file, buffer, width, height) if header.magic == 'P4'
+
         buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
         samples = width * height * (header.magic == 'P5' ? 1 : 3)
         if header.maximum > 255
@@ -196,7 +199,20 @@ module TerminalImage
         else
           IO.copy_stream(file, buffer, samples)
         end
-        buffer.rewind
+      end
+
+      def write_pbm_as_pgm(file, buffer, width, height)
+        buffer.write("P5\n#{width} #{height}\n255\n")
+        height.times do
+          0.step(width - 1, 8192) do |offset|
+            pixels = [width - offset, 8192].min
+            bytes = pixels.ceildiv(8)
+            packed = file.read(bytes)
+            raise ConversionError, 'Truncated PBM raster' unless packed&.bytesize == bytes
+
+            buffer.write(packed.unpack1("B#{pixels}").tr('01', "\xff\x00".b))
+          end
+        end
       end
 
       def write_pnm_samples(file, buffer, remaining, header)
@@ -227,6 +243,8 @@ module TerminalImage
     extend PNMNormalization
 
     class Converter
+      MAX_DIAGNOSTIC_BYTES = 4096
+
       extend ConversionTempfile
 
       def self.run(file, command, destination)
@@ -263,7 +281,14 @@ module TerminalImage
         def check_conversion(result, status, error)
           return if status.success? && !result.nil?
 
-          raise ConversionError, "img2sixel could not convert the image (#{status}): #{File.binread(error.path).strip}"
+          raise ConversionError, "img2sixel could not convert the image (#{status}): #{diagnostic_excerpt(error)}"
+        end
+
+        def diagnostic_excerpt(error)
+          bytes = File.binread(error.path, MAX_DIAGNOSTIC_BYTES + 1).to_s
+          return bytes.strip if bytes.bytesize <= MAX_DIAGNOSTIC_BYTES
+
+          "#{bytes.byteslice(0, MAX_DIAGNOSTIC_BYTES).strip} [truncated]"
         end
 
         def run_converter(file, command, stream, error)
@@ -365,7 +390,7 @@ module TerminalImage
 
     class PNMHeader
       Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented, :separator) do
-        def normalize? = raster_position && (commented || maximum > 255 || separator == ' ')
+        def normalize? = raster_position && (magic == 'P4' || commented || maximum > 255 || separator == ' ')
       end
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
@@ -393,13 +418,12 @@ module TerminalImage
         format = @buffer[1]
         dimensions = Array.new(2) { number }
         return unless dimensions.all?
-        return Metadata.new(dimensions) if %w[1 4].include?(format)
 
-        maximum = number
+        maximum = %w[1 4].include?(format) ? 1 : number
         return unless (1..65_535).cover?(maximum)
 
         separator = @buffer.peek(1)
-        offset = raster_position if %w[5 6].include?(format)
+        offset = raster_position if %w[4 5 6].include?(format)
         Metadata.new(dimensions, maximum, offset, "P#{format}", @commented, separator)
       end
 
