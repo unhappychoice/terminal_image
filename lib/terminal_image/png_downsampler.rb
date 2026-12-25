@@ -423,7 +423,7 @@ module TerminalImage
     include ChunkyPNG::Canvas::PNGDecoding
     include PngSparseUp
 
-    DEFERRED_FILTERS = [ChunkyPNG::FILTER_AVERAGE, ChunkyPNG::FILTER_PAETH].freeze
+    DEFERRED_FILTERS = [ChunkyPNG::FILTER_UP, ChunkyPNG::FILTER_AVERAGE, ChunkyPNG::FILTER_PAETH].freeze
     private_constant :DEFERRED_FILTERS
 
     module Storage
@@ -464,7 +464,7 @@ module TerminalImage
       if !sampled && DEFERRED_FILTERS.include?(filter)
         @deferred_source = source
         @deferred_offset = source_offset
-      elsif filter == ChunkyPNG::FILTER_UP && (buffer = decode_up(source, source_offset, row, final))
+      elsif (buffer = decode_sparse_up(source, source_offset, row, filter, final:))
         yield buffer, 0 if sampled
       else
         decode_full(source, source_offset, row, filter, sampled, &)
@@ -489,9 +489,15 @@ module TerminalImage
     def resolve_deferred(filter, row)
       if depends_on_previous?(filter)
         deferred_filter = @deferred_source.getbyte(@deferred_offset)
-        decode_full(@deferred_source, @deferred_offset, row - 1, deferred_filter, false)
+        unless decode_sparse_up(@deferred_source, @deferred_offset, row - 1, deferred_filter)
+          decode_full(@deferred_source, @deferred_offset, row - 1, deferred_filter, false)
+        end
       end
       @deferred_source = nil
+    end
+
+    def decode_sparse_up(source, source_offset, row, filter, final: false)
+      decode_up(source, source_offset, row, final) if filter == ChunkyPNG::FILTER_UP
     end
 
     def decode_full(source, source_offset, row, filter, sampled)
