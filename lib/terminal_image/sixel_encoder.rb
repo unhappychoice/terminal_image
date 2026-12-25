@@ -17,8 +17,9 @@ module TerminalImage
     private_constant :DeadlineExceeded
 
     class Backend
-      def initialize(executable)
+      def initialize(executable, preview = nil)
         @executable = executable
+        @preview = preview
       end
 
       def prepare(file, bounds)
@@ -26,18 +27,22 @@ module TerminalImage
       end
 
       def encode(file, bounds = nil)
-        return SixelEncoder.render(file, @executable, nil) unless bounds
-
-        SixelEncoder.render(file, @executable, nil) { |dimensions| fitted_dimensions(dimensions, bounds) }
+        render(file, nil, bounds)
       end
 
       def show(file, output, bounds = nil)
-        return SixelEncoder.render(file, @executable, output) unless bounds
-
-        SixelEncoder.render(file, @executable, output) { |dimensions| fitted_dimensions(dimensions, bounds) }
+        render(file, output, bounds)
       end
 
       private
+
+      def render(file, output, bounds)
+        return SixelEncoder.render(file, @executable, output, preview: @preview) unless bounds
+
+        SixelEncoder.render(file, @executable, output, preview: @preview) do |dimensions|
+          fitted_dimensions(dimensions, bounds)
+        end
+      end
 
       def fitted_dimensions(dimensions, bounds)
         fitted = PreviewSize.fit(*dimensions, *bounds)
@@ -64,10 +69,10 @@ module TerminalImage
 
       def ppm_dimensions(file) = PNMHeader.read(file, PNMHeader::BINARY_PPM_MAGIC)&.dimensions
 
-      def render(file, executable, destination, dimensions = nil)
+      def render(file, executable, destination, dimensions = nil, preview: nil)
         position = file.pos
         with_conversion_deadline do
-          source, header = check_raster(file)
+          source, header = check_raster(file, preview)
           dimensions = yield(source || validate_dimensions(FastImage.size(file))) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
@@ -90,9 +95,9 @@ module TerminalImage
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def check_raster(file)
+      def check_raster(file, preview)
         header = PNMHeader.read(file)
-        dimensions = header&.dimensions || source_dimensions(file)
+        dimensions = header&.dimensions || source_dimensions(file, preview)
         unless dimensions
           header = SixelInputSize.read(file)
           dimensions = header&.dimensions
@@ -102,11 +107,12 @@ module TerminalImage
         [dimensions, header]
       end
 
-      def source_dimensions(file)
+      def source_dimensions(file, preview)
         dimensions = SixelInputSize.header_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
-        fast_image_dimensions(file) if %i[jpeg bmp psd].include?(FastImage.type(file))
+        type = preview ? preview.type : FastImage.type(file)
+        fast_image_dimensions(file) if %i[jpeg bmp psd].include?(type)
       end
 
       def fast_image_dimensions(file)

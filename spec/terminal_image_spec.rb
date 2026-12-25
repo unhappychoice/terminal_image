@@ -650,10 +650,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       include_context 'with direct Kitty'
       it { expect { TerminalImage.show(file) }.to output("#{kitty_encoding}\n").to_stdout }
 
-      it 'preserves the input position when showing non-PNG files with Sixel' do
+      it 'reuses the JPEG type and preserves the input position when showing with Sixel' do
         allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
         File.open('spec/files/sample.jpg', 'rb') do |image|
           image.pos = 16
+          expect(FastImage).to receive(:type).with(image).once.and_call_original
           expect { TerminalImage.show(image) }.to output(/\A\eP/).to_stdout
           expect(image.pos).to eq(16)
         end
@@ -661,6 +662,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'prints sixel for an explicit sixel destination' do
         allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
+        expect(FastImage).not_to receive(:type)
         expected = TerminalImage.encode(file, sixel: true)
         expect(expected).to start_with("\eP")
         expect { TerminalImage.show(file, sixel: true) }.to output("#{expected}\n").to_stdout
@@ -1121,8 +1123,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'selects sixel for an explicit sixel destination' do
         expect(FastImage).not_to receive(:type)
-        expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter,
-                                                                     nil).and_return('sixel output')
+        expect(TerminalImage::SixelEncoder).to receive(:render)
+          .with(file, sixel_converter, nil, preview: anything).and_return('sixel output')
         expect(TerminalImage.encode(file, sixel: true)).to eq('sixel output')
       end
 
@@ -1175,20 +1177,29 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(file.pos).to eq(16)
       end
 
-      it 'preserves the input position when encoding non-PNG files with Sixel' do
+      it 'reuses the JPEG type and preserves the input position when encoding with Sixel' do
         allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
         File.open('spec/files/sample.jpg', 'rb') do |image|
           image.pos = 16
+          expect(FastImage).to receive(:type).with(image).once.and_call_original
           expect(TerminalImage.encode(image)).to start_with("\eP")
           expect(image.pos).to eq(16)
         end
       end
 
+      it 'reuses an unknown type when encoding Sixel input' do
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
+        image = StringIO.new("\ePq~\e\\")
+        expect(FastImage).to receive(:type).with(image).once.and_call_original
+
+        expect(TerminalImage.encode(image)).to start_with("\eP")
+      end
+
       %w[TMUX STY].each do |key|
         it "keeps Sixel available when #{key} identifies a multiplexer" do
           allow(ENV).to receive(:[]).with(key).and_return('session')
-          expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter,
-                                                                       nil).and_return('sixel output')
+          expect(TerminalImage::SixelEncoder).to receive(:render)
+            .with(file, sixel_converter, nil, preview: anything).and_return('sixel output')
           expect(TerminalImage.encode(file)).to eq('sixel output')
         end
       end
