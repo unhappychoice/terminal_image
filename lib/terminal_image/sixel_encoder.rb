@@ -191,7 +191,7 @@ module TerminalImage
         width, height = header.dimensions
         return write_pbm_as_pgm(file, buffer, width, height) if header.magic == 'P4'
 
-        buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
+        buffer.write(header.normalized_header)
         samples = width * height * (header.magic == 'P5' ? 1 : 3)
         if header.maximum > 255
           write_pnm_samples(file, buffer, samples, header)
@@ -388,8 +388,12 @@ module TerminalImage
     end
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented, :separator) do
-        def normalize? = raster_position && (magic == 'P4' || commented || maximum > 255 || separator == ' ')
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :original_header) do
+        def normalize? = raster_position && (magic == 'P4' || original_header != normalized_header)
+
+        def normalized_header
+          "#{magic}\n#{dimensions.join(' ')}\n#{[maximum, 255].min}\n"
+        end
       end
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
@@ -421,12 +425,16 @@ module TerminalImage
         maximum = %w[1 4].include?(format) ? 1 : number
         return unless (1..65_535).cover?(maximum)
 
-        separator = @buffer.peek(1)
         offset = raster_position if %w[4 5 6].include?(format)
-        Metadata.new(dimensions, maximum, offset, "P#{format}", @commented, separator)
+        Metadata.new(dimensions, maximum, offset, "P#{format}", original_header(offset))
       end
 
       private
+
+      def original_header(offset)
+        # Headers spanning multiple blocks always need normalization.
+        @buffer.string.byteslice(0, offset) if offset == @buffer.pos
+      end
 
       def raster_position
         skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
@@ -456,7 +464,6 @@ module TerminalImage
       end
 
       def skip_comment
-        @commented = true
         while buffered?
           return if @buffer.skip_until(/[\r\n]/)
 

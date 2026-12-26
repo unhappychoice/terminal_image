@@ -707,17 +707,22 @@ RSpec.describe TerminalImage::SixelEncoder do
       end
 
       { 'P5' => "\n\xff", 'P6' => " \t\n\xff\0\0" }.each do |magic, pixels|
-        it "preserves #{magic} pixels after a space separator in encode and show" do
-          header = "#{magic}\n32 32\n255"
-          raster = pixels.b * 512
-          expected = TerminalImage.encode(StringIO.new("#{header}\n".b + raster), **options)
-          source = StringIO.new("#{header} ".b + raster)
-          source.pos = 3
+        {
+          'a space separator' => "\n32 32\n255 ",
+          'an indented width' => "\n 32 32\n255\n",
+          'dimensions and maximum on one line' => "\n32 32 255\n"
+        }.each do |description, header|
+          it "preserves #{magic} pixels with #{description} in encode and show" do
+            raster = pixels.b * 512
+            expected = TerminalImage.encode(StringIO.new("#{magic}\n32 32\n255\n".b + raster), **options)
+            source = StringIO.new("#{magic}#{header}".b + raster)
+            source.pos = 3
 
-          expect(TerminalImage.encode(source, **options)).to eq(expected)
-          expect(source.pos).to eq(3)
-          expect { TerminalImage.show(source, **options) }.to output("#{expected.chomp}\n").to_stdout
-          expect(source.pos).to eq(3)
+            expect(TerminalImage.encode(source, **options)).to eq(expected)
+            expect(source.pos).to eq(3)
+            expect { TerminalImage.show(source, **options) }.to output("#{expected.chomp}\n").to_stdout
+            expect(source.pos).to eq(3)
+          end
         end
       end
 
