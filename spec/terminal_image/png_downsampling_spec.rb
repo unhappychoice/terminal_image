@@ -1004,12 +1004,12 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
-  def keyed_png(mode, key, opaque)
+  def keyed_png(mode, key, opaque, depth: 16, content: key.pack('n*'))
     source = ChunkyPNG::Image.new(4, 1, ChunkyPNG::Color::BLACK)
     stream = source.to_datastream(color_mode: mode)
-    stream.header_chunk.depth = 16
-    stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', key.pack('n*'))
-    data = "\x00".b + (key + key + opaque + opaque).pack('n*')
+    stream.header_chunk.depth = depth
+    stream.transparency_chunk = ChunkyPNG::Chunk::Transparency.new('tRNS', content)
+    data = "\x00".b + (key + key + opaque + opaque).pack(depth == 16 ? 'n*' : 'C*')
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
     StringIO.new(stream.to_blob)
   end
@@ -1018,6 +1018,28 @@ RSpec.describe 'PNG preview decoding' do
     grayscale: [ChunkyPNG::COLOR_GRAYSCALE, [0x1200], [0x1201], [18, 18, 18]],
     RGB: [ChunkyPNG::COLOR_TRUECOLOR, [0x1200, 0x3480, 0x56ff], [0x1200, 0x3481, 0x56ff], [18, 52, 86]]
   }.each do |format, (mode, key, opaque, rgb)|
+    [8, 16].each do |depth|
+      length = key.size * 2
+      [0, length - 1, length + 1, 257].each do |size|
+        it "rejects a #{size}-byte tRNS key for #{depth}-bit #{format} before decoding pixels" do
+          samples = Array.new(key.size, 0)
+          png = keyed_png(mode, samples, samples, depth: depth, content: "\x00".b * size)
+          expect(TerminalImage.const_get(:PngPixelDecoder)).not_to receive(:build)
+
+          expect { encoder.encode(png) }.to raise_error(ChunkyPNG::ExpectationFailed, /Invalid PNG tRNS length/)
+          expect { TerminalImage::KittyEncoder.prepare(png, [2, 1]) }
+            .to raise_error(ChunkyPNG::ExpectationFailed, /Invalid PNG tRNS length/)
+        end
+      end
+    end
+
+    it "preserves matching and nonmatching 8-bit #{format} pixels in ANSI and resized Kitty previews" do
+      png = keyed_png(mode, Array.new(key.size, 0), Array.new(key.size, 255), depth: 8)
+      expect(encoder.encode(png, width: 2)).to eq("\e[49m \e[38;2;255;255;255m▀\e[0m")
+      resized, = TerminalImage::KittyEncoder.prepare(png, [2, 1])
+      expect(ChunkyPNG::Image.from_io(resized).pixels).to eq([ChunkyPNG::Color::TRANSPARENT, ChunkyPNG::Color::WHITE])
+    end
+
     it "decodes full and sampled 16-bit #{format} rows at a nonzero offset without slicing" do
       stream = ChunkyPNG::Datastream.from_io(keyed_png(mode, key, opaque))
       decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, key.size * 2)
