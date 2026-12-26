@@ -7,16 +7,14 @@ require 'terminal_image/png_preview_decoder'
 module TerminalImage
   module PngPreviewWriter
     def self.spool(stream, width, height)
-      file = Tempfile.new(binmode: true)
-      file << ChunkyPNG::Datastream::SIGNATURE
-      ChunkyPNG::Chunk::Header.new(width:, height:, color: ChunkyPNG::COLOR_TRUECOLOR_ALPHA).write(file)
-      compress_rows(stream, width, height) { |data| ChunkyPNG::Chunk::ImageData.new('IDAT', data).write(file) }
-      ChunkyPNG::Chunk::End.new.write(file)
-      file.rewind
-      complete = true
-      file
-    ensure
-      file&.close! unless complete
+      Tempfile.create(binmode: true) do |file|
+        file << ChunkyPNG::Datastream::SIGNATURE
+        ChunkyPNG::Chunk::Header.new(width:, height:, color: ChunkyPNG::COLOR_TRUECOLOR_ALPHA).write(file)
+        compress_rows(stream, width, height) { |data| ChunkyPNG::Chunk::ImageData.new('IDAT', data).write(file) }
+        ChunkyPNG::Chunk::End.new.write(file)
+        file.rewind
+        yield file
+      end
     end
 
     def self.compress_rows(stream, width, height, &write_chunk)

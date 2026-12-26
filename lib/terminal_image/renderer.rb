@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'fastimage'
-require 'tempfile'
 require 'terminal_image/executable_discovery'
 require 'terminal_image/preview_size'
 
@@ -31,7 +30,7 @@ module TerminalImage
 
     private
 
-    def with_preview(file, sixel:, size:, &)
+    def with_preview(file, sixel:, size:)
       PreviewSize.validate(size)
       image = PreviewImage.new(file)
       backend = select_native_backend(image, sixel: sixel)
@@ -39,18 +38,10 @@ module TerminalImage
         return yield backend, file unless size
 
         bounds = PreviewSize.pixel_bounds(size)
-        return with_native_preview(backend, file, bounds, &) if bounds
+        return backend.prepare(file, bounds) { |*args| yield backend, *args } if bounds
       end
 
       AnsiBackend.prepare(file, size, type: image.type) { |*args| yield AnsiBackend, *args }
-    end
-
-    def with_native_preview(backend, file, bounds)
-      prepared = backend.prepare(file, bounds)
-      yield backend, *prepared
-    ensure
-      source = prepared&.first
-      source.close! if source.is_a?(Tempfile) && !source.equal?(file)
     end
 
     def select_native_backend(image, sixel:)
