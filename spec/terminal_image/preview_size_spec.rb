@@ -235,6 +235,50 @@ RSpec.describe 'bounded previews' do
         expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
       end
 
+      context 'with an incompressible resized PNG' do
+        let(:size) { [16, 8] }
+        let(:source) do
+          pixels = Random.new(42).bytes(256 * 256 * 4).unpack('N*')
+          StringIO.new(ChunkyPNG::Image.new(256, 256, pixels).to_blob)
+        end
+
+        %i[encode encode_url].each do |method|
+          it "stops decoding before the last fitted row and removes the temporary file for #{method}" do
+            stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+            allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(source.string) }
+            input = method == :encode ? source : 'https://example.com/image.png'
+            rows = 0
+            allow(TerminalImage::PngPreviewDecoder).to receive(:each_row).and_wrap_original do |each_row, *args, &emit|
+              each_row.call(*args) do |row|
+                rows += 1
+                emit.call(row)
+              end
+            end
+            preview = Tempfile.new(binmode: true)
+            path = preview.path
+            expect(Tempfile).to receive(:new).with(binmode: true).and_return(preview)
+
+            expect { TerminalImage.public_send(method, input, size: size) }
+              .to raise_error(TerminalImage::ImageTooLarge, 'Inline image output exceeds the 24000 byte limit')
+            expect(rows).to be_between(1, 127)
+            expect(preview).to be_closed
+            expect(File.exist?(path)).to be(false)
+          end
+        end
+
+        it 'preserves exact-fit frames, checks framing overhead and streams larger previews' do
+          expected = TerminalImage.encode(source, size: size)
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+          expect(TerminalImage.encode(source, size: size)).to eq(expected)
+
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+          expect { TerminalImage.encode(source, size: size) }.to raise_error(TerminalImage::ImageTooLarge)
+
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+          expect { TerminalImage.show(source, size: size) }.to output("#{expected}\n").to_stdout
+        end
+      end
+
       it 'sends the original PNG when it fits the requested size' do
         source = png(24, 8)
         expected = TerminalImage::KittyEncoder.encode(source)

@@ -31,7 +31,7 @@ module TerminalImage
 
     private
 
-    def with_preview(file, sixel:, size:, &)
+    def with_preview(file, sixel:, size:, retain_output: false, &)
       PreviewSize.validate(size)
       image = PreviewImage.new(file)
       backend = select_native_backend(image, sixel: sixel)
@@ -39,14 +39,15 @@ module TerminalImage
         return yield backend, file unless size
 
         bounds = PreviewSize.pixel_bounds(size)
-        return with_native_preview(backend, file, bounds, &) if bounds
+        return with_native_preview(backend, file, bounds, retain_output, &) if bounds
       end
 
       AnsiBackend.prepare(file, size, type: image.type) { |*args| yield AnsiBackend, *args }
     end
 
-    def with_native_preview(backend, file, bounds)
-      prepared = backend.prepare(file, bounds)
+    def with_native_preview(backend, file, bounds, retain_output)
+      check_size = Base64Payload.method(:check_raw_size) if retain_output && backend == KittyEncoder
+      prepared = backend.prepare(file, bounds, &check_size)
       yield backend, *prepared
     ensure
       source = prepared&.first
