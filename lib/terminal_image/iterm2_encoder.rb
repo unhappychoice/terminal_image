@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-require 'fastimage'
 require 'terminal_image/base64_payload'
+require 'terminal_image/image_dimensions'
 require 'terminal_image/preview_size'
 
 module TerminalImage
@@ -31,11 +31,7 @@ module TerminalImage
       end
 
       def image_dimensions(file)
-        file.rewind if file.respond_to?(:rewind)
-        width, height = FastImage.size(file)
-        return [width, height] if width&.positive? && height&.positive?
-
-        raise InvalidImage, 'Could not determine image dimensions'
+        ImageDimensions.probe(file) { InvalidImage }
       end
 
       private

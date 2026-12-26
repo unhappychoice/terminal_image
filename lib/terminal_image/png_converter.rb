@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require 'fastimage'
 require 'open3'
 require 'tempfile'
 require 'timeout'
 require 'terminal_image/executable_discovery'
+require 'terminal_image/image_dimensions'
 require 'terminal_image/image_magick_policy'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
@@ -139,10 +139,7 @@ module TerminalImage
       end
 
       def fitted_dimensions(file, bounds)
-        file.rewind
-        width, height = FastImage.size(file)
-        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
-
+        width, height = ImageDimensions.probe(file)
         RasterLimit.check(width, height)
         PreviewSize.fit(width, height, bounds[0], bounds[1])
       end
