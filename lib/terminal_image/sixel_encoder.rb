@@ -189,7 +189,7 @@ module TerminalImage
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        return write_pbm_as_pgm(file, buffer, width, height) if header.magic == 'P4'
+        return write_pbm_as_pgm(file, buffer, header) if header.pbm?
 
         buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
         samples = width * height * (header.magic == 'P5' ? 1 : 3)
@@ -200,8 +200,29 @@ module TerminalImage
         end
       end
 
-      def write_pbm_as_pgm(file, buffer, width, height)
+      def write_pbm_as_pgm(file, buffer, header)
+        width, height = header.dimensions
         buffer.write("P5\n#{width} #{height}\n255\n")
+        return write_ascii_pbm_pixels(file, buffer, width * height) if header.magic == 'P1'
+
+        write_binary_pbm_pixels(file, buffer, width, height)
+      end
+
+      def write_ascii_pbm_pixels(file, buffer, remaining)
+        while remaining.positive?
+          pixels = file.read(16 * 1024)
+          raise ConversionError, 'Truncated ASCII PBM raster' if !pixels || pixels.empty?
+
+          pixels.delete!(" \t\r\n\v\f")
+          pixels = pixels.byteslice(0, remaining)
+          raise ConversionError, 'Invalid ASCII PBM pixel' if pixels.match?(/[^01]/n)
+
+          buffer.write(pixels.tr('01', "\xff\x00".b))
+          remaining -= pixels.bytesize
+        end
+      end
+
+      def write_binary_pbm_pixels(file, buffer, width, height)
         height.times do
           0.step(width - 1, 8192) do |offset|
             pixels = [width - offset, 8192].min
@@ -389,7 +410,9 @@ module TerminalImage
 
     class PNMHeader
       Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented, :separator) do
-        def normalize? = raster_position && (magic == 'P4' || commented || maximum > 255 || separator == ' ')
+        def pbm? = %w[P1 P4].include?(magic)
+
+        def normalize? = raster_position && (pbm? || commented || maximum > 255 || separator == ' ')
       end
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
@@ -422,7 +445,7 @@ module TerminalImage
         return unless (1..65_535).cover?(maximum)
 
         separator = @buffer.peek(1)
-        offset = raster_position if %w[4 5 6].include?(format)
+        offset = raster_position if %w[1 4 5 6].include?(format)
         Metadata.new(dimensions, maximum, offset, "P#{format}", @commented, separator)
       end
 
