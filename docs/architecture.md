@@ -40,7 +40,8 @@ For a sized preview on one of these backends, the renderer calls
 [`PreviewSize.pixel_bounds(size)`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L13)
 to convert the requested columns and rows to pixel bounds. If both bounds
 are positive, the renderer calls `prepare(file, bounds)` on the selected
-backend. Otherwise it falls back to ANSI, even when `sixel: true` selected Sixel.
+backend, which yields the input and any arguments to `show` or `encode`.
+Otherwise the renderer falls back to ANSI, even when `sixel: true` selected Sixel.
 
 Whether selected initially or as a fallback, `AnsiBackend.prepare` receives
 the original file and the requested size in terminal cells (or `nil` for an
@@ -54,7 +55,7 @@ the fitted dimensions differently:
 
 - [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L16) keeps
   the original PNG if it fits. When the image needs to shrink,
-  [`KittyEncoder.resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L53)
+  [`KittyEncoder.with_resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L53)
   computes the fitted dimensions. For non-interlaced PNGs,
   [`PngPreviewWriter.spool`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_writer.rb#L9)
   compresses fitted rows into a temporary PNG and rewinds the completed file
@@ -64,8 +65,8 @@ the fitted dimensions differently:
 - [`Iterm2Encoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/iterm2_encoder.rb#L13) keeps
   the original image data and supplies the fitted dimensions for the inline
   image header.
-- [`SixelEncoder::Backend#prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L24)
-  returns the file and pixel bounds for a sized preview. During `show` or
+- [`SixelEncoder::Backend#prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L25)
+  yields the file and pixel bounds for a sized preview. During `show` or
   `encode`, [`SixelEncoder.render`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/sixel_encoder.rb#L72)
   reads the source dimensions and asks the backend to fit them within the
   bounds. It passes `-w` and `-h` to `img2sixel` only when the image needs to shrink.
@@ -95,8 +96,9 @@ transparency key, the decoder compares the original 16-bit samples.
 
 For non-interlaced PNGs, ANSI consumes rows in pairs and Kitty compresses
 each row as it arrives. Neither needs a full output raster in memory. Kitty
-needs temporary storage for the entire compressed preview PNG. The renderer
-removes the file after `show` or `encode` finishes.
+needs temporary storage for the entire compressed preview PNG. `PngPreviewWriter.spool`
+uses a `Tempfile.create` block to close and remove the file when `show` or
+`encode` returns or raises.
 
 For Adam7 PNGs, both backends assemble pixels from successive passes into
 an output-sized raster in memory. Kitty also holds the encoded PNG in a
