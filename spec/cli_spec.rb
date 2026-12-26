@@ -255,6 +255,17 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'escapes control characters and invalid bytes in unknown options', if: RUBY_PLATFORM.include?('linux') do
+    stdout, stderr, status = run_command("--bad\e[31m\n\xff".b, image, 'LC_ALL' => 'C.UTF-8')
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout).to be_empty
+    expect(stderr).to eq(<<~USAGE)
+      terminal_image: invalid option: --bad\\x1B[31m\\x0A\\xFF
+      Usage: terminal_image [options] PATH_OR_URL [PATH_OR_URL ...]
+    USAGE
+  end
+
   ['--size', '--size='].each do |option|
     it "omits signed URLs passed as the value of #{option}" do
       url = 'https://user:private-password@example.com/image.png?token=private-token#private-fragment'
