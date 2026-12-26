@@ -82,18 +82,49 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
-  it 'rejects unsupported PNG interlace metadata before decoding ANSI and Kitty previews' do
-    stream = image.to_datastream
-    stream.header_chunk.interlace = 2
-    blob = stream.to_blob
-    expect(TerminalImage::PngDownsampler).not_to receive(:new)
-    expect(ChunkyPNG::Image).not_to receive(:from_datastream)
-    expect(Zlib::Inflate).not_to receive(:new)
+  shared_examples 'an invalid PNG header' do |error, message|
+    before do
+      expect(TerminalImage::PngDownsampler).not_to receive(:new)
+      expect(ChunkyPNG::Image).not_to receive(:from_datastream)
+      expect(Zlib::Inflate).not_to receive(:new)
+    end
 
-    expect { encoder.encode(StringIO.new(blob), width: 1) }
-      .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
-    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2]) }
-      .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
+    it 'rejects the header before encoding ANSI or resizing for Kitty' do
+      expect { TerminalImage.encode(StringIO.new(blob), sixel: false) }.to raise_error(error, message)
+      expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2]) }.to raise_error(error, message)
+    end
+
+    it 'rejects the header before writing any ANSI rows' do
+      expect do
+        expect { TerminalImage.show(StringIO.new(blob), sixel: false) }.to raise_error(error, message)
+      end.not_to output.to_stdout
+    end
+  end
+
+  [8, 10, 14].each do |length|
+    context "with an IHDR of #{length} bytes" do
+      let(:blob) do
+        stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+        header = stream.header_chunk
+        allow(header).to receive(:content).and_return(header.content.ljust(length, "\0").byteslice(0, length))
+        stream.to_blob
+      end
+
+      include_examples 'an invalid PNG header', ChunkyPNG::ExpectationFailed,
+                       "Invalid IHDR length: expected 13 bytes, got #{length}"
+    end
+  end
+
+  { compression: 1, filtering: 1, interlace: 2 }.each do |field, value|
+    context "with PNG #{field} method #{value}" do
+      let(:blob) do
+        stream = image.to_datastream
+        stream.header_chunk.public_send("#{field}=", value)
+        stream.to_blob
+      end
+
+      include_examples 'an invalid PNG header', ChunkyPNG::NotSupported, "Invalid PNG #{field} method: #{value}"
+    end
   end
 
   it 'applies the Adam7 raster budget to fitted pixels and leaves streamed rows unrestricted' do
