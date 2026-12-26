@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'fastimage'
 require 'stringio'
 require 'terminal_image/base64_payload'
 require 'terminal_image/bounded_png_datastream'
+require 'terminal_image/image_dimensions'
 require 'terminal_image/png_preview_decoder'
 require 'terminal_image/png_preview_writer'
 require 'terminal_image/preview_size'
@@ -14,7 +14,7 @@ module TerminalImage
     RAW_CHUNK_SIZE = CHUNK_SIZE / 4 * 3
 
     def self.prepare(file, bounds, &)
-      dimensions = image_dimensions(file)
+      dimensions = ImageDimensions.probe(file)
       return yield file if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
 
       with_resized_png(file, bounds, &)
@@ -40,15 +40,6 @@ module TerminalImage
         metadata = ''
       end
     end
-
-    def self.image_dimensions(file)
-      file.rewind
-      width, height = FastImage.size(file)
-      return [width, height] if width&.positive? && height&.positive?
-
-      raise UnsupportedFormat, 'Could not determine image dimensions'
-    end
-    private_class_method :image_dimensions
 
     def self.with_resized_png(file, bounds, &)
       file.rewind
