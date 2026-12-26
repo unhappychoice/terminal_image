@@ -27,6 +27,32 @@ RSpec.describe TerminalImage::SixelEncoder do
     expect(stdout).to start_with("\eP").and end_with("\e\\\n")
   end
 
+  describe 'Sixel sizing when source inspection finds no dimensions' do
+    let(:backend) { described_class::Backend.new('/stub/img2sixel') }
+    let(:source) { StringIO.new('image') }
+    let(:output) { StringIO.new }
+
+    { nil => [], [80, 60] => [], [50, 30] => %w[-w 40 -h 30] }.each do |bounds, flags|
+      %i[encode show].each do |method|
+        it "passes #{flags.inspect} to the converter for #{method} with bounds #{bounds.inspect}" do
+          source.pos = 2
+          if bounds
+            expect(FastImage).to receive(:size).with(source).once.and_return([80, 60])
+          else
+            expect(FastImage).not_to receive(:size)
+          end
+
+          command = [['/stub/img2sixel', 'img2sixel'], '-S', *flags]
+          destination = output if method == :show
+          expect(described_class.const_get(:Converter)).to receive(:run).with(anything, command, destination)
+
+          method == :show ? backend.show(source, output, bounds) : backend.encode(source, bounds)
+          expect(source.pos).to eq(2)
+        end
+      end
+    end
+  end
+
   context 'when the GIF logical canvas exceeds the source pixel limit' do
     let(:gif_path) { 'spec/files/offset-opaque.gif' }
     let(:url) { 'https://example.com/offset-opaque.gif' }

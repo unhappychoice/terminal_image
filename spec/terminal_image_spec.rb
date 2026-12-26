@@ -1171,7 +1171,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it 'selects sixel for an explicit sixel destination' do
         expect(FastImage).not_to receive(:type)
         expect(TerminalImage::SixelEncoder).to receive(:render)
-          .with(file, sixel_converter, nil, preview: anything).and_return('sixel output')
+          .with(file, sixel_converter, nil, bounds: nil, preview: anything).and_return('sixel output')
         expect(TerminalImage.encode(file, sixel: true)).to eq('sixel output')
       end
 
@@ -1246,7 +1246,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         it "keeps Sixel available when #{key} identifies a multiplexer" do
           allow(ENV).to receive(:[]).with(key).and_return('session')
           expect(TerminalImage::SixelEncoder).to receive(:render)
-            .with(file, sixel_converter, nil, preview: anything).and_return('sixel output')
+            .with(file, sixel_converter, nil, bounds: nil, preview: anything).and_return('sixel output')
           expect(TerminalImage.encode(file)).to eq('sixel output')
         end
       end
