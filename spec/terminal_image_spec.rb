@@ -263,6 +263,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(URI::InvalidURIError, 'Invalid image URL') { |error| expect(error.cause).to be_nil }
     end
 
+    it 'rejects a missing hostname before connecting' do
+      expect(download_http).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'http:/sample.png?signature=private') }
+        .to raise_error(ArgumentError, 'Missing HTTP hostname')
+    end
+
     it 'rejects a malformed redirect target without exposing its signature' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/invalid path.png?signature=private-signature'
@@ -335,6 +342,18 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
         .to raise_error(ArgumentError, 'Invalid HTTP proxy URL') { |error| expect(error.cause).to be_nil }
+    end
+
+    ['http:proxy.example:3128', 'http://user:secret@:3128?token=private'].each do |proxy|
+      it "rejects a proxy with no hostname (#{proxy}) before connecting" do
+        allow(ENV).to receive(:[]).with('https_proxy').and_return(proxy)
+        allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+        allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+        expect(download_http).not_to receive(:start)
+
+        expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
+          .to raise_error(ArgumentError, 'Missing HTTP hostname')
+      end
     end
 
     it 'rejects unsupported proxy schemes before connecting' do
