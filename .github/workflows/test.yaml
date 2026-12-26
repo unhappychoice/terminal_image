@@ -39,6 +39,9 @@ jobs:
           "$RUNNER_TEMP/actionlint"
   test:
     runs-on: ubuntu-24.04
+    env:
+      LIBSIXEL_VERSION: 1.8.7-r2
+      LIBSIXEL_SHA256: 9088475e5a1332f84b92ad46fd3c199ac56500c67f8a4054efccbc0db644bdba
     strategy:
       matrix: &ruby_matrix
         ruby: ['4.0.10', '3.4.13', '3.3.14']
@@ -52,8 +55,6 @@ jobs:
           ruby-version: ${{ matrix.ruby }}
           bundler: Gemfile.lock
           bundler-cache: true
-      - name: Install libsixel build dependencies
-        run: sudo apt-get install libjpeg-dev libpng-dev
       - name: Install ImageMagick 7
         env:
           IMAGEMAGICK_VERSION: 7.1.2-39
@@ -71,12 +72,17 @@ jobs:
           printf '%s\n' "$version"
           [[ "$version" == "Version: ImageMagick $IMAGEMAGICK_VERSION "* ]]
           printf '%s\n' "$bin" >> "$GITHUB_PATH"
+      - name: Cache libsixel installation
+        id: libsixel
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/libsixel
+          key: libsixel-ubuntu-24.04-${{ runner.arch }}-${{ env.LIBSIXEL_SHA256 }}
       - name: Build img2sixel from the maintained upstream release
-        env:
-          LIBSIXEL_VERSION: 1.8.7-r2
-          LIBSIXEL_SHA256: 9088475e5a1332f84b92ad46fd3c199ac56500c67f8a4054efccbc0db644bdba
+        if: steps.libsixel.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
         run: |
+          sudo apt-get install libjpeg-dev libpng-dev
           archive="sixel-${LIBSIXEL_VERSION}.tar.gz"
           curl --retry 2 --fail --silent --show-error --location --output "$archive" \
             "https://github.com/saitoha/libsixel/releases/download/v${LIBSIXEL_VERSION}/$archive"
@@ -87,6 +93,9 @@ jobs:
           ./configure --prefix="$prefix" --with-png --with-jpeg --without-libcurl --disable-python
           make -j2
           make install
+      - name: Verify img2sixel and add it to PATH
+        run: |
+          prefix="$RUNNER_TEMP/libsixel"
           img2sixel_version=$("$prefix/bin/img2sixel" --version)
           printf '%s\n' "$img2sixel_version"
           [[ "$img2sixel_version" == "img2sixel $LIBSIXEL_VERSION"$'\n'* ]]
