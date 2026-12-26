@@ -137,6 +137,7 @@ module TerminalImage
       def with_converter_input(file, header, &)
         case header
         when PNMHeader::Metadata
+          check_pnm_raster(file, header)
           return normalize_pnm(file, header, &) if header.normalize?
         when SixelInputSize::Metadata
           header_size = header.header_size if header.spaced
@@ -177,6 +178,15 @@ module TerminalImage
 
       private
 
+      def check_pnm_raster(file, header)
+        return unless %w[P5 P6].include?(header.magic) && header.maximum <= 255
+
+        file.pos = header.raster_position + header.sample_count - 1
+        return if file.read(1)&.bytesize == 1
+
+        raise ConversionError, "Truncated 8-bit #{header.format} raster"
+      end
+
       def normalize_pnm(file, header)
         file.pos = header.raster_position
         with_conversion_tempfile do |buffer|
@@ -192,11 +202,10 @@ module TerminalImage
         return write_pbm_as_pgm(file, buffer, width, height) if header.magic == 'P4'
 
         buffer.write("#{header.magic}\n#{width} #{height}\n#{[header.maximum, 255].min}\n")
-        samples = width * height * (header.magic == 'P5' ? 1 : 3)
         if header.maximum > 255
-          write_pnm_samples(file, buffer, samples, header)
+          write_pnm_samples(file, buffer, header.sample_count, header)
         else
-          IO.copy_stream(file, buffer, samples)
+          IO.copy_stream(file, buffer, header.sample_count)
         end
       end
 
@@ -215,12 +224,11 @@ module TerminalImage
       end
 
       def write_pnm_samples(file, buffer, remaining, header)
-        format = header.magic == 'P5' ? 'PGM' : 'PPM'
         scale = pnm_sample_scaler(header.maximum, remaining)
         while remaining.positive?
           count = [remaining, 8192].min
           samples = file.read(count * 2)
-          raise ConversionError, "Truncated 16-bit #{format} raster" unless samples&.bytesize == count * 2
+          raise ConversionError, "Truncated 16-bit #{header.format} raster" unless samples&.bytesize == count * 2
 
           buffer.write(samples.unpack('n*').map!(&scale).pack('C*'))
           remaining -= count
@@ -390,6 +398,10 @@ module TerminalImage
     class PNMHeader
       Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :commented, :separator) do
         def normalize? = raster_position && (magic == 'P4' || commented || maximum > 255 || separator == ' ')
+
+        def sample_count = dimensions.reduce(:*) * (magic == 'P5' ? 1 : 3)
+
+        def format = magic == 'P5' ? 'PGM' : 'PPM'
       end
       MAGIC = /P([1-6])[ \t\r\n\v\f]/
       BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
