@@ -9,17 +9,15 @@ module TerminalImage
     CHUNK_OVERHEAD = 12 # Length, type and CRC
     private_constant :CHUNK_OVERHEAD
 
-    def self.spool(stream, width, height, &)
-      file = Tempfile.new(binmode: true)
-      write_png(file, stream, width, height, &)
-      file.rewind
-      complete = true
-      file
-    ensure
-      file&.close! unless complete
+    def self.spool(stream, width, height, check_size: nil)
+      Tempfile.create(binmode: true) do |file|
+        write_png(file, stream, width, height, check_size)
+        file.rewind
+        yield file
+      end
     end
 
-    def self.write_png(file, stream, width, height, &check_size)
+    def self.write_png(file, stream, width, height, check_size)
       file << ChunkyPNG::Datastream::SIGNATURE
       ChunkyPNG::Chunk::Header.new(width:, height:, color: ChunkyPNG::COLOR_TRUECOLOR_ALPHA).write(file)
       compress_rows(stream, width, height) do |data|

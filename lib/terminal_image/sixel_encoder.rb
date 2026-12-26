@@ -23,7 +23,7 @@ module TerminalImage
       end
 
       def prepare(file, bounds)
-        [file, bounds]
+        yield file, bounds
       end
 
       def encode(file, bounds = nil)

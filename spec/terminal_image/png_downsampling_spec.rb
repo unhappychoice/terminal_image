@@ -55,8 +55,8 @@ RSpec.describe 'PNG preview decoding' do
       source[1, 0] = ChunkyPNG::Color::TRANSPARENT
       blob = stream.to_blob
       expect(encoder.encode(StringIO.new(blob), width: 1)).to eq("\e[49m \e[0m")
-      resized, = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1])
-      expect(ChunkyPNG::Image.from_io(resized)[0, 0]).to eq(ChunkyPNG::Color::TRANSPARENT)
+      resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1]) { |png| ChunkyPNG::Image.from_io(png) }
+      expect(resized[0, 0]).to eq(ChunkyPNG::Color::TRANSPARENT)
     end
   end
 
@@ -147,7 +147,7 @@ RSpec.describe 'PNG preview decoding' do
       expect_kitty_resize(blob, image)
 
       source = StringIO.new(blob)
-      expect(TerminalImage::KittyEncoder.prepare(source, [16, 12])).to eq([source])
+      expect { |block| TerminalImage::KittyEncoder.prepare(source, [16, 12], &block) }.to yield_with_args(source)
     end
   end
 
@@ -250,8 +250,8 @@ RSpec.describe 'PNG preview decoding' do
 
         expect(encoder.encode(StringIO.new(blob), width: 3))
           .to eq(encoder.encode(StringIO.new(expected.to_blob), width: 3))
-        resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [3, 1]).first
-        expect(ChunkyPNG::Image.from_io(resized).pixels).to eq(expected.pixels)
+        resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [3, 1]) { |png| ChunkyPNG::Image.from_io(png) }
+        expect(resized.pixels).to eq(expected.pixels)
       end
     end
   end
@@ -335,10 +335,10 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   def expect_kitty_resize(blob, reference)
-    resized, = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [4, 4])
+    resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [4, 4]) { |png| ChunkyPNG::Image.from_io(png) }
     expected = reference.resample_nearest_neighbor(4, 3)
 
-    expect(ChunkyPNG::Image.from_io(resized)).to eq(expected)
+    expect(resized).to eq(expected)
   end
 
   {
@@ -1051,8 +1051,9 @@ RSpec.describe 'PNG preview decoding' do
     end
 
     it "preserves the full 16-bit #{format} transparency key when resizing for Kitty" do
-      resized, = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [2, 2])
-      image = ChunkyPNG::Image.from_io(resized)
+      image = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [2, 2]) do |png|
+        ChunkyPNG::Image.from_io(png)
+      end
 
       expect([image.width, image.height]).to eq([2, 1])
       expect(image.pixels).to eq([ChunkyPNG::Color::TRANSPARENT, ChunkyPNG::Color.rgb(*rgb)])

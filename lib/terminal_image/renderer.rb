@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'fastimage'
-require 'tempfile'
 require 'terminal_image/executable_discovery'
 require 'terminal_image/preview_size'
 
@@ -46,12 +45,9 @@ module TerminalImage
     end
 
     def with_native_preview(backend, file, bounds, retain_output)
-      check_size = Base64Payload.method(:check_raw_size) if retain_output && backend == KittyEncoder
-      prepared = backend.prepare(file, bounds, &check_size)
-      yield backend, *prepared
-    ensure
-      source = prepared&.first
-      source.close! if source.is_a?(Tempfile) && !source.equal?(file)
+      options = {}
+      options[:check_size] = Base64Payload.method(:check_raw_size) if retain_output && backend == KittyEncoder
+      backend.prepare(file, bounds, **options) { |*args| yield backend, *args }
     end
 
     def select_native_backend(image, sixel:)
