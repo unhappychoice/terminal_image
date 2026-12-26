@@ -235,6 +235,26 @@ RSpec.describe 'bounded previews' do
         expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
       end
 
+      context 'with an incompressible resized PNG' do
+        let(:size) { [16, 8] }
+        let(:source) do
+          pixels = Random.new(42).bytes(256 * 256 * 4).unpack('N*')
+          StringIO.new(ChunkyPNG::Image.new(256, 256, pixels).to_blob)
+        end
+
+        it 'preserves exact-fit frames, checks framing overhead and streams larger previews' do
+          expected = TerminalImage.encode(source, size: size)
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+          expect(TerminalImage.encode(source, size: size)).to eq(expected)
+
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+          expect { TerminalImage.encode(source, size: size) }.to raise_error(TerminalImage::ImageTooLarge)
+
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+          expect { TerminalImage.show(source, size: size) }.to output("#{expected}\n").to_stdout
+        end
+      end
+
       it 'sends the original PNG when it fits the requested size' do
         source = png(24, 8)
         expected = TerminalImage::KittyEncoder.encode(source)

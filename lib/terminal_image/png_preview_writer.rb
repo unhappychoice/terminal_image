@@ -6,16 +6,28 @@ require 'terminal_image/png_preview_decoder'
 
 module TerminalImage
   module PngPreviewWriter
-    def self.spool(stream, width, height)
+    CHUNK_OVERHEAD = 12 # Length, type and CRC
+    private_constant :CHUNK_OVERHEAD
+
+    def self.spool(stream, width, height, check_size: nil)
       Tempfile.create(binmode: true) do |file|
-        file << ChunkyPNG::Datastream::SIGNATURE
-        ChunkyPNG::Chunk::Header.new(width:, height:, color: ChunkyPNG::COLOR_TRUECOLOR_ALPHA).write(file)
-        compress_rows(stream, width, height) { |data| ChunkyPNG::Chunk::ImageData.new('IDAT', data).write(file) }
-        ChunkyPNG::Chunk::End.new.write(file)
+        write_png(file, stream, width, height, check_size)
         file.rewind
         yield file
       end
     end
+
+    def self.write_png(file, stream, width, height, check_size)
+      file << ChunkyPNG::Datastream::SIGNATURE
+      ChunkyPNG::Chunk::Header.new(width:, height:, color: ChunkyPNG::COLOR_TRUECOLOR_ALPHA).write(file)
+      compress_rows(stream, width, height) do |data|
+        # Include the pending IDAT and the empty IEND chunk.
+        check_size&.call(file.pos + data.bytesize + (2 * CHUNK_OVERHEAD))
+        ChunkyPNG::Chunk::ImageData.new('IDAT', data).write(file)
+      end
+      ChunkyPNG::Chunk::End.new.write(file)
+    end
+    private_class_method :write_png
 
     def self.compress_rows(stream, width, height, &write_chunk)
       deflater = Zlib::Deflate.new

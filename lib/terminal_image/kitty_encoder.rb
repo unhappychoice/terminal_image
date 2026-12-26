@@ -13,11 +13,11 @@ module TerminalImage
     CHUNK_SIZE = 4096
     RAW_CHUNK_SIZE = CHUNK_SIZE / 4 * 3
 
-    def self.prepare(file, bounds, &)
+    def self.prepare(file, bounds, check_size: nil, &)
       dimensions = ImageDimensions.probe(file)
       return yield file if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
 
-      with_resized_png(file, bounds, &)
+      with_resized_png(file, bounds, check_size:, &)
     end
 
     def self.show(file, output)
@@ -41,12 +41,12 @@ module TerminalImage
       end
     end
 
-    def self.with_resized_png(file, bounds, &)
+    def self.with_resized_png(file, bounds, check_size:, &)
       file.rewind
       stream = BoundedPngDatastream.from_io(file)
       header = stream.header_chunk
       fitted = PreviewSize.fit(header.width, header.height, *bounds)
-      return PngPreviewWriter.spool(stream, *fitted, &) if header.interlace == ChunkyPNG::INTERLACING_NONE
+      return PngPreviewWriter.spool(stream, *fitted, check_size:, &) if header.interlace == ChunkyPNG::INTERLACING_NONE
 
       yield StringIO.new(PngPreviewDecoder.decode(stream, *fitted).to_blob)
     end
