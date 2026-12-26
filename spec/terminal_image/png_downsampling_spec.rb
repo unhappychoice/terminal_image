@@ -621,6 +621,31 @@ RSpec.describe 'PNG preview decoding' do
     expect(scanline.instance_variable_get(:@sample_buffer)).to be_nil
   end
 
+  it 'keeps column storage bounded for a ten-million-pixel single-row preview' do
+    columns = TerminalImage.const_get(:PngSampling).columns(40_000_000, 10_000_000, 1)
+
+    expect(ObjectSpace.memsize_of(columns)).to be < 1024
+    expect(columns.size).to eq(10_000_000)
+    expect(columns.first(3)).to eq([2, 6, 10])
+  end
+
+  {
+    packed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2 },
+    rgba: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA }
+  }.each do |format, options|
+    it "matches single-row ANSI and Kitty previews for #{format} PNGs without caching columns" do
+      source = ChunkyPNG::Image.new(15, 3, image.pixels.first(45))
+      blob = source.to_blob(**options, filtering: ChunkyPNG::FILTER_UP)
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(5, 1)
+      expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
+
+      expect(encoder.encode(StringIO.new(blob), width: 5))
+        .to eq(encoder.encode(StringIO.new(expected.to_blob), width: 5))
+      resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [5, 1]) { |png| ChunkyPNG::Image.from_io(png) }
+      expect(resized).to eq(expected)
+    end
+  end
+
   it 'samples a single wide Up row without creating a replay tempfile' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
     stream.header_chunk.width = 2_000_000
