@@ -124,10 +124,12 @@ Pass `download_timeout: 10` to set a different deadline in seconds. The value mu
 be finite and positive and at most 2,147,483,647 seconds. If the deadline expires, the methods raise
 `Timeout::Error` before rendering.
 
-Each HTTP(S) download has a 10 MiB body limit, including any redirect bodies read along the way.
+TerminalImage rejects responses with a `Content-Length` over 10 MiB, including
+redirects whose bodies it would otherwise skip. It also limits the total bytes
+read from image and redirect bodies to 10 MiB per download.
 For each chunked HTTP response, a separate 10 MiB limit applies to the combined size of
 chunk-size lines (including extensions) and trailer lines.
-Exceeding either limit raises `TerminalImage::ImageTooLarge` before rendering.
+Exceeding any of these limits raises `TerminalImage::ImageTooLarge` before rendering.
 
 ### Preview dimensions
 

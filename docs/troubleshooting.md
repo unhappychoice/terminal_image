@@ -43,11 +43,14 @@ for the default and accepted values.
 
 ## Why does a small image hit the 10 MiB download limit?
 
-In the current source, the CLI and both Ruby URL methods check two limits
-before rendering. The error message tells you which limit was exceeded.
+In the current source, the CLI and both Ruby URL methods check download
+sizes before rendering. The error message identifies the type of limit.
 
-- `Image download exceeds the 10485760-byte limit` means the image and any
-  redirect bodies read along the way share a 10 MiB budget. Try the final
+- `Image download exceeds the 10485760-byte limit` can mean that a single
+  response declared a `Content-Length` over 10 MiB. A redirect to another
+  server can trigger this error before TerminalImage reads any body bytes
+  or requests the destination. The same error occurs if the image and
+  redirect bodies read during the download exceed 10 MiB in total. Try the final
   trusted image URL directly. If the image alone is too large, use a smaller
   copy or preview a local file.
 - `HTTP chunk framing exceeds the 10485760-byte limit` means the chunk-size
