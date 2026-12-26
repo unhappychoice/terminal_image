@@ -56,8 +56,8 @@ jobs:
         run: sudo apt-get install libjpeg-dev libpng-dev
       - name: Install ImageMagick 7
         env:
-          IMAGEMAGICK_VERSION: 7.1.2-38
-          IMAGEMAGICK_SHA256: 078e637e979648c10bcfc59efe3d45fec8ee3322bfd83cb688a7d988b68eb7a1
+          IMAGEMAGICK_VERSION: 7.1.2-39
+          IMAGEMAGICK_SHA256: e737c5e9e1ebf5a86e7b067be32cd4e27f99599985f0ba286542d80f645e473d
         working-directory: ${{ runner.temp }}
         run: |
           package="ImageMagick-${IMAGEMAGICK_VERSION}-portable-Q16-linux-x64"
