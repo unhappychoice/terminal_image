@@ -8,6 +8,9 @@ RSpec.describe 'GitHub Actions test workflow' do
 
   let(:jobs) { workflow.fetch('jobs') }
   let(:test_job) { jobs.fetch('test') }
+  let(:libsixel_build) do
+    test_job.fetch('steps').find { |step| step['name'] == 'Build img2sixel from the maintained upstream release' }
+  end
   let(:ruby_matrix) { test_job.fetch('strategy').fetch('matrix').fetch('ruby') }
   let(:coverage_job) { jobs.fetch('coverage') }
   let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
@@ -114,9 +117,26 @@ RSpec.describe 'GitHub Actions test workflow' do
   end
 
   it 'retries transient libsixel download failures and verifies the archive' do
-    install = test_job.fetch('steps').find { |step| step.dig('env', 'LIBSIXEL_VERSION') }
+    expect(test_job.fetch('env').fetch('LIBSIXEL_SHA256')).to match(/\A[0-9a-f]{64}\z/)
+    expect(libsixel_build.fetch('run')).to include('curl --retry 2 --fail', 'sha256sum --check')
+  end
 
-    expect(install.fetch('run')).to include('curl --retry 2 --fail', 'sha256sum --check')
+  it 'builds libsixel only on cache misses and verifies img2sixel on every run' do
+    steps = test_job.fetch('steps')
+    cache = steps.find { |step| step['id'] == 'libsixel' }
+    verify = steps.find { |step| step['name'] == 'Verify img2sixel and add it to PATH' }
+
+    expect(cache.fetch('uses')).to start_with('actions/cache@')
+    expect(cache.fetch('with')).to include(
+      'path' => '${{ runner.temp }}/libsixel',
+      'key' => 'libsixel-ubuntu-24.04-${{ runner.arch }}-${{ env.LIBSIXEL_SHA256 }}'
+    )
+    expect(steps.index(cache)).to be < steps.index(libsixel_build)
+    expect(libsixel_build.fetch('if')).to eq("steps.libsixel.outputs.cache-hit != 'true'")
+    expect(steps.index(libsixel_build)).to be < steps.index(verify)
+    expect(verify).not_to have_key('if')
+    expect(verify.fetch('run')).to include('img2sixel" --version', 'img2sixel $LIBSIXEL_VERSION', '>> "$GITHUB_PATH"')
+    expect(steps.index(verify)).to be < steps.index { |step| step['run'] == 'bundle exec rspec' }
   end
 
   it 'builds the gem in the Ruby test matrix' do
