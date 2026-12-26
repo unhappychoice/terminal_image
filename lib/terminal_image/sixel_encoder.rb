@@ -173,6 +173,7 @@ module TerminalImage
     end
 
     module PNMNormalization
+      PBM_BLOCK_BYTES = 1024
       SAMPLE_VALUES = 1 << 16
 
       private
@@ -202,16 +203,24 @@ module TerminalImage
 
       def write_pbm_as_pgm(file, buffer, width, height)
         buffer.write("P5\n#{width} #{height}\n255\n")
-        height.times do
-          0.step(width - 1, 8192) do |offset|
-            pixels = [width - offset, 8192].min
-            bytes = pixels.ceildiv(8)
-            packed = file.read(bytes)
-            raise ConversionError, 'Truncated PBM raster' unless packed&.bytesize == bytes
-
-            buffer.write(packed.unpack1("B#{pixels}").tr('01', "\xff\x00".b))
+        rows_per_block = [PBM_BLOCK_BYTES / width.ceildiv(8), 1].max
+        0.step(height - 1, rows_per_block) do |row|
+          rows = [height - row, rows_per_block].min
+          0.step(width - 1, PBM_BLOCK_BYTES * 8) do |offset|
+            pixels = [width - offset, PBM_BLOCK_BYTES * 8].min
+            buffer.write(read_pbm_block(file, pixels, rows))
           end
         end
+      end
+
+      def read_pbm_block(file, pixels, rows)
+        bytes = pixels.ceildiv(8) * rows
+        packed = file.read(bytes)
+        raise ConversionError, 'Truncated PBM raster' unless packed&.bytesize == bytes
+
+        bits = (pixels % 8).zero? ? packed.unpack1('B*') : packed.unpack("B#{pixels}" * rows).join
+        bits.tr!('01', "\xff\x00".b)
+        bits
       end
 
       def write_pnm_samples(file, buffer, remaining, header)
