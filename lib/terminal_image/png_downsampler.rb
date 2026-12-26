@@ -5,6 +5,15 @@ require 'tempfile'
 
 module TerminalImage
   module PngSampling
+    def self.columns(source_width, width, height)
+      return unless width < source_width
+      return indices(source_width, width) if height > 1
+
+      Enumerator.new(width) do |columns|
+        width.times { |x| columns << source_index(x, source_width, width) }
+      end
+    end
+
     def self.indices(source_size, target_size)
       Array.new(target_size) { |target| source_index(target, source_size, target_size) }
     end
@@ -99,7 +108,7 @@ module TerminalImage
       rows = PngRowSampler.new(@header.height, @height)
       PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass|
         line_size = pass.line_size
-        columns = PngSampling.indices(@header.width, @width) if @width < @header.width
+        columns = PngSampling.columns(@header.width, @width, @height)
         sampler.decoder(rows, columns, line_size) do |_, buffer, offset|
           next emit.call(pixel_decoder.decode_sample(buffer, offset, columns)) if columns
 
