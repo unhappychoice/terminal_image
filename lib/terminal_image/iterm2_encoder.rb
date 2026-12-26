@@ -11,7 +11,7 @@ module TerminalImage
 
     class << self
       def prepare(file, bounds)
-        [file, PreviewSize.fit(*image_dimensions(file), *bounds)]
+        yield file, PreviewSize.fit(*image_dimensions(file), *bounds)
       end
 
       def show(file, output, dimensions = nil)

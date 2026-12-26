@@ -26,9 +26,9 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     backend = double('selected backend')
     expect(TerminalImage::PreviewSize).to receive(:pixel_bounds).with(size).twice.and_return(bounds)
     expect(described_class).to receive(:select_native_backend).with(anything, sixel: nil).twice.and_return(backend)
-    expect(backend).to receive(:prepare).with(source, bounds).ordered.and_return([prepared, :render_option])
+    expect(backend).to receive(:prepare).with(source, bounds).ordered.and_yield(prepared, :render_option)
     expect(backend).to receive(:encode).with(prepared, :render_option).ordered.and_return('encoded image')
-    expect(backend).to receive(:prepare).with(source, bounds).ordered.and_return([prepared, :render_option])
+    expect(backend).to receive(:prepare).with(source, bounds).ordered.and_yield(prepared, :render_option)
     expect(backend).to receive(:show).with(prepared, anything, :render_option).ordered do |_, output|
       output.write('streamed image')
     end
