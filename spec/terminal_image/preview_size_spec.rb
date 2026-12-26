@@ -191,7 +191,7 @@ RSpec.describe 'bounded previews' do
 
         it 'encodes the original bytes with one dimension probe' do
           source.pos = 4
-          expect(FastImage).to receive(:size).with(source).once.and_call_original
+          expect(FastImage).to receive(:size).with(have_attributes(pos: 0)).once.and_call_original
 
           expect(TerminalImage.encode(source, size: size)).to eq(expected)
         end
@@ -270,14 +270,16 @@ RSpec.describe 'bounded previews' do
         expect { TerminalImage.show(png(8, 4), size: [1, 1]) }.to output("#{original}\n").to_stdout
       end
 
-      it 'rejects a PNG without usable dimensions before writing Kitty output' do
-        source = png(8, 4)
-        allow(FastImage).to receive(:size).with(source).and_return(nil)
+      [nil, [1, nil], [0, 8], [5, -1]].each do |dimensions|
+        it "rejects dimensions #{dimensions.inspect} before writing Kitty output" do
+          source = png(8, 4)
+          allow(FastImage).to receive(:size).with(source).and_return(dimensions)
 
-        expect do
-          expect { TerminalImage.show(source, size: [1, 1]) }
-            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
-        end.not_to output.to_stdout
+          expect do
+            expect { TerminalImage.show(source, size: [1, 1]) }
+              .to raise_error(an_instance_of(TerminalImage::UnsupportedFormat), 'Could not determine image dimensions')
+          end.not_to output.to_stdout
+        end
       end
 
       it 'rejects truncated Adam7 scanlines before writing a resized Kitty preview' do

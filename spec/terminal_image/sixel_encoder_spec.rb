@@ -375,6 +375,26 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  describe '.write_pbm_as_pgm' do
+    [[8, 2050, 3], [9, 2050, 5], [8193, 2, 4]].each do |width, height, blocks|
+      it "converts #{width}-pixel rows in bounded blocks and ignores padding" do
+        row_bytes = width.ceildiv(8)
+        packed_pair = "\x80".b.ljust(row_bytes, "\0") + ("\xff".b * row_bytes)
+        source = StringIO.new(packed_pair * (height / 2))
+        buffer = StringIO.new(''.b)
+        allow(source).to receive(:read).and_call_original
+        allow(buffer).to receive(:write).and_call_original
+
+        described_class.send(:write_pbm_as_pgm, source, buffer, width, height)
+
+        pair = "\0".b.ljust(width, "\xff".b) + ("\0" * width)
+        expect(buffer.string).to eq("P5\n#{width} #{height}\n255\n".b + (pair * (height / 2)))
+        expect(source).to have_received(:read).exactly(blocks).times
+        expect(buffer).to have_received(:write).exactly(blocks + 1).times
+      end
+    end
+  end
+
   describe '.pnm_dimensions' do
     it 'reads a one-mebibyte comment in blocks and restores the input position' do
       source = StringIO.new("P6\n##{'x' * (1024 * 1024)}\n1 1\n255\n\xff\0\0".b)

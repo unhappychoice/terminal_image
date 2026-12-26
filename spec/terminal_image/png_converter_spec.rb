@@ -38,10 +38,21 @@ RSpec.describe TerminalImage::PngConverter do
   let(:executable) { described_class.send(:with_verified_converter) { |_command, path| path } }
 
   describe 'conversion input' do
+    [nil, [1, nil], [0, 8], [5, -1]].each do |dimensions|
+      it "rejects dimensions #{dimensions.inspect} before conversion" do
+        file = StringIO.new
+        allow(FastImage).to receive(:size).with(file).and_return(dimensions)
+
+        expect { described_class.prepare(file, type: :jpeg, bounds: [80, nil]) }
+          .to raise_error(an_instance_of(TerminalImage::UnsupportedFormat), 'Could not determine image dimensions')
+      end
+    end
+
     it 'checks the full GIF canvas from byte zero before converting a small preview' do
       file = StringIO.new('GIF89a'.b + [10_000, 5001].pack('v2') + ("\0" * 3))
       file.pos = 4
       expect(FastImage).to receive(:size).with(have_attributes(pos: 0)).and_call_original
+      expect(TerminalImage::PreviewSize).not_to receive(:fit)
       expect(described_class).not_to receive(:convert)
 
       expect { TerminalImage.encode(file, sixel: false, size: [1, 1]) }
