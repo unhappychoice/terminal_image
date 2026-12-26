@@ -52,12 +52,15 @@ even when the type is unknown.
 image's aspect ratio when shrinking it to fit the bounds. Each backend uses
 the fitted dimensions differently:
 
-- [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L15) keeps
+- [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L16) keeps
   the original PNG if it fits. When the image needs to shrink,
-  [`KittyEncoder.resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L56)
-  computes the fitted dimensions, decodes the image at that size with
-  [`PngPreviewDecoder`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_decoder.rb),
-  and encodes the result as a new PNG for transmission.
+  [`KittyEncoder.resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L53)
+  computes the fitted dimensions. For non-interlaced PNGs,
+  [`PngPreviewWriter.spool`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_writer.rb#L9)
+  compresses fitted rows into a temporary PNG and rewinds the completed file
+  before Kitty sends the first frame. For Adam7 PNGs,
+  [`PngPreviewDecoder.decode`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_decoder.rb)
+  builds a fitted raster that Kitty encodes as a PNG in memory.
 - [`Iterm2Encoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/iterm2_encoder.rb#L13) keeps
   the original image data and supplies the fitted dimensions for the inline
   image header.
@@ -87,10 +90,17 @@ ANSI PNG decoding and Kitty PNG resizing both use
 limit inflated scanline data.
 [`PngDownsampler`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_downsampler.rb)
 decodes supported non-interlaced and Adam7 PNGs scanline by scanline, including
-ANSI previews that already fit. ANSI streams non-interlaced rows in pairs.
-Adam7 decoding and Kitty resizing assemble an output-sized raster. For PNGs
-with a 16-bit grayscale or truecolor transparency key, the decoder compares
-the original 16-bit samples.
+ANSI previews that already fit. For PNGs with a 16-bit grayscale or truecolor
+transparency key, the decoder compares the original 16-bit samples.
+
+For non-interlaced PNGs, ANSI consumes rows in pairs and Kitty compresses
+each row as it arrives. Neither needs a full output raster in memory. Kitty
+needs temporary storage for the entire compressed preview PNG. The renderer
+removes the file after `show` or `encode` finishes.
+
+For Adam7 PNGs, both backends assemble pixels from successive passes into
+an output-sized raster in memory. Kitty also holds the encoded PNG in a
+`StringIO` for framing.
 
 ## Where to look for tests
 
