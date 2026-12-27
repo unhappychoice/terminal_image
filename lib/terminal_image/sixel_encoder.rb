@@ -250,6 +250,55 @@ module TerminalImage
     extend InputPreparation
     extend PNMNormalization
 
+    class SixelOutput
+      MAX_HEADER_BYTES = 64
+      SHORT_RASTER = /\A(?:\eP|\x90)[\d;]*q"\d+;\d+;\d+;[1-5]\z/n
+
+      def initialize(output)
+        @output = output
+        @header = ''.b
+      end
+
+      def each_chunk
+        chunk = ''.b
+        until @output.eof?
+          @output.readpartial(16 * 1024, chunk)
+          correct_initial_band(chunk) unless @started
+          yield chunk unless chunk.empty?
+        end
+      end
+
+      private
+
+      # libsixel 1.10.5 can advance a full band before painting a short raster.
+      def correct_initial_band(chunk)
+        offset = @header ? palette_offset(chunk) : 0
+        return unless offset
+
+        index = chunk.index(/[^#\d;]/, offset)
+        return unless index
+
+        @started = true
+        chunk.slice!(index) if chunk.getbyte(index) == 0x2d
+      end
+
+      def palette_offset(chunk)
+        offset = chunk.index(/[#-]/)
+        length = offset || chunk.bytesize
+        @started = @header.bytesize + length > MAX_HEADER_BYTES
+        return if @started
+
+        @header << chunk.byteslice(0, length)
+        return unless offset
+
+        @started = !SHORT_RASTER.match?(@header)
+
+        @header = nil
+        offset unless @started
+      end
+    end
+    private_constant :SixelOutput
+
     class Converter
       MAX_DIAGNOSTIC_BYTES = 4096
 
@@ -274,9 +323,7 @@ module TerminalImage
 
         def read_encoded_output(output)
           result = ''.b
-          chunk = ''.b
-          until output.eof?
-            output.readpartial(16 * 1024, chunk)
+          output.each_chunk do |chunk|
             if result.bytesize + chunk.bytesize > MAX_OUTPUT_BYTES
               raise ImageTooLarge, "Sixel output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
             end
@@ -306,7 +353,7 @@ module TerminalImage
               wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
             end
             writer.close
-            read_conversion(output, wait, stream, error)
+            read_conversion(SixelOutput.new(output), wait, stream, error)
           ensure
             terminate(wait) if wait&.alive?
           end
@@ -333,9 +380,8 @@ module TerminalImage
       end
 
       def copy_from(output)
-        chunk = String.new
-        until output.eof?
-          output.readpartial(16 * 1024, chunk)
+        ends_with_newline = nil
+        output.each_chunk do |chunk|
           write(chunk)
           ends_with_newline = chunk.end_with?("\n")
         end
