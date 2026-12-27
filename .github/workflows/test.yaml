@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: .ruby-version
           bundler: Gemfile.lock
@@ -44,13 +44,13 @@ jobs:
       LIBSIXEL_SHA256: 9088475e5a1332f84b92ad46fd3c199ac56500c67f8a4054efccbc0db644bdba
     strategy:
       matrix: &ruby_matrix
-        ruby: ['4.0.10', '3.4.13', '3.3.14']
+        ruby: ['4.1.0', '4.0.10', '3.4.13', '3.3.14']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler: Gemfile.lock
