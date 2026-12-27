@@ -104,15 +104,32 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(test_job.fetch('services', {})).not_to have_key('redis')
   end
 
-  it 'installs the verified ImageMagick 7 release before running conversion specs' do
+  it 'shares the ImageMagick archive across Ruby versions before installation' do
     steps = test_job.fetch('steps')
+    cache = steps.find { |step| step['name'] == 'Cache ImageMagick archive' }
     install = steps.find { |step| step['name'] == 'Install ImageMagick 7' }
 
-    expect(install.fetch('env')).to include(
+    expect(cache.fetch('uses')).to start_with('actions/cache@')
+    expect(cache.fetch('with')).to include(
+      'path' => '${{ runner.temp }}/ImageMagick-${{ env.IMAGEMAGICK_VERSION }}-portable-Q16-linux-x64.tar.xz',
+      'key' => 'imagemagick-${{ runner.arch }}-${{ env.IMAGEMAGICK_SHA256 }}'
+    )
+    expect(steps.index(cache)).to be < steps.index(install)
+    expect(install.fetch('working-directory')).to eq('${{ runner.temp }}')
+  end
+
+  it 'downloads ImageMagick 7 only on cache misses and verifies it before every test run' do
+    steps = test_job.fetch('steps')
+    install = steps.find { |step| step['name'] == 'Install ImageMagick 7' }
+    script = install.fetch('run')
+
+    expect(test_job.fetch('env')).to include(
       'IMAGEMAGICK_VERSION' => a_string_matching(/\A7\.\d+\.\d+-\d+\z/),
       'IMAGEMAGICK_SHA256' => a_string_matching(/\A[0-9a-f]{64}\z/)
     )
-    expect(install.fetch('run')).to include('sha256sum --check', 'magick" -version', '>> "$GITHUB_PATH"')
+    expect(install).not_to have_key('if')
+    expect(script).to match(/if \[\[ ! -f "\$archive" \]\]; then\s+curl .*?^fi\n.*sha256sum --check/m)
+    expect(script).to include('magick" -version', '>> "$GITHUB_PATH"')
     expect(steps.index(install)).to be < steps.index { |step| step['run'] == 'bundle exec rspec' }
   end
 
