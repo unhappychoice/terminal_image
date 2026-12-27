@@ -293,6 +293,16 @@ RSpec.describe 'URL downloads' do
       with_responses(response) { |url| TerminalImage.public_send(method, url) }
     end
 
+    it "rejects a single oversized trailer line below the framing budget before rendering from #{method}" do
+      response = chunked_image_response(trailer: "X-Test: #{'x' * (2 * 1024 * 1024)}\r\n\r\n")
+      expect(TerminalImage).not_to receive(renderer)
+
+      with_responses(response) do |url|
+        expect { TerminalImage.public_send(method, url) }
+          .to raise_error(Net::HTTPBadResponse, 'response line too long')
+      end
+    end
+
     {
       extensions: { extension: ";test=#{'x' * 64}" },
       trailers: { trailer: "X-Test: #{'x' * 64}\r\n" * 2 },

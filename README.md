@@ -129,6 +129,10 @@ For each chunked HTTP response, a separate 10 MiB limit applies to the combined 
 chunk-size lines (including extensions) and trailer lines.
 Exceeding either limit raises `TerminalImage::ImageTooLarge` before rendering.
 
+The HTTP parser (`net-http` 0.11.1) also limits each chunk-size or trailer line
+to 1 MiB. If a line exceeds this limit while the framing budget still has room,
+both URL methods raise `Net::HTTPBadResponse` (`response line too long`).
+
 ### Preview dimensions
 
 Preview dimensions are unreleased. Use the [Git installation](#install-from-git).
