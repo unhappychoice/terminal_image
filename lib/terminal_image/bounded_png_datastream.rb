@@ -96,10 +96,8 @@ module TerminalImage
     end
 
     def check_scanline_budget(line_size, height, sample_columns)
-      # The current row can arrive while both a previous row and a deferred Average or Paeth row are retained.
-      source_bytes = [height, 3].min * line_size
-      scratch = PngScanline::Storage.reconstruction_bytes(line_size, height, sample_columns:)
-      return if source_bytes + scratch <= SCANLINE_MEMORY_BUDGET
+      required_bytes = PngScanline::Storage.required_bytes(line_size, height, sample_columns:)
+      return if required_bytes <= SCANLINE_MEMORY_BUDGET
 
       raise ImageTooLarge, "PNG scanline exceeds the #{SCANLINE_MEMORY_BUDGET}-byte decoding budget"
     end
