@@ -71,8 +71,10 @@ module TerminalImage
 
   class PngDownsampler
     ADAM7_MEMORY_BUDGET = 32 * 1024 * 1024
+    ROW_MEMORY_BUDGET = 32 * 1024 * 1024
     ARRAY_SLOT_BYTES = 8
-    private_constant :ADAM7_MEMORY_BUDGET, :ARRAY_SLOT_BYTES
+    RGBA_BYTES = 4
+    private_constant :ADAM7_MEMORY_BUDGET, :ROW_MEMORY_BUDGET, :ARRAY_SLOT_BYTES, :RGBA_BYTES
 
     def initialize(stream, width, height)
       @stream = stream
@@ -104,7 +106,15 @@ module TerminalImage
       @pixel_decoder ||= PngPixelDecoder.build(@stream, @pixel_size)
     end
 
+    def check_row_budget
+      # Reserve space for the decoded array and Kitty's filter byte and packed RGBA row.
+      return if 1 + (@width * (ARRAY_SLOT_BYTES + RGBA_BYTES)) <= ROW_MEMORY_BUDGET
+
+      raise ImageTooLarge, "PNG preview row exceeds the #{ROW_MEMORY_BUDGET}-byte decoded row budget"
+    end
+
     def stream_rows(&emit)
+      check_row_budget
       rows = PngRowSampler.new(@header.height, @height)
       PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass|
         line_size = pass.line_size
