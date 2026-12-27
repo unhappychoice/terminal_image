@@ -72,8 +72,8 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil, preview: nil)
         position = file.pos
         with_conversion_deadline do
-          source, header = check_raster(file, preview)
-          dimensions = yield(source || validate_dimensions(FastImage.size(file))) if block_given?
+          source, header = check_raster(file, preview, require_dimensions: block_given?)
+          dimensions = yield(source) if block_given?
           command = converter_command(executable, dimensions)
           with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
         end
@@ -95,7 +95,14 @@ module TerminalImage
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def check_raster(file, preview)
+      def check_raster(file, preview, require_dimensions:)
+        dimensions, header = probe_raster(file, preview)
+        dimensions ||= validate_dimensions(FastImage.size(file)) if require_dimensions
+        RasterLimit.check(*dimensions) if dimensions
+        [dimensions, header]
+      end
+
+      def probe_raster(file, preview)
         header = PNMHeader.read(file)
         dimensions = header&.dimensions || source_dimensions(file, preview)
         unless dimensions
@@ -103,7 +110,6 @@ module TerminalImage
           dimensions = header&.dimensions
         end
         dimensions ||= SixelInputSize.tga_dimensions(file)
-        RasterLimit.check(*dimensions) if dimensions
         [dimensions, header]
       end
 
