@@ -147,6 +147,16 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'escapes bidirectional controls in batch labels and diagnostics while preserving Unicode text' do
+    missing = "café-صورة\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069.png"
+    escaped = 'café-صورة\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069.png'
+    stdout, stderr, status = run_command(missing, image)
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout.lines.first).to eq("[1] #{escaped}\n")
+    expect(stderr).to eq("terminal_image: [1] #{escaped}: Not a regular file: \"#{escaped}\"\n")
+  end
+
   it 'reports a failed input, renders the remaining previews, and exits unsuccessfully' do
     missing = 'missing-image.png'
     preview, = run_command(image)
