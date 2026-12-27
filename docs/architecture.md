@@ -39,8 +39,10 @@ and no size was requested, it passes the file directly to the backend's
 For a sized preview on one of these backends, the renderer calls
 [`PreviewSize.pixel_bounds(size)`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/preview_size.rb#L13)
 to convert the requested columns and rows to pixel bounds. If both bounds
-are positive, the renderer calls `prepare(file, bounds)` on the selected
-backend, which yields the input and any arguments to `show` or `encode`.
+are positive, the renderer calls `prepare(file, bounds, retain_output:)` on
+the selected backend. It passes `true` for `encode` and `encode_url` and
+`false` for `show` and `show_url`. The backend yields the input and any
+arguments to `show` or `encode`.
 Otherwise the renderer falls back to ANSI, even when `sixel: true` selected Sixel.
 
 Whether selected initially or as a fallback, `AnsiBackend.prepare` receives
@@ -55,9 +57,9 @@ the fitted dimensions differently:
 
 - [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L16) keeps
   the original PNG if it fits. When the image needs to shrink,
-  [`KittyEncoder.with_resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L53)
+  [`KittyEncoder.with_resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L45)
   computes the fitted dimensions. For non-interlaced PNGs,
-  [`PngPreviewWriter.spool`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_writer.rb#L9)
+  [`PngPreviewWriter.spool`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_writer.rb#L12)
   compresses fitted rows into a temporary PNG and rewinds the completed file
   before Kitty sends the first frame. For Adam7 PNGs,
   [`PngPreviewDecoder.decode`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_decoder.rb)
@@ -99,6 +101,15 @@ each row as it arrives. Neither needs a full output raster in memory. Kitty
 needs temporary storage for the entire compressed preview PNG. `PngPreviewWriter.spool`
 uses a `Tempfile.create` block to close and remove the file when `show` or
 `encode` returns or raises.
+
+When `retain_output` is true, Kitty passes
+[`Base64Payload.check_raw_size`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/base64_payload.rb)
+to the writer. Before writing each compressed chunk, the writer checks
+whether the PNG so far, including the pending chunk and end marker, would
+exceed 10 MiB after Base64 encoding. If so, it raises `TerminalImage::ImageTooLarge`
+without decoding the remaining rows. Kitty also checks the complete frames
+as it appends them to the output string, since protocol headers and delimiters
+count toward the same limit.
 
 For Adam7 PNGs, both backends assemble pixels from successive passes into
 an output-sized raster in memory. Kitty also holds the encoded PNG in a
