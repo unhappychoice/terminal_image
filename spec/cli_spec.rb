@@ -427,6 +427,24 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'reports a PNG checksum error after streaming ANSI output and continues the batch' do
+    Dir.mktmpdir do |directory|
+      corrupt = File.join(directory, 'corrupt.png')
+      valid = File.join(directory, 'valid.png')
+      blob = ChunkyPNG::Image.new(2, 2, ChunkyPNG::Color::WHITE).to_blob
+      crc_byte = blob.rindex('IEND') - 5
+      blob.setbyte(crc_byte, blob.getbyte(crc_byte) ^ 1)
+      File.binwrite(corrupt, blob)
+      ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::WHITE).save(valid)
+
+      stdout, stderr, status = run_ansi_command(corrupt, valid)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to eq("terminal_image: [1] #{corrupt}: CRC mismatch for IDAT chunk\n")
+      expect(stdout.gsub(/\e\[[0-9;]*m/, '')).to eq("[1] #{corrupt}\n▀▀\n\n[2] #{valid}\n▀\n")
+    end
+  end
+
   it 'leaves a blank line after Kitty writes a frame and the next read fails' do
     Dir.mktmpdir do |directory|
       preload = File.join(directory, 'kitty_read_error.rb')
