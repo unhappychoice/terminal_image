@@ -448,9 +448,12 @@ module TerminalImage
     private_constant :DEFERRED_FILTERS
 
     module Storage
-      def self.reconstruction_bytes(line_size, height, sample_columns:)
+      def self.required_bytes(line_size, height, sample_columns:)
+        # The current row can arrive while the previous and deferred source rows are retained.
+        source_bytes = [height, 3].min * line_size
         # A sampled Up row can coexist with both full rows after a different filter.
-        full_buffer_bytes(line_size) + (sample_columns && height > 1 ? line_size : 0)
+        sampled_up_bytes = sample_columns && height > 1 ? line_size : 0
+        source_bytes + full_buffer_bytes(line_size) + sampled_up_bytes
       end
 
       def self.full_buffer_bytes(line_size)

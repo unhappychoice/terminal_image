@@ -256,15 +256,27 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
-  [[1, 1, 3], [2, 2, 4], [2, 1, 5]].each do |height, target_width, budget_rows|
-    it "accepts a 2 × #{height} PNG at the scanline budget for width #{target_width}" do
-      source = ChunkyPNG::Image.new(2, height, colors.first)
-      blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
-      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
-      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget_rows * 9)
+  [[1, 2, 3], [1, 1, 3], [2, 2, 4], [2, 1, 5], [4, 2, 5], [4, 1, 6]].each do |height, target_width, budget_rows|
+    context "when decoding a 2 × #{height} PNG at width #{target_width}" do
+      let(:source) { ChunkyPNG::Image.new(2, height, colors.first) }
+      let(:blob) { source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP) }
+      let(:stream) { TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob)) }
+      let(:budget) { budget_rows * 9 }
 
-      expect(TerminalImage::PngPreviewDecoder.decode(stream, target_width, height).pixels)
-        .to eq(Array.new(target_width * height, colors.first))
+      it 'accepts the exact scanline budget' do
+        stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget)
+
+        expect(TerminalImage::PngPreviewDecoder.decode(stream, target_width, height).pixels)
+          .to eq(Array.new(target_width * height, colors.first))
+      end
+
+      it 'rejects a scanline one byte over budget before inflation' do
+        stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget - 1)
+        expect(Zlib::Inflate).not_to receive(:new)
+
+        expect { TerminalImage::PngPreviewDecoder.decode(stream, target_width, height) }
+          .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+      end
     end
   end
 
