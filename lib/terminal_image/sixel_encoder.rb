@@ -22,7 +22,7 @@ module TerminalImage
         @preview = preview
       end
 
-      def prepare(file, bounds)
+      def prepare(file, bounds, **)
         yield file, bounds
       end
 

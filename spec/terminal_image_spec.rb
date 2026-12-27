@@ -18,7 +18,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     %w[TERM TMUX STY].each { |key| allow(ENV).to receive(:[]).with(key).and_return(nil) }
   end
 
-  it 'passes resolved pixel bounds to the selected backend before encoding and streaming' do
+  it 'passes pixel bounds and the output mode to the selected backend' do
     size = [12, 4]
     bounds = [96, 64]
     source = StringIO.new('source image')
@@ -26,9 +26,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     backend = double('selected backend')
     expect(TerminalImage::PreviewSize).to receive(:pixel_bounds).with(size).twice.and_return(bounds)
     expect(described_class).to receive(:select_native_backend).with(anything, sixel: nil).twice.and_return(backend)
-    expect(backend).to receive(:prepare).with(source, bounds).ordered.and_yield(prepared, :render_option)
+    expect(backend).to receive(:prepare).with(source, bounds, retain_output: true)
+                                        .ordered.and_yield(prepared, :render_option)
     expect(backend).to receive(:encode).with(prepared, :render_option).ordered.and_return('encoded image')
-    expect(backend).to receive(:prepare).with(source, bounds).ordered.and_yield(prepared, :render_option)
+    expect(backend).to receive(:prepare).with(source, bounds, retain_output: false)
+                                        .ordered.and_yield(prepared, :render_option)
     expect(backend).to receive(:show).with(prepared, anything, :render_option).ordered do |_, output|
       output.write('streamed image')
     end
