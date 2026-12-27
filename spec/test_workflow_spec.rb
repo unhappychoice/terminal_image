@@ -112,6 +112,7 @@ RSpec.describe 'GitHub Actions test workflow' do
       'IMAGEMAGICK_VERSION' => a_string_matching(/\A7\.\d+\.\d+-\d+\z/),
       'IMAGEMAGICK_SHA256' => a_string_matching(/\A[0-9a-f]{64}\z/)
     )
+    expect(install.fetch('run')).to include('curl --retry 2 --fail')
     expect(install.fetch('run')).to include('sha256sum --check', 'magick" -version', '>> "$GITHUB_PATH"')
     expect(steps.index(install)).to be < steps.index { |step| step['run'] == 'bundle exec rspec' }
   end
