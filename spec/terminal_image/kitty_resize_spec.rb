@@ -82,6 +82,19 @@ RSpec.describe 'Kitty PNG resizing' do
     end
   end
 
+  it 'rejects oversized previews during preparation through a delegating backend' do
+    backend = Module.new do
+      def self.prepare(...)
+        TerminalImage::KittyEncoder.prepare(...)
+      end
+    end
+    allow(TerminalImage).to receive(:select_native_backend).and_return(backend)
+    stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+    expect(backend).not_to receive(:encode)
+
+    expect { TerminalImage.encode(StringIO.new(blob), size:) }.to raise_error(TerminalImage::ImageTooLarge)
+  end
+
   it 'releases the spool when encoding exceeds the output limit' do
     track_spool
     stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 1)

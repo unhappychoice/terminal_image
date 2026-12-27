@@ -10,7 +10,7 @@ module TerminalImage
     private_constant :READ_SIZE
 
     class << self
-      def prepare(file, bounds)
+      def prepare(file, bounds, **)
         yield file, PreviewSize.fit(*image_dimensions(file), *bounds)
       end
 
