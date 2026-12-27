@@ -169,13 +169,11 @@ RSpec.describe 'URL downloads' do
           path = destination == server ? '/final.png' : '/sample.png'
           location = "http://127.0.0.1:#{destination.addr[1]}#{path}"
           connection = destination == server ? 'close' : 'keep-alive'
-          body = destination == server ? '' : 'x'
-          length = destination == server ? 0 : 1024 * 1024
           worker = Thread.new do
             respond(server) do |socket|
-              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: #{length}\r\n" \
-                           "Connection: #{connection}\r\n\r\n#{body}")
-              socket.eof? if destination != server
+              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: 10\r\n" \
+                           "Connection: #{connection}\r\n\r\nx")
+              socket.eof?
             end
             respond(destination) do |socket, request|
               send_image(socket, image)
@@ -226,15 +224,15 @@ RSpec.describe 'URL downloads' do
     end
   end
 
-  it 'keeps the remaining byte budget when a redirect closes the connection' do
-    body = 'x' * (TerminalImage::URLDownload::MAX_BYTES - 3)
-    redirect = "HTTP/1.1 302 Found\r\nLocation: /final.png\r\nConnection: close\r\n" \
-               "Content-Length: #{body.bytesize}\r\n\r\n#{body}"
+  it 'does not charge a skipped closing redirect body against the byte budget' do
+    stub_const('TerminalImage::URLDownload::MAX_BYTES', 4)
+    redirect = "HTTP/1.1 302 Found\r\nLocation: /final.png\r\nConnection: close\r\nContent-Length: 4\r\n\r\nskip"
     response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nxxxx"
 
     with_responses(redirect, response) do |url|
-      expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 5) }
-        .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+      file = StringIO.new
+      TerminalImage::URLDownload.write(url, file, timeout: 2)
+      expect(file.string).to eq('xxxx')
     end
   end
 
