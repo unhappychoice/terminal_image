@@ -376,7 +376,18 @@ RSpec.describe TerminalImage::SixelEncoder do
   end
 
   describe '.write_pbm_as_pgm' do
-    [[8, 2050, 3], [9, 2050, 5], [8193, 2, 4]].each do |width, height, blocks|
+    it 'avoids per-row allocations when expanding padded blocks' do
+      source = StringIO.new("\xaa".b * 10_000)
+      buffer = StringIO.new(''.b)
+
+      before = GC.stat(:total_allocated_objects)
+      described_class.send(:write_pbm_as_pgm, source, buffer, 7, 10_000)
+      allocated = GC.stat(:total_allocated_objects) - before
+
+      expect(allocated).to be < 1_000
+    end
+
+    [[7, 2050, 3], [8, 2050, 3], [9, 2050, 5], [8193, 2, 4]].each do |width, height, blocks|
       it "converts #{width}-pixel rows in bounded blocks and ignores padding" do
         row_bytes = width.ceildiv(8)
         packed_pair = "\x80".b.ljust(row_bytes, "\0") + ("\xff".b * row_bytes)
