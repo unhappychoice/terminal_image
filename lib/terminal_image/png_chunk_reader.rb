@@ -8,14 +8,16 @@ module TerminalImage
     TEXT_CHUNK_TYPES = %w[tEXt zTXt iTXt].freeze
     BLOCK_SIZE = 16_384
     METADATA_MAX_LENGTHS = { 'IHDR' => 13, 'PLTE' => 768, 'tRNS' => 256, 'IEND' => 0 }.freeze
-    METADATA_CHUNK_TYPES = METADATA_MAX_LENGTHS.keys.freeze
 
     def initialize(io)
       @io = io
     end
 
     def each_metadata_chunk(&)
-      yield read_ihdr
+      header = read_ihdr
+      @indexed = header.color == ChunkyPNG::COLOR_INDEXED
+      @seen = {}
+      yield header
       each_remaining_chunk(&)
       raise Zlib::BufError, 'Missing PNG image data' unless @has_image_data
     end
@@ -46,9 +48,22 @@ module TerminalImage
       when 'IHDR' then raise ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk'
       when 'IDAT' then skip_idat(length)
       when *TEXT_CHUNK_TYPES then skip_chunk(length)
-      when *METADATA_CHUNK_TYPES then yield read_chunk(length, type)
+      when 'PLTE', 'tRNS'
+        validate_order!(type)
+        yield read_chunk(length, type)
+      when 'IEND' then yield read_chunk(length, type)
       else discard_ancillary_chunk(length, type)
       end
+    end
+
+    def validate_order!(type)
+      raise ChunkyPNG::ExpectationFailed, "#{type} must precede IDAT" if @first_idat
+      raise ChunkyPNG::ExpectationFailed, "Duplicate #{type} chunk" if @seen[type]
+      if type == 'tRNS' && @indexed && !@seen['PLTE']
+        raise ChunkyPNG::ExpectationFailed, 'tRNS must follow PLTE for indexed PNGs'
+      end
+
+      @seen[type] = true
     end
 
     def read_ihdr
