@@ -974,6 +974,16 @@ RSpec.describe 'PNG preview decoding' do
       when :creation_failure
         expect(Tempfile).to receive(:new).once.and_raise(Errno::EACCES)
       when :first_write_failure, :migration_failure, :append_failure, :batch_failure, :flush_failure
+        if storage == :append_failure
+          expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+            build.call(*args).tap do |scanline|
+              allow(scanline).to receive(:unfilter).with(anything, anything, a_value >= 4).and_call_original
+              (1..3).each do |row|
+                expect(scanline).to receive(:unfilter).with(anything, anything, row).once.ordered.and_call_original
+              end
+            end
+          end
+        end
         failing_write = { append_failure: 3, flush_failure: 2 }.fetch(storage, 1)
         files = storage == :flush_failure ? 4 : 1
         failed = false
