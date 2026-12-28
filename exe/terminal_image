@@ -6,16 +6,21 @@ require 'uri'
 require 'terminal_image'
 
 def escape_terminal_text(message)
-  message = case message.encoding
-            when Encoding::UTF_8
-              message
-            when Encoding::BINARY
-              message.dup.force_encoding(Encoding::UTF_8)
-            else
-              message.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
-            end
-  message.scrub { |bytes| bytes.bytes.map { |byte| format('\\x%02X', byte) }.join }
-         .gsub(/\p{Cc}/) { |character| format('\\x%02X', character.ord) }
+  terminal_utf8(message)
+    .scrub { |bytes| bytes.bytes.map { |byte| format('\\x%02X', byte) }.join }
+    .gsub(/\p{Cc}/) { |character| format('\\x%02X', character.ord) }
+    .gsub(/\p{Bidi_Control}/) { |character| format('\\u%04X', character.ord) }
+end
+
+def terminal_utf8(message)
+  case message.encoding
+  when Encoding::UTF_8
+    message
+  when Encoding::BINARY
+    message.dup.force_encoding(Encoding::UTF_8)
+  else
+    message.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+  end
 end
 
 def remote_source?(source)

@@ -38,10 +38,21 @@ RSpec.describe TerminalImage::PngConverter do
   let(:executable) { described_class.send(:with_verified_converter) { |_command, path| path } }
 
   describe 'conversion input' do
+    [nil, [1, nil], [0, 8], [5, -1]].each do |dimensions|
+      it "rejects dimensions #{dimensions.inspect} before conversion" do
+        file = StringIO.new
+        allow(FastImage).to receive(:size).with(file).and_return(dimensions)
+
+        expect { described_class.prepare(file, type: :jpeg, bounds: [80, nil]) }
+          .to raise_error(an_instance_of(TerminalImage::UnsupportedFormat), 'Could not determine image dimensions')
+      end
+    end
+
     it 'checks the full GIF canvas from byte zero before converting a small preview' do
       file = StringIO.new('GIF89a'.b + [10_000, 5001].pack('v2') + ("\0" * 3))
       file.pos = 4
       expect(FastImage).to receive(:size).with(have_attributes(pos: 0)).and_call_original
+      expect(TerminalImage::PreviewSize).not_to receive(:fit)
       expect(described_class).not_to receive(:convert)
 
       expect { TerminalImage.encode(file, sixel: false, size: [1, 1]) }
@@ -296,6 +307,20 @@ RSpec.describe TerminalImage::PngConverter do
       end.to raise_error('decode failed')
       expect(output).to be_closed
       expect(File).not_to exist(output.path)
+    end
+
+    it 'renders a GIF with a non-ASCII temporary directory' do
+      directory = File.join(@converter_directory, 'café')
+      Dir.mkdir(directory)
+      allow(Dir).to receive(:tmpdir).and_return(directory)
+      conversion = "STDOUT.binmode.write(File.binread(#{png_path.inspect}))"
+      write_policy_converter('magick', probe: <<~RUBY, conversion: conversion)
+        puts 'Path: ' + File.join(ENV.fetch('XDG_CONFIG_HOME'), 'ImageMagick', 'policy.xml')
+        puts 'Policy: Delegate rights: None pattern: *'
+        puts 'Policy: Path rights: None pattern: @*'
+      RUBY
+
+      expect(TerminalImage.encode(StringIO.new(gif_bytes), sixel: false)).to match(/\e\[38;2;.*▀/)
     end
 
     it 'rejects an oversized policy even if the rules fit in the allowed prefix' do
