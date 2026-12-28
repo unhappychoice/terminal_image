@@ -28,6 +28,7 @@ module TerminalImage
 
     def self.encode(file)
       output = +''
+      Base64Payload.check_file_size(file)
       each_frame(file) { |frame| Base64Payload.append(output, frame) }
       output
     end
