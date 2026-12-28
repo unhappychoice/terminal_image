@@ -1,18 +1,37 @@
 # frozen_string_literal: true
 
 require 'base64'
+require 'stringio'
 
 module TerminalImage
   module Base64Payload
     MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 
     def self.append(output, chunk)
-      if output.bytesize + chunk.bytesize > MAX_OUTPUT_BYTES
-        raise ImageTooLarge, "Inline image output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
-      end
-
+      check_size(output.bytesize + chunk.bytesize)
       output << chunk
     end
+
+    def self.check_file_size(file)
+      return check_raw_size(file.size) if file.is_a?(StringIO)
+
+      stat = file.stat if file.respond_to?(:stat)
+      check_raw_size(stat.size) if stat&.file?
+    rescue IOError, SystemCallError
+      # Incremental checks still enforce the limit when stat is unavailable.
+      nil
+    end
+
+    def self.check_raw_size(bytes)
+      check_size(((bytes + 2) / 3) * 4)
+    end
+
+    def self.check_size(bytes)
+      return if bytes <= MAX_OUTPUT_BYTES
+
+      raise ImageTooLarge, "Inline image output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
+    end
+    private_class_method :check_size
 
     # The read limit must be a multiple of three.
     def self.each_chunk(file, read_limit, check_eof: false)
