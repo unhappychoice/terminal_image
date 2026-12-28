@@ -113,11 +113,18 @@ module TerminalImage
         raise e.class, 'Invalid HTTP redirect target', cause: nil
       end
 
+      def required_hostname(uri)
+        hostname = uri.hostname
+        raise ArgumentError, 'Missing HTTP hostname' if hostname.to_s.empty?
+
+        hostname
+      end
+
       def redirect_connection(uri, visited)
         raise ArgumentError, 'Expected an HTTP or HTTPS URL without userinfo' unless
-          uri.is_a?(URI::HTTP) && uri.hostname && !uri.userinfo
+          uri.is_a?(URI::HTTP) && !uri.userinfo
 
-        host = uri.hostname.downcase
+        host = required_hostname(uri).downcase
         port = uri.port
         raise ArgumentError, 'Invalid HTTP port' unless TCP_PORTS.cover?(port)
         raise ArgumentError, 'HTTP redirect loop' unless visited.add?([uri.scheme, host, port, uri.request_uri])
@@ -131,7 +138,7 @@ module TerminalImage
         raise ArgumentError, 'Invalid HTTP proxy port' unless TCP_PORTS.cover?(proxy.port)
 
         user, password = [proxy.user, proxy.password].map { |value| URI.decode_uri_component(value) unless value.nil? }
-        [proxy.hostname, proxy.port, user, password]
+        [required_hostname(proxy), proxy.port, user, password]
       rescue URI::Error
         raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
       end
@@ -177,7 +184,7 @@ module TerminalImage
             uri = redirect_uri(uri, redirect, visited.size)
             target_connection = redirect_connection(uri, visited)
             # Leaving the response block early skips Net::HTTP's automatic body read.
-            return [uri, target_connection] unless target_connection == connection
+            return [uri, target_connection] if target_connection != connection || redirect.connection_close?
           end
           return if response.is_a?(Net::HTTPSuccess)
 

@@ -315,7 +315,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.terminal_width).to eq(42)
     end
 
-    [nil, '', 'invalid', '0', '-1'].each do |columns|
+    [nil, '', 'invalid', '0', '-1', '12px', '1.5', '1e2'].each do |columns|
       it "falls back to 80 columns without a console when COLUMNS is #{columns.inspect}" do
         allow(IO).to receive(:console).and_return(nil)
         allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return(columns)
