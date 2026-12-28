@@ -103,6 +103,26 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  it 'rejects an empty hostname before connecting to a local listener' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      url = "http://:#{server.addr[1]}/sample.png?signature=private"
+      expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 2) }
+        .to raise_error(ArgumentError, 'Missing HTTP hostname')
+      expect(server.wait_readable(0)).to be_nil
+    end
+  end
+
+  it 'rejects a redirect with an empty hostname before connecting to a local listener' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      target = "http://:#{server.addr[1]}/sample.png?signature=private"
+      with_responses("HTTP/1.1 302 Found\r\nLocation: #{target}\r\nContent-Length: 0\r\n\r\n") do |url|
+        expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 2) }
+          .to raise_error(ArgumentError, 'Missing HTTP hostname')
+      end
+      expect(server.wait_readable(0)).to be_nil
+    end
+  end
+
   it 'rejects an initial URL before connecting to the truncated port' do
     with_wrapped_port do |port|
       url = "http://127.0.0.1:#{port}/sample.png?signature=private"
