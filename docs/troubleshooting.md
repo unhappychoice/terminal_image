@@ -43,8 +43,9 @@ for the default and accepted values.
 
 ## Why does a small image hit the 10 MiB download limit?
 
-In the current source, the CLI and both Ruby URL methods check two limits
-before rendering. The error message tells you which limit was exceeded.
+In the current source, the CLI and both Ruby URL methods check two cumulative
+limits before rendering. The Ruby methods raise `TerminalImage::ImageTooLarge`
+with a message that identifies the limit.
 
 - `Image download exceeds the 10485760-byte limit` means the image and any
   redirect bodies read along the way share a 10 MiB budget. Try the final
@@ -54,3 +55,12 @@ before rendering. The error message tells you which limit was exceeded.
   lines (including extensions) and trailer lines in one response exceeded
   10 MiB. This limit is independent of the image size. Try a trusted URL
   that serves the image without chunked transfer encoding.
+
+## Why does a chunked download fail with `response line too long`?
+
+The HTTP parser (`net-http` 0.11.1) limits each chunk-size line (including
+extensions) and each trailer line to 1 MiB. A single 2 MiB trailer can cause
+`show_url` or `encode_url` to raise `Net::HTTPBadResponse` even when neither
+10 MiB limit has been reached. Ask the server operator to shorten
+the chunk extensions or trailers, or use a trusted URL that serves the
+image without chunked transfer encoding.
