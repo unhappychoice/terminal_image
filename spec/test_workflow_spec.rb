@@ -7,14 +7,16 @@ RSpec.describe 'GitHub Actions test workflow' do
   subject(:workflow) { YAML.safe_load_file(File.expand_path('../.github/workflows/test.yaml', __dir__), aliases: true) }
 
   let(:jobs) { workflow.fetch('jobs') }
+  let(:lint_job) { jobs.fetch('lint') }
   let(:test_job) { jobs.fetch('test') }
+  let(:libsixel_build) do
+    test_job.fetch('steps').find { |step| step['name'] == 'Build img2sixel from the maintained upstream release' }
+  end
   let(:ruby_matrix) { test_job.fetch('strategy').fetch('matrix').fetch('ruby') }
   let(:coverage_job) { jobs.fetch('coverage') }
   let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
 
   it 'runs the same Ruby lint task as local development' do
-    lint_job = jobs.fetch('lint')
-
     expect(lint_job['if']).to be_nil
     expect(lint_job.fetch('steps')).to include(a_hash_including('run' => 'bundle exec rake lint'))
   end
@@ -59,14 +61,29 @@ RSpec.describe 'GitHub Actions test workflow' do
     end
   end
 
-  it 'checks all workflows with a verified actionlint binary' do
-    steps = jobs.fetch('lint').fetch('steps')
-    check = steps.find { |step| step['name'] == 'Run actionlint' }
+  it 'restores the actionlint archive before running actionlint' do
+    steps = lint_job.fetch('steps')
+    cache = steps.find { |step| step['name'] == 'Cache actionlint archive' }
 
+    expect(cache.fetch('uses')).to start_with('actions/cache@')
+    expect(cache.fetch('with')).to include(
+      'path' => '${{ runner.temp }}/actionlint_${{ env.ACTIONLINT_VERSION }}_linux_amd64.tar.gz',
+      'key' => 'actionlint-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}'
+    )
+    expect(steps.index(cache)).to be < steps.index { |step| step['name'] == 'Run actionlint' }
+  end
+
+  it 'downloads actionlint only on cache misses and verifies it on every run' do
+    check = lint_job.fetch('steps').find { |step| step['name'] == 'Run actionlint' }
+    script = check.fetch('run')
+
+    expect(lint_job.fetch('env')).to include(
+      'ACTIONLINT_VERSION' => a_string_matching(/\A\d+\.\d+\.\d+\z/),
+      'ACTIONLINT_SHA256' => a_string_matching(/\A[0-9a-f]{64}\z/)
+    )
     expect(check).not_to have_key('if')
-    expect(check.fetch('env').fetch('ACTIONLINT_SHA256')).to match(/\A[0-9a-f]{64}\z/)
-    expect(check.fetch('run')).to include('sha256sum --check')
-    expect(check.fetch('run').lines.last.strip).to eq('"$RUNNER_TEMP/actionlint"')
+    expect(script).to match(%r{if \[\[ ! -f "\$RUNNER_TEMP/\$archive" \]\]; then\s+curl .*?^fi\n.*sha256sum --check}m)
+    expect(script.lines.last.strip).to eq('"$RUNNER_TEMP/actionlint"')
   end
 
   it 'uses the locked Bundler version and caches gems for lint and test jobs' do
@@ -101,22 +118,56 @@ RSpec.describe 'GitHub Actions test workflow' do
     expect(test_job.fetch('services', {})).not_to have_key('redis')
   end
 
-  it 'installs the verified ImageMagick 7 release before running conversion specs' do
+  it 'shares the ImageMagick archive across Ruby versions before installation' do
     steps = test_job.fetch('steps')
+    cache = steps.find { |step| step['name'] == 'Cache ImageMagick archive' }
     install = steps.find { |step| step['name'] == 'Install ImageMagick 7' }
 
-    expect(install.fetch('env')).to include(
+    expect(cache.fetch('uses')).to start_with('actions/cache@')
+    expect(cache.fetch('with')).to include(
+      'path' => '${{ runner.temp }}/ImageMagick-${{ env.IMAGEMAGICK_VERSION }}-portable-Q16-linux-x64.tar.xz',
+      'key' => 'imagemagick-${{ runner.arch }}-${{ env.IMAGEMAGICK_SHA256 }}'
+    )
+    expect(steps.index(cache)).to be < steps.index(install)
+    expect(install.fetch('working-directory')).to eq('${{ runner.temp }}')
+  end
+
+  it 'downloads ImageMagick 7 only on cache misses and verifies it before every test run' do
+    steps = test_job.fetch('steps')
+    install = steps.find { |step| step['name'] == 'Install ImageMagick 7' }
+    script = install.fetch('run')
+
+    expect(test_job.fetch('env')).to include(
       'IMAGEMAGICK_VERSION' => a_string_matching(/\A7\.\d+\.\d+-\d+\z/),
       'IMAGEMAGICK_SHA256' => a_string_matching(/\A[0-9a-f]{64}\z/)
     )
-    expect(install.fetch('run')).to include('sha256sum --check', 'magick" -version', '>> "$GITHUB_PATH"')
+    expect(install).not_to have_key('if')
+    expect(script).to match(/if \[\[ ! -f "\$archive" \]\]; then\s+curl .*?^fi\n.*sha256sum --check/m)
+    expect(script).to include('magick" -version', '>> "$GITHUB_PATH"')
     expect(steps.index(install)).to be < steps.index { |step| step['run'] == 'bundle exec rspec' }
   end
 
   it 'retries transient libsixel download failures and verifies the archive' do
-    install = test_job.fetch('steps').find { |step| step.dig('env', 'LIBSIXEL_VERSION') }
+    expect(test_job.fetch('env').fetch('LIBSIXEL_SHA256')).to match(/\A[0-9a-f]{64}\z/)
+    expect(libsixel_build.fetch('run')).to include('curl --retry 2 --fail', 'sha256sum --check')
+  end
 
-    expect(install.fetch('run')).to include('curl --retry 2 --fail', 'sha256sum --check')
+  it 'builds libsixel only on cache misses and verifies img2sixel on every run' do
+    steps = test_job.fetch('steps')
+    cache = steps.find { |step| step['id'] == 'libsixel' }
+    verify = steps.find { |step| step['name'] == 'Verify img2sixel and add it to PATH' }
+
+    expect(cache.fetch('uses')).to start_with('actions/cache@')
+    expect(cache.fetch('with')).to include(
+      'path' => '${{ runner.temp }}/libsixel',
+      'key' => 'libsixel-ubuntu-24.04-${{ runner.arch }}-${{ env.LIBSIXEL_SHA256 }}'
+    )
+    expect(steps.index(cache)).to be < steps.index(libsixel_build)
+    expect(libsixel_build.fetch('if')).to eq("steps.libsixel.outputs.cache-hit != 'true'")
+    expect(steps.index(libsixel_build)).to be < steps.index(verify)
+    expect(verify).not_to have_key('if')
+    expect(verify.fetch('run')).to include('img2sixel" --version', 'img2sixel $LIBSIXEL_VERSION', '>> "$GITHUB_PATH"')
+    expect(steps.index(verify)).to be < steps.index { |step| step['run'] == 'bundle exec rspec' }
   end
 
   it 'builds the gem in the Ruby test matrix' do
@@ -138,7 +189,7 @@ RSpec.describe 'GitHub Actions test workflow' do
   end
 
   it 'covers each supported Ruby release line with a pinned patch version' do
-    %w[3.3 3.4 4.0].each do |release_line|
+    %w[3.3 3.4 4.0 4.1].each do |release_line|
       expect(ruby_matrix).to include(a_string_matching(/\A#{Regexp.escape(release_line)}\.\d+\z/))
     end
   end
