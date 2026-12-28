@@ -409,7 +409,7 @@ module TerminalImage
     end
 
     def sample_reconstructed_up(source, source_offset, row)
-      @buffer ||= "\x00".b * PngScanline::Storage.full_buffer_bytes(@line_size)
+      @buffer ||= "\x00".b * PngScanline::Storage.full_buffer_bytes(@line_size, @pixel_size)
       restore_previous_row(row) if @previous_source
       @previous_source = nil
       sample_up(source, source_offset, @buffer, PngScanline::Storage.previous_offset(row, @line_size))
@@ -471,16 +471,17 @@ module TerminalImage
     private_constant :DEFERRED_FILTERS
 
     module Storage
-      def self.required_bytes(line_size, height, sample_columns:)
+      def self.required_bytes(line_size, height, pixel_size, sample_columns:)
         # The current row can arrive while the previous and deferred source rows are retained.
         source_bytes = [height, 3].min * line_size
         # A sampled Up row can coexist with both full rows after a different filter.
         sampled_up_bytes = sample_columns && height > 1 ? line_size : 0
-        source_bytes + full_buffer_bytes(line_size) + sampled_up_bytes
+        source_bytes + full_buffer_bytes(line_size, pixel_size) + sampled_up_bytes
       end
 
-      def self.full_buffer_bytes(line_size)
-        2 * line_size
+      def self.full_buffer_bytes(line_size, pixel_size)
+        # Only RGB8 uses three bytes per pixel and needs a trailing byte for ChunkyPNG.
+        (2 * line_size) + (pixel_size == 3 ? 1 : 0)
       end
 
       def self.current_offset(row, line_size)
@@ -564,7 +565,7 @@ module TerminalImage
     end
 
     def reconstruct(source, source_offset, row, filter)
-      @buffer ||= "\x00".b * Storage.full_buffer_bytes(@line_size)
+      @buffer ||= "\x00".b * Storage.full_buffer_bytes(@line_size, @pixel_size)
       restore_previous_row(row) if @previous_source && depends_on_previous?(filter)
       @previous_source = nil
       unfilter(source, source_offset, row)

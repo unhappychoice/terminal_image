@@ -96,7 +96,8 @@ module TerminalImage
     end
 
     def check_scanline_budget(line_size, height, sample_columns)
-      required_bytes = PngScanline::Storage.required_bytes(line_size, height, sample_columns:)
+      pixel_size = ChunkyPNG::Color.pixel_bytesize(header_chunk.color, header_chunk.depth)
+      required_bytes = PngScanline::Storage.required_bytes(line_size, height, pixel_size, sample_columns:)
       return if required_bytes <= SCANLINE_MEMORY_BUDGET
 
       raise ImageTooLarge, "PNG scanline exceeds the #{SCANLINE_MEMORY_BUDGET}-byte decoding budget"
