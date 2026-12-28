@@ -23,6 +23,13 @@ module TerminalImage
       (((2 * target) + 1) * source_size) / (2 * target_size)
     end
 
+    def self.final_pass_only?(source_height, height)
+      return false if height == source_height
+
+      # The final Adam7 pass contains every column of each odd source row.
+      height.times.all? { |y| source_index(y, source_height, height).odd? }
+    end
+
     def self.sparse_byte_positions(columns, depth, pixel_size, byte_count)
       if depth < 8
         return if full_packed_byte_coverage?(columns, depth, byte_count)
@@ -70,9 +77,10 @@ module TerminalImage
   private_constant :PngSampling
 
   class PngDownsampler
+    FINAL_ADAM7_PASS = 6
     ADAM7_MEMORY_BUDGET = 32 * 1024 * 1024
     ARRAY_SLOT_BYTES = 8
-    private_constant :ADAM7_MEMORY_BUDGET, :ARRAY_SLOT_BYTES
+    private_constant :FINAL_ADAM7_PASS, :ADAM7_MEMORY_BUDGET, :ARRAY_SLOT_BYTES
 
     def initialize(stream, width, height)
       @stream = stream
@@ -92,7 +100,7 @@ module TerminalImage
     def each_row(&emit)
       return enum_for(__method__) unless emit
 
-      return stream_rows(&emit) unless @interlaced
+      return stream_rows(&emit) if !@interlaced || PngSampling.final_pass_only?(@header.height, @height)
 
       image = decode
       image.height.times { |y| emit.call(image.row(y)) }
@@ -100,16 +108,24 @@ module TerminalImage
 
     private
 
+    def stream_row_sampler
+      return PngRowSampler.new(@header.height, @height) unless @interlaced
+
+      offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(FINAL_ADAM7_PASS)
+      PngPassRows.new(@header.height, @height, offsets.last(2))
+    end
+
     def pixel_decoder
       @pixel_decoder ||= PngPixelDecoder.build(@stream, @pixel_size)
     end
 
     def stream_rows(&emit)
-      rows = PngRowSampler.new(@header.height, @height)
       PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass|
+        next PngScanline.method(:validate_filter) if @interlaced && pass.index != FINAL_ADAM7_PASS
+
         line_size = pass.line_size
         columns = PngSampling.columns(@header.width, @width, @height)
-        sampler.decoder(rows, columns, line_size) do |_, buffer, offset|
+        sampler.decoder(stream_row_sampler, columns, line_size) do |_, buffer, offset|
           next emit.call(pixel_decoder.decode_sample(buffer, offset, columns)) if columns
 
           emit.call(pixel_decoder.decode_full_row(buffer, offset, line_size, @width))

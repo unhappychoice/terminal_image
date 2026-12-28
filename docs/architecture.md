@@ -111,9 +111,12 @@ without decoding the remaining rows. Kitty also checks the complete frames
 as it appends them to the output string, since protocol headers and delimiters
 count toward the same limit.
 
-For Adam7 PNGs, both backends assemble pixels from successive passes into
-an output-sized raster in memory. Kitty also holds the encoded PNG in a
-`StringIO` for framing.
+For resized Adam7 previews, ANSI streams rows in pairs when every sampled
+source row has an odd zero-based index. The final pass contains every column
+of those rows. A late decoding error can leave completed lines on stdout.
+For other Adam7 previews, ANSI assembles an output-sized raster in memory.
+Kitty always assembles this raster when resizing Adam7 PNGs and holds the
+encoded PNG in a `StringIO` for framing.
 
 ## Where to look for tests
 
