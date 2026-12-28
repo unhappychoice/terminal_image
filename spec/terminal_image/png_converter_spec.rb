@@ -309,6 +309,20 @@ RSpec.describe TerminalImage::PngConverter do
       expect(File).not_to exist(output.path)
     end
 
+    it 'renders a GIF with a non-ASCII temporary directory' do
+      directory = File.join(@converter_directory, 'café')
+      Dir.mkdir(directory)
+      allow(Dir).to receive(:tmpdir).and_return(directory)
+      conversion = "STDOUT.binmode.write(File.binread(#{png_path.inspect}))"
+      write_policy_converter('magick', probe: <<~RUBY, conversion: conversion)
+        puts 'Path: ' + File.join(ENV.fetch('XDG_CONFIG_HOME'), 'ImageMagick', 'policy.xml')
+        puts 'Policy: Delegate rights: None pattern: *'
+        puts 'Policy: Path rights: None pattern: @*'
+      RUBY
+
+      expect(TerminalImage.encode(StringIO.new(gif_bytes), sixel: false)).to match(/\e\[38;2;.*▀/)
+    end
+
     it 'rejects an oversized policy even if the rules fit in the allowed prefix' do
       marker = write_policy_converter('magick', probe: <<~RUBY, conversion: 'exit 1')
         puts 'Path: ' + File.join(ENV.fetch('XDG_CONFIG_HOME'), 'ImageMagick', 'policy.xml')

@@ -37,10 +37,15 @@ module TerminalImage
       end
 
       def terminal_width
-        [console_width, ENV.fetch('COLUMNS', nil).to_i].compact.find(&:positive?) || DEFAULT_WIDTH
+        [console_width, environment_width].compact.find(&:positive?) || DEFAULT_WIDTH
       end
 
       private
+
+      def environment_width
+        columns = ENV.fetch('COLUMNS', nil).to_s.b
+        columns.to_i if columns.match?(/\A\d+\z/)
+      end
 
       def console_width
         IO.console&.winsize&.last

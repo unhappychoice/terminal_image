@@ -21,6 +21,43 @@ RSpec.describe 'PNG preview decoding' do
     end)
   end
 
+  describe 'full-width RGB8 scanlines' do
+    let(:source) { ChunkyPNG::Image.new(2, 4, colors.first) }
+    let(:blob) { source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR, filtering: ChunkyPNG::FILTER_SUB) }
+    let(:stream) { TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob)) }
+    let(:decoder) { TerminalImage.const_get(:PngPixelDecoder).build(stream, 3) }
+    let(:scanline) { TerminalImage.const_get(:PngScanline).new(7, 3) }
+
+    it 'decodes alternating Sub rows directly from both offsets of the same buffer' do
+      data = (1..4).map { |n| [1, n, 2, 3, 4, 5, 6].pack('C*') }.join
+      storage = nil
+      4.times do |row|
+        scanline.decode(data, row * 7, row, true) do |buffer, offset|
+          storage ||= buffer
+          expect(decoder).to receive(:decode_row_pixels).with(equal(storage), (row % 2) * 7, 2).and_call_original
+          expect(decoder.decode_full_row(buffer, offset, 7, 2))
+            .to eq([ChunkyPNG::Color.rgb(row + 1, 2, 3), ChunkyPNG::Color.rgb(row + 5, 7, 9)])
+        end
+      end
+    end
+
+    it 'decodes an unfiltered final row ending at the source boundary' do
+      data = [0, 1, 2, 3, 4, 5, 6].pack('C*').freeze
+      scanline.decode(data, 0, 0, true, final: true) do |buffer, offset|
+        expect(decoder.decode_full_row(buffer, offset, 7, 2))
+          .to eq([ChunkyPNG::Color.rgb(1, 2, 3), ChunkyPNG::Color.rgb(4, 5, 6)])
+      end
+    end
+
+    it 'includes the trailing byte in the scanline budget before inflation' do
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', 5 * 7)
+      expect(Zlib::Inflate).not_to receive(:new)
+
+      expect { TerminalImage::PngPreviewDecoder.decode(stream, 2, 4) }
+        .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+    end
+  end
+
   describe 'indexed PNG palettes' do
     let(:source) { ChunkyPNG::Image.new(2, 1, colors.first) }
     let(:stream) { source.to_datastream(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 8) }
@@ -82,18 +119,49 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
-  it 'rejects unsupported PNG interlace metadata before decoding ANSI and Kitty previews' do
-    stream = image.to_datastream
-    stream.header_chunk.interlace = 2
-    blob = stream.to_blob
-    expect(TerminalImage::PngDownsampler).not_to receive(:new)
-    expect(ChunkyPNG::Image).not_to receive(:from_datastream)
-    expect(Zlib::Inflate).not_to receive(:new)
+  shared_examples 'an invalid PNG header' do |error, message|
+    before do
+      expect(TerminalImage::PngDownsampler).not_to receive(:new)
+      expect(ChunkyPNG::Image).not_to receive(:from_datastream)
+      expect(Zlib::Inflate).not_to receive(:new)
+    end
 
-    expect { encoder.encode(StringIO.new(blob), width: 1) }
-      .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
-    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2]) }
-      .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
+    it 'rejects the header before encoding ANSI or resizing for Kitty' do
+      expect { TerminalImage.encode(StringIO.new(blob), sixel: false) }.to raise_error(error, message)
+      expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2]) }.to raise_error(error, message)
+    end
+
+    it 'rejects the header before writing any ANSI rows' do
+      expect do
+        expect { TerminalImage.show(StringIO.new(blob), sixel: false) }.to raise_error(error, message)
+      end.not_to output.to_stdout
+    end
+  end
+
+  [8, 10, 14].each do |length|
+    context "with an IHDR of #{length} bytes" do
+      let(:blob) do
+        stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+        header = stream.header_chunk
+        allow(header).to receive(:content).and_return(header.content.ljust(length, "\0").byteslice(0, length))
+        stream.to_blob
+      end
+
+      include_examples 'an invalid PNG header', ChunkyPNG::ExpectationFailed,
+                       "Invalid IHDR length: expected 13 bytes, got #{length}"
+    end
+  end
+
+  { compression: 1, filtering: 1, interlace: 2 }.each do |field, value|
+    context "with PNG #{field} method #{value}" do
+      let(:blob) do
+        stream = image.to_datastream
+        stream.header_chunk.public_send("#{field}=", value)
+        stream.to_blob
+      end
+
+      include_examples 'an invalid PNG header', ChunkyPNG::NotSupported, "Invalid PNG #{field} method: #{value}"
+    end
   end
 
   it 'applies the Adam7 raster budget to fitted pixels and leaves streamed rows unrestricted' do
@@ -974,6 +1042,16 @@ RSpec.describe 'PNG preview decoding' do
       when :creation_failure
         expect(Tempfile).to receive(:new).once.and_raise(Errno::EACCES)
       when :first_write_failure, :migration_failure, :append_failure, :batch_failure, :flush_failure
+        if storage == :append_failure
+          expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+            build.call(*args).tap do |scanline|
+              allow(scanline).to receive(:unfilter).with(anything, anything, a_value >= 4).and_call_original
+              (1..3).each do |row|
+                expect(scanline).to receive(:unfilter).with(anything, anything, row).once.ordered.and_call_original
+              end
+            end
+          end
+        end
         failing_write = { append_failure: 3, flush_failure: 2 }.fetch(storage, 1)
         files = storage == :flush_failure ? 4 : 1
         failed = false

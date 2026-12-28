@@ -130,11 +130,15 @@ RSpec.describe 'bounded previews' do
   end
 
   {
-    'pixel dimensions' => [24, 80, 0, 0],
-    'rows' => [0, 80, 640, 384],
-    'columns' => [24, 0, 640, 384]
-  }.each do |missing, dimensions|
-    it "renders a bounded ANSI preview when the console reports zero #{missing}" do
+    'the console reports zero pixel dimensions' => [24, 80, 0, 0],
+    'only the pixel width is zero' => [24, 80, 0, 384],
+    'only the pixel height is zero' => [24, 80, 640, 0],
+    'the requested width rounds down to zero pixels' => [24, 80, 3, 384],
+    'the requested height rounds down to zero pixels' => [24, 80, 640, 5],
+    'the console reports zero rows' => [0, 80, 640, 384],
+    'the console reports zero columns' => [24, 0, 640, 384]
+  }.each do |scenario, dimensions|
+    it "renders a bounded ANSI preview when #{scenario}" do
       stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
       console = instance_double(IO)
       allow(IO).to receive(:console).and_return(console)
