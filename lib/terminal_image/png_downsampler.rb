@@ -480,7 +480,7 @@ module TerminalImage
       end
 
       def self.full_buffer_bytes(line_size, pixel_size)
-        # Only RGB8 uses three bytes per pixel and needs a fourth byte after the last triple.
+        # Only RGB8 uses three bytes per pixel and needs a trailing byte for ChunkyPNG.
         (2 * line_size) + (pixel_size == 3 ? 1 : 0)
       end
 

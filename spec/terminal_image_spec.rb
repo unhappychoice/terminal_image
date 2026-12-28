@@ -99,12 +99,32 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   shared_examples 'bounded inline output' do
     include_context 'with an image URL'
 
-    it 'stops reading as soon as the first payload exceeds the limit' do
-      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 4095)
-      input = StringIO.new(File.binread('images/sample.png'))
+    it 'rejects an 8 MiB regular file before processing any Base64 chunks' do
+      Tempfile.create do |file|
+        file.binmode
+        file.write(image)
+        file.truncate(8 * 1024 * 1024)
+        expect(TerminalImage::Base64Payload).not_to receive(:each_chunk)
 
-      expect { described_class.encode(input) }.to raise_error(TerminalImage::ImageTooLarge)
-      expect(input).not_to be_eof
+        expect { described_class.encode(file) }.to raise_error(TerminalImage::ImageTooLarge)
+      end
+    end
+
+    it 'stops at the first oversized chunk when the file size is unavailable' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 4095)
+      File.open('images/sample.png', 'rb') do |input|
+        allow(input).to receive(:stat).and_raise(Errno::EIO)
+        expect(TerminalImage::Base64Payload).to receive(:each_chunk).and_call_original
+
+        expect { described_class.encode(input) }.to raise_error(TerminalImage::ImageTooLarge)
+        expect(input).not_to be_eof
+      end
+    end
+
+    it 'streams the entire image even when the Base64 payload alone exceeds the limit' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', image.bytesize)
+
+      expect { described_class.show_url(url) }.to output("#{expected}\n").to_stdout
     end
 
     it 'returns the complete framed output at the byte limit' do
@@ -265,6 +285,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(URI::InvalidURIError, 'Invalid image URL') { |error| expect(error.cause).to be_nil }
     end
 
+    it 'rejects a missing hostname before connecting' do
+      expect(download_http).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'http:/sample.png?signature=private') }
+        .to raise_error(ArgumentError, 'Missing HTTP hostname')
+    end
+
     it 'rejects a malformed redirect target without exposing its signature' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/invalid path.png?signature=private-signature'
@@ -337,6 +364,18 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
         .to raise_error(ArgumentError, 'Invalid HTTP proxy URL') { |error| expect(error.cause).to be_nil }
+    end
+
+    ['http:proxy.example:3128', 'http://user:secret@:3128?token=private'].each do |proxy|
+      it "rejects a proxy with no hostname (#{proxy}) before connecting" do
+        allow(ENV).to receive(:[]).with('https_proxy').and_return(proxy)
+        allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+        allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+        expect(download_http).not_to receive(:start)
+
+        expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
+          .to raise_error(ArgumentError, 'Missing HTTP hostname')
+      end
     end
 
     it 'rejects unsupported proxy schemes before connecting' do

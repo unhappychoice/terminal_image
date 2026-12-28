@@ -31,6 +31,17 @@ RSpec.describe 'Kitty PNG resizing' do
     expect(ChunkyPNG::Image.from_blob(png)).to eq(image.resample_nearest_neighbor(*size))
   end
 
+  it 'checks the fitted PNG when the original file exceeds the output limit' do
+    expected = TerminalImage.encode(StringIO.new(blob), size:)
+    expect(blob.bytesize).to be > expected.bytesize
+    stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+
+    Tempfile.create(binmode: true) do |file|
+      file.write(blob)
+      expect(TerminalImage.encode(file, size:)).to eq(expected)
+    end
+  end
+
   it 'writes compressed data before the final row without collecting a canvas' do
     source = StringIO.new(blob)
     track_spool
