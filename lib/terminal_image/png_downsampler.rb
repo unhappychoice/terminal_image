@@ -5,6 +5,15 @@ require 'tempfile'
 
 module TerminalImage
   module PngSampling
+    def self.columns(source_width, width, height)
+      return unless width < source_width
+      return indices(source_width, width) if height > 1
+
+      Enumerator.new(width) do |columns|
+        width.times { |x| columns << source_index(x, source_width, width) }
+      end
+    end
+
     def self.indices(source_size, target_size)
       Array.new(target_size) { |target| source_index(target, source_size, target_size) }
     end
@@ -99,7 +108,7 @@ module TerminalImage
       rows = PngRowSampler.new(@header.height, @height)
       PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass|
         line_size = pass.line_size
-        columns = PngSampling.indices(@header.width, @width) if @width < @header.width
+        columns = PngSampling.columns(@header.width, @width, @height)
         sampler.decoder(rows, columns, line_size) do |_, buffer, offset|
           next emit.call(pixel_decoder.decode_sample(buffer, offset, columns)) if columns
 
@@ -391,22 +400,22 @@ module TerminalImage
     def decode_up(source, source_offset, row, final)
       return unless @up_replay || start_up_replay
 
-      return sample_up(source, source_offset, @sample_buffer, 0, final) unless @up_replay.empty?
-      return sample_up(source, source_offset, @previous_source, @previous_offset, final) if previous_unfiltered?
+      first = @up_replay.empty?
+      return fallback_to_full(row) unless final || @up_replay.retain(source, source_offset)
+      return sample_up(source, source_offset, @sample_buffer, 0) unless first
+      return sample_up(source, source_offset, @previous_source, @previous_offset) if previous_unfiltered?
 
-      sample_reconstructed_up(source, source_offset, row, final)
+      sample_reconstructed_up(source, source_offset, row)
     end
 
-    def sample_reconstructed_up(source, source_offset, row, final)
-      @buffer ||= "\x00".b * PngScanline::Storage.full_buffer_bytes(@line_size)
+    def sample_reconstructed_up(source, source_offset, row)
+      @buffer ||= "\x00".b * PngScanline::Storage.full_buffer_bytes(@line_size, @pixel_size)
       restore_previous_row(row) if @previous_source
       @previous_source = nil
-      sample_up(source, source_offset, @buffer, PngScanline::Storage.previous_offset(row, @line_size), final)
+      sample_up(source, source_offset, @buffer, PngScanline::Storage.previous_offset(row, @line_size))
     end
 
-    def sample_up(source, source_offset, previous, offset, final)
-      return unless final || @up_replay.retain(source, source_offset)
-
+    def sample_up(source, source_offset, previous, offset)
       @sample_positions.each do |position|
         value = source.getbyte(source_offset + position) + previous.getbyte(offset + position)
         @sample_buffer.setbyte(position, value & 0xff)
@@ -425,6 +434,29 @@ module TerminalImage
       @up_replay = PngUpReplay.new(@line_size)
     end
 
+    def fallback_to_full(row)
+      replay_up_rows(row) unless @up_replay.empty?
+      dispose_up_replay
+    end
+
+    def dispose_up_replay
+      @up_replay&.clear
+      @up_replay = @sample_buffer = nil
+    end
+
+    def finish_up_run(row, needs_previous:)
+      return if !@up_replay || @up_replay.empty?
+
+      replay_up_rows(row) if needs_previous
+      @up_replay.clear
+    end
+
+    def replay_up_rows(row)
+      @up_replay.each_row(row) do |source, offset, y|
+        reconstruct(source, offset, y, ChunkyPNG::FILTER_UP)
+      end
+    end
+
     def sample_byte_positions
       PngSampling.sparse_byte_positions(@columns, @depth, @pixel_size, @line_size - 1)
     end
@@ -439,13 +471,17 @@ module TerminalImage
     private_constant :DEFERRED_FILTERS
 
     module Storage
-      def self.reconstruction_bytes(line_size, height, sample_columns:)
+      def self.required_bytes(line_size, height, pixel_size, sample_columns:)
+        # The current row can arrive while the previous and deferred source rows are retained.
+        source_bytes = [height, 3].min * line_size
         # A sampled Up row can coexist with both full rows after a different filter.
-        full_buffer_bytes(line_size) + (sample_columns && height > 1 ? line_size : 0)
+        sampled_up_bytes = sample_columns && height > 1 ? line_size : 0
+        source_bytes + full_buffer_bytes(line_size, pixel_size) + sampled_up_bytes
       end
 
-      def self.full_buffer_bytes(line_size)
-        2 * line_size
+      def self.full_buffer_bytes(line_size, pixel_size)
+        # Only RGB8 uses three bytes per pixel and needs a trailing byte for ChunkyPNG.
+        (2 * line_size) + (pixel_size == 3 ? 1 : 0)
       end
 
       def self.current_offset(row, line_size)
@@ -484,8 +520,7 @@ module TerminalImage
     end
 
     def close
-      @up_replay&.clear
-      nil
+      dispose_up_replay
     end
 
     private
@@ -513,7 +548,7 @@ module TerminalImage
     end
 
     def decode_full(source, source_offset, row, filter, sampled)
-      finish_up_run(row, filter)
+      finish_up_run(row, needs_previous: depends_on_previous?(filter))
       if filter.zero? || (filter == ChunkyPNG::FILTER_SUB && !sampled)
         @previous_source = source
         @previous_offset = source_offset
@@ -529,26 +564,8 @@ module TerminalImage
       @previous_source && @previous_source.getbyte(@previous_offset) != ChunkyPNG::FILTER_SUB
     end
 
-    def finish_up_run(row, filter)
-      return unless @up_replay
-
-      fallback = filter == ChunkyPNG::FILTER_UP
-      empty = @up_replay.empty?
-      return if empty && !fallback
-
-      replay_up_rows(row) if !empty && depends_on_previous?(filter)
-      @up_replay.clear
-      @up_replay = @sample_buffer = nil if fallback
-    end
-
-    def replay_up_rows(row)
-      @up_replay.each_row(row) do |source, offset, y|
-        reconstruct(source, offset, y, ChunkyPNG::FILTER_UP)
-      end
-    end
-
     def reconstruct(source, source_offset, row, filter)
-      @buffer ||= "\x00".b * Storage.full_buffer_bytes(@line_size)
+      @buffer ||= "\x00".b * Storage.full_buffer_bytes(@line_size, @pixel_size)
       restore_previous_row(row) if @previous_source && depends_on_previous?(filter)
       @previous_source = nil
       unfilter(source, source_offset, row)

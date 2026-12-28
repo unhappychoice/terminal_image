@@ -9,7 +9,6 @@ module TerminalImage
     BLOCK_SIZE = 16_384
     TRANSPARENCY_KEY_LENGTHS = { ChunkyPNG::COLOR_GRAYSCALE => 2, ChunkyPNG::COLOR_TRUECOLOR => 6 }.freeze
     METADATA_MAX_LENGTHS = { 'IHDR' => 13, 'PLTE' => 768, 'tRNS' => 256, 'IEND' => 0 }.freeze
-    METADATA_CHUNK_TYPES = METADATA_MAX_LENGTHS.keys.freeze
 
     def initialize(io)
       @io = io
@@ -17,6 +16,8 @@ module TerminalImage
 
     def each_metadata_chunk(&)
       header = read_ihdr
+      @indexed = header.color == ChunkyPNG::COLOR_INDEXED
+      @seen = {}
       yield header
       each_remaining_chunk(TRANSPARENCY_KEY_LENGTHS[header.color], &)
       raise Zlib::BufError, 'Missing PNG image data' unless @has_image_data
@@ -35,14 +36,12 @@ module TerminalImage
 
     private
 
-    def each_remaining_chunk(key_length, &)
+    def each_remaining_chunk(expected, &)
       loop do
-        length, type = read_header
-        if type == 'tRNS' && key_length && length != key_length
-          raise ChunkyPNG::ExpectationFailed, "Invalid PNG tRNS length: expected #{key_length}, got #{length}"
-        end
+        size, type = read_header
+        raise ChunkyPNG::ExpectationFailed, 'Invalid PNG tRNS length' if type == 'tRNS' && expected && size != expected
 
-        process_chunk(length, type, &)
+        process_chunk(size, type, &)
         break if type == 'IEND'
       end
     end
@@ -52,14 +51,32 @@ module TerminalImage
       when 'IHDR' then raise ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk'
       when 'IDAT' then skip_idat(length)
       when *TEXT_CHUNK_TYPES then skip_chunk(length)
-      when *METADATA_CHUNK_TYPES then yield read_chunk(length, type)
+      when 'PLTE', 'tRNS'
+        validate_order!(type)
+        yield read_chunk(length, type)
+      when 'IEND' then yield read_chunk(length, type)
       else discard_ancillary_chunk(length, type)
       end
+    end
+
+    def validate_order!(type)
+      raise ChunkyPNG::ExpectationFailed, "#{type} must precede IDAT" if @first_idat
+      raise ChunkyPNG::ExpectationFailed, "Duplicate #{type} chunk" if @seen[type]
+      if type == 'tRNS' && @indexed && !@seen['PLTE']
+        raise ChunkyPNG::ExpectationFailed, 'tRNS must follow PLTE for indexed PNGs'
+      end
+
+      @seen[type] = true
     end
 
     def read_ihdr
       length, type = read_header
       raise ChunkyPNG::ExpectationFailed, 'IHDR must be the first PNG chunk' unless type == 'IHDR'
+
+      expected = METADATA_MAX_LENGTHS.fetch(type)
+      unless length == expected
+        raise ChunkyPNG::ExpectationFailed, "Invalid IHDR length: expected #{expected} bytes, got #{length}"
+      end
 
       read_chunk(length, type)
     end

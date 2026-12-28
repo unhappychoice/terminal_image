@@ -21,6 +21,49 @@ RSpec.describe 'PNG preview decoding' do
     end)
   end
 
+  describe 'full-width RGB8 scanlines' do
+    let(:source) { ChunkyPNG::Image.new(2, 4, colors.first) }
+    let(:blob) { source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR, filtering: ChunkyPNG::FILTER_SUB) }
+    let(:stream) { TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob)) }
+    let(:decoder) { TerminalImage.const_get(:PngPixelDecoder).build(stream, 3) }
+    let(:scanline) { TerminalImage.const_get(:PngScanline).new(7, 3) }
+
+    it 'decodes alternating Sub rows directly from both offsets of the same buffer' do
+      data = (1..4).map { |n| [1, n, 2, 3, 4, 5, 6].pack('C*') }.join
+      storage = nil
+      4.times do |row|
+        scanline.decode(data, row * 7, row, true) do |buffer, offset|
+          storage ||= buffer
+          expect(decoder).to receive(:decode_row_pixels).with(equal(storage), (row % 2) * 7, 2).and_call_original
+          expect(decoder.decode_full_row(buffer, offset, 7, 2))
+            .to eq([ChunkyPNG::Color.rgb(row + 1, 2, 3), ChunkyPNG::Color.rgb(row + 5, 7, 9)])
+        end
+      end
+    end
+
+    it 'decodes an unfiltered final row ending at the source boundary' do
+      data = [0, 1, 2, 3, 4, 5, 6].pack('C*').freeze
+      scanline.decode(data, 0, 0, true, final: true) do |buffer, offset|
+        expect(decoder.decode_full_row(buffer, offset, 7, 2))
+          .to eq([ChunkyPNG::Color.rgb(1, 2, 3), ChunkyPNG::Color.rgb(4, 5, 6)])
+      end
+    end
+
+    it 'decodes all rows at the exact budget including the trailing byte' do
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', (5 * 7) + 1)
+
+      expect(TerminalImage::PngPreviewDecoder.decode(stream, 2, 4).pixels).to eq(source.pixels)
+    end
+
+    it 'includes the trailing byte in the scanline budget before inflation' do
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', 5 * 7)
+      expect(Zlib::Inflate).not_to receive(:new)
+
+      expect { TerminalImage::PngPreviewDecoder.decode(stream, 2, 4) }
+        .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+    end
+  end
+
   describe 'indexed PNG palettes' do
     let(:source) { ChunkyPNG::Image.new(2, 1, colors.first) }
     let(:stream) { source.to_datastream(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 8) }
@@ -55,8 +98,8 @@ RSpec.describe 'PNG preview decoding' do
       source[1, 0] = ChunkyPNG::Color::TRANSPARENT
       blob = stream.to_blob
       expect(encoder.encode(StringIO.new(blob), width: 1)).to eq("\e[49m \e[0m")
-      resized, = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1])
-      expect(ChunkyPNG::Image.from_io(resized)[0, 0]).to eq(ChunkyPNG::Color::TRANSPARENT)
+      resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [1, 1]) { |png| ChunkyPNG::Image.from_io(png) }
+      expect(resized[0, 0]).to eq(ChunkyPNG::Color::TRANSPARENT)
     end
   end
 
@@ -82,18 +125,49 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
-  it 'rejects unsupported PNG interlace metadata before decoding ANSI and Kitty previews' do
-    stream = image.to_datastream
-    stream.header_chunk.interlace = 2
-    blob = stream.to_blob
-    expect(TerminalImage::PngDownsampler).not_to receive(:new)
-    expect(ChunkyPNG::Image).not_to receive(:from_datastream)
-    expect(Zlib::Inflate).not_to receive(:new)
+  shared_examples 'an invalid PNG header' do |error, message|
+    before do
+      expect(TerminalImage::PngDownsampler).not_to receive(:new)
+      expect(ChunkyPNG::Image).not_to receive(:from_datastream)
+      expect(Zlib::Inflate).not_to receive(:new)
+    end
 
-    expect { encoder.encode(StringIO.new(blob), width: 1) }
-      .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
-    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2]) }
-      .to raise_error(ChunkyPNG::NotSupported, 'Invalid PNG interlace method: 2')
+    it 'rejects the header before encoding ANSI or resizing for Kitty' do
+      expect { TerminalImage.encode(StringIO.new(blob), sixel: false) }.to raise_error(error, message)
+      expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2, 2]) }.to raise_error(error, message)
+    end
+
+    it 'rejects the header before writing any ANSI rows' do
+      expect do
+        expect { TerminalImage.show(StringIO.new(blob), sixel: false) }.to raise_error(error, message)
+      end.not_to output.to_stdout
+    end
+  end
+
+  [8, 10, 14].each do |length|
+    context "with an IHDR of #{length} bytes" do
+      let(:blob) do
+        stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+        header = stream.header_chunk
+        allow(header).to receive(:content).and_return(header.content.ljust(length, "\0").byteslice(0, length))
+        stream.to_blob
+      end
+
+      include_examples 'an invalid PNG header', ChunkyPNG::ExpectationFailed,
+                       "Invalid IHDR length: expected 13 bytes, got #{length}"
+    end
+  end
+
+  { compression: 1, filtering: 1, interlace: 2 }.each do |field, value|
+    context "with PNG #{field} method #{value}" do
+      let(:blob) do
+        stream = image.to_datastream
+        stream.header_chunk.public_send("#{field}=", value)
+        stream.to_blob
+      end
+
+      include_examples 'an invalid PNG header', ChunkyPNG::NotSupported, "Invalid PNG #{field} method: #{value}"
+    end
   end
 
   it 'applies the Adam7 raster budget to fitted pixels and leaves streamed rows unrestricted' do
@@ -147,7 +221,7 @@ RSpec.describe 'PNG preview decoding' do
       expect_kitty_resize(blob, image)
 
       source = StringIO.new(blob)
-      expect(TerminalImage::KittyEncoder.prepare(source, [16, 12])).to eq([source])
+      expect { |block| TerminalImage::KittyEncoder.prepare(source, [16, 12], &block) }.to yield_with_args(source)
     end
   end
 
@@ -250,21 +324,33 @@ RSpec.describe 'PNG preview decoding' do
 
         expect(encoder.encode(StringIO.new(blob), width: 3))
           .to eq(encoder.encode(StringIO.new(expected.to_blob), width: 3))
-        resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [3, 1]).first
-        expect(ChunkyPNG::Image.from_io(resized).pixels).to eq(expected.pixels)
+        resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [3, 1]) { |png| ChunkyPNG::Image.from_io(png) }
+        expect(resized.pixels).to eq(expected.pixels)
       end
     end
   end
 
-  [[1, 1, 3], [2, 2, 4], [2, 1, 5]].each do |height, target_width, budget_rows|
-    it "accepts a 2 × #{height} PNG at the scanline budget for width #{target_width}" do
-      source = ChunkyPNG::Image.new(2, height, colors.first)
-      blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
-      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
-      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget_rows * 9)
+  [[1, 2, 3], [1, 1, 3], [2, 2, 4], [2, 1, 5], [4, 2, 5], [4, 1, 6]].each do |height, target_width, budget_rows|
+    context "when decoding a 2 × #{height} PNG at width #{target_width}" do
+      let(:source) { ChunkyPNG::Image.new(2, height, colors.first) }
+      let(:blob) { source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP) }
+      let(:stream) { TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob)) }
+      let(:budget) { budget_rows * 9 }
 
-      expect(TerminalImage::PngPreviewDecoder.decode(stream, target_width, height).pixels)
-        .to eq(Array.new(target_width * height, colors.first))
+      it 'accepts the exact scanline budget' do
+        stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget)
+
+        expect(TerminalImage::PngPreviewDecoder.decode(stream, target_width, height).pixels)
+          .to eq(Array.new(target_width * height, colors.first))
+      end
+
+      it 'rejects a scanline one byte over budget before inflation' do
+        stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget - 1)
+        expect(Zlib::Inflate).not_to receive(:new)
+
+        expect { TerminalImage::PngPreviewDecoder.decode(stream, target_width, height) }
+          .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+      end
     end
   end
 
@@ -335,10 +421,10 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   def expect_kitty_resize(blob, reference)
-    resized, = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [4, 4])
+    resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [4, 4]) { |png| ChunkyPNG::Image.from_io(png) }
     expected = reference.resample_nearest_neighbor(4, 3)
 
-    expect(ChunkyPNG::Image.from_io(resized)).to eq(expected)
+    expect(resized).to eq(expected)
   end
 
   {
@@ -619,6 +705,31 @@ RSpec.describe 'PNG preview decoding' do
     expect { |block| scanline.decode(row, 0, 0, true, final: true, &block) }.to yield_with_args(equal(row), 0)
     expect(scanline.instance_variable_get(:@buffer)).to be_nil
     expect(scanline.instance_variable_get(:@sample_buffer)).to be_nil
+  end
+
+  it 'keeps column storage bounded for a ten-million-pixel single-row preview' do
+    columns = TerminalImage.const_get(:PngSampling).columns(40_000_000, 10_000_000, 1)
+
+    expect(ObjectSpace.memsize_of(columns)).to be < 1024
+    expect(columns.size).to eq(10_000_000)
+    expect(columns.first(3)).to eq([2, 6, 10])
+  end
+
+  {
+    packed: { color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2 },
+    rgba: { color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA }
+  }.each do |format, options|
+    it "matches single-row ANSI and Kitty previews for #{format} PNGs without caching columns" do
+      source = ChunkyPNG::Image.new(15, 3, image.pixels.first(45))
+      blob = source.to_blob(**options, filtering: ChunkyPNG::FILTER_UP)
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(5, 1)
+      expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
+
+      expect(encoder.encode(StringIO.new(blob), width: 5))
+        .to eq(encoder.encode(StringIO.new(expected.to_blob), width: 5))
+      resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [5, 1]) { |png| ChunkyPNG::Image.from_io(png) }
+      expect(resized).to eq(expected)
+    end
   end
 
   it 'samples a single wide Up row without creating a replay tempfile' do
@@ -937,6 +1048,16 @@ RSpec.describe 'PNG preview decoding' do
       when :creation_failure
         expect(Tempfile).to receive(:new).once.and_raise(Errno::EACCES)
       when :first_write_failure, :migration_failure, :append_failure, :batch_failure, :flush_failure
+        if storage == :append_failure
+          expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+            build.call(*args).tap do |scanline|
+              allow(scanline).to receive(:unfilter).with(anything, anything, a_value >= 4).and_call_original
+              (1..3).each do |row|
+                expect(scanline).to receive(:unfilter).with(anything, anything, row).once.ordered.and_call_original
+              end
+            end
+          end
+        end
         failing_write = { append_failure: 3, flush_failure: 2 }.fetch(storage, 1)
         files = storage == :flush_failure ? 4 : 1
         failed = false
@@ -1036,8 +1157,8 @@ RSpec.describe 'PNG preview decoding' do
     it "preserves matching and nonmatching 8-bit #{format} pixels in ANSI and resized Kitty previews" do
       png = keyed_png(mode, Array.new(key.size, 0), Array.new(key.size, 255), depth: 8)
       expect(encoder.encode(png, width: 2)).to eq("\e[49m \e[38;2;255;255;255m▀\e[0m")
-      resized, = TerminalImage::KittyEncoder.prepare(png, [2, 1])
-      expect(ChunkyPNG::Image.from_io(resized).pixels).to eq([ChunkyPNG::Color::TRANSPARENT, ChunkyPNG::Color::WHITE])
+      resized = TerminalImage::KittyEncoder.prepare(png, [2, 1]) { |file| ChunkyPNG::Image.from_io(file) }
+      expect(resized.pixels).to eq([ChunkyPNG::Color::TRANSPARENT, ChunkyPNG::Color::WHITE])
     end
 
     it "decodes full and sampled 16-bit #{format} rows at a nonzero offset without slicing" do
@@ -1073,8 +1194,9 @@ RSpec.describe 'PNG preview decoding' do
     end
 
     it "preserves the full 16-bit #{format} transparency key when resizing for Kitty" do
-      resized, = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [2, 2])
-      image = ChunkyPNG::Image.from_io(resized)
+      image = TerminalImage::KittyEncoder.prepare(keyed_png(mode, key, opaque), [2, 2]) do |png|
+        ChunkyPNG::Image.from_io(png)
+      end
 
       expect([image.width, image.height]).to eq([2, 1])
       expect(image.pixels).to eq([ChunkyPNG::Color::TRANSPARENT, ChunkyPNG::Color.rgb(*rgb)])
