@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'base64'
+require 'stringio'
 
 module TerminalImage
   module Base64Payload
@@ -9,6 +10,16 @@ module TerminalImage
     def self.append(output, chunk)
       check_size(output.bytesize + chunk.bytesize)
       output << chunk
+    end
+
+    def self.check_file_size(file)
+      return check_raw_size(file.size) if file.is_a?(StringIO)
+
+      stat = file.stat if file.respond_to?(:stat)
+      check_raw_size(stat.size) if stat&.file?
+    rescue IOError, SystemCallError
+      # Incremental checks still enforce the limit when stat is unavailable.
+      nil
     end
 
     def self.check_raw_size(bytes)

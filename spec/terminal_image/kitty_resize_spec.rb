@@ -31,6 +31,17 @@ RSpec.describe 'Kitty PNG resizing' do
     expect(ChunkyPNG::Image.from_blob(png)).to eq(image.resample_nearest_neighbor(*size))
   end
 
+  it 'checks the fitted PNG when the original file exceeds the output limit' do
+    expected = TerminalImage.encode(StringIO.new(blob), size:)
+    expect(blob.bytesize).to be > expected.bytesize
+    stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+
+    Tempfile.create(binmode: true) do |file|
+      file.write(blob)
+      expect(TerminalImage.encode(file, size:)).to eq(expected)
+    end
+  end
+
   it 'writes compressed data before the final row without collecting a canvas' do
     source = StringIO.new(blob)
     track_spool
@@ -80,6 +91,19 @@ RSpec.describe 'Kitty PNG resizing' do
       expect(rows).to be_between(1, size.last - 1)
       expect_spool_released
     end
+  end
+
+  it 'rejects oversized previews during preparation through a delegating backend' do
+    backend = Module.new do
+      def self.prepare(...)
+        TerminalImage::KittyEncoder.prepare(...)
+      end
+    end
+    allow(TerminalImage).to receive(:select_native_backend).and_return(backend)
+    stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+    expect(backend).not_to receive(:encode)
+
+    expect { TerminalImage.encode(StringIO.new(blob), size:) }.to raise_error(TerminalImage::ImageTooLarge)
   end
 
   it 'releases the spool when encoding exceeds the output limit' do

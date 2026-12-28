@@ -10,7 +10,7 @@ module TerminalImage
     private_constant :READ_SIZE
 
     class << self
-      def prepare(file, bounds)
+      def prepare(file, bounds, **)
         yield file, PreviewSize.fit(*image_dimensions(file), *bounds)
       end
 
@@ -26,6 +26,7 @@ module TerminalImage
       def encode(file, dimensions = nil)
         frame = +''
         Base64Payload.append(frame, iterm2_header(file, dimensions))
+        Base64Payload.check_file_size(file)
         each_encoded_chunk(file) { |chunk| Base64Payload.append(frame, chunk) }
         Base64Payload.append(frame, "\a")
       end

@@ -147,6 +147,16 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'escapes bidirectional controls in batch labels and diagnostics while preserving Unicode text' do
+    missing = "café-صورة\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069.png"
+    escaped = 'café-صورة\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069.png'
+    stdout, stderr, status = run_command(missing, image)
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout.lines.first).to eq("[1] #{escaped}\n")
+    expect(stderr).to eq("terminal_image: [1] #{escaped}: Not a regular file: \"#{escaped}\"\n")
+  end
+
   it 'reports a failed input, renders the remaining previews, and exits unsuccessfully' do
     missing = 'missing-image.png'
     preview, = run_command(image)
@@ -424,6 +434,24 @@ RSpec.describe 'terminal_image command' do
       expect(status.exitstatus).to eq(1)
       expect(stdout).to be_empty
       expect(stderr).to eq("terminal_image: Invalid preview: café\\xFF\\xFE\\x9B\n")
+    end
+  end
+
+  it 'reports a PNG checksum error after streaming ANSI output and continues the batch' do
+    Dir.mktmpdir do |directory|
+      corrupt = File.join(directory, 'corrupt.png')
+      valid = File.join(directory, 'valid.png')
+      blob = ChunkyPNG::Image.new(2, 2, ChunkyPNG::Color::WHITE).to_blob
+      crc_byte = blob.rindex('IEND') - 5
+      blob.setbyte(crc_byte, blob.getbyte(crc_byte) ^ 1)
+      File.binwrite(corrupt, blob)
+      ChunkyPNG::Image.new(1, 1, ChunkyPNG::Color::WHITE).save(valid)
+
+      stdout, stderr, status = run_ansi_command(corrupt, valid)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to eq("terminal_image: [1] #{corrupt}: CRC mismatch for IDAT chunk\n")
+      expect(stdout.gsub(/\e\[[0-9;]*m/, '')).to eq("[1] #{corrupt}\n▀▀\n\n[2] #{valid}\n▀\n")
     end
   end
 

@@ -13,10 +13,11 @@ module TerminalImage
     CHUNK_SIZE = 4096
     RAW_CHUNK_SIZE = CHUNK_SIZE / 4 * 3
 
-    def self.prepare(file, bounds, check_size: nil, &)
+    def self.prepare(file, bounds, retain_output: false, &)
       dimensions = ImageDimensions.probe(file)
       return yield file if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
 
+      check_size = Base64Payload.method(:check_raw_size) if retain_output
       with_resized_png(file, bounds, check_size:, &)
     end
 
@@ -27,6 +28,7 @@ module TerminalImage
 
     def self.encode(file)
       output = +''
+      Base64Payload.check_file_size(file)
       each_frame(file) { |frame| Base64Payload.append(output, frame) }
       output
     end
