@@ -127,11 +127,15 @@ RSpec.describe 'bounded previews' do
   end
 
   {
-    'pixel dimensions' => [24, 80, 0, 0],
-    'rows' => [0, 80, 640, 384],
-    'columns' => [24, 0, 640, 384]
-  }.each do |missing, dimensions|
-    it "renders a bounded ANSI preview when the console reports zero #{missing}" do
+    'the console reports zero pixel dimensions' => [24, 80, 0, 0],
+    'only the pixel width is zero' => [24, 80, 0, 384],
+    'only the pixel height is zero' => [24, 80, 640, 0],
+    'the requested width rounds down to zero pixels' => [24, 80, 3, 384],
+    'the requested height rounds down to zero pixels' => [24, 80, 640, 5],
+    'the console reports zero rows' => [0, 80, 640, 384],
+    'the console reports zero columns' => [24, 0, 640, 384]
+  }.each do |scenario, dimensions|
+    it "renders a bounded ANSI preview when #{scenario}" do
       stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
       console = instance_double(IO)
       allow(IO).to receive(:console).and_return(console)
@@ -191,7 +195,7 @@ RSpec.describe 'bounded previews' do
 
         it 'encodes the original bytes with one dimension probe' do
           source.pos = 4
-          expect(FastImage).to receive(:size).with(source).once.and_call_original
+          expect(FastImage).to receive(:size).with(have_attributes(pos: 0)).once.and_call_original
 
           expect(TerminalImage.encode(source, size: size)).to eq(expected)
         end
@@ -235,6 +239,26 @@ RSpec.describe 'bounded previews' do
         expect { TerminalImage.show(png(120, 40), size: [3, 10]) }.to output("#{output}\n").to_stdout
       end
 
+      context 'with an incompressible resized PNG' do
+        let(:size) { [16, 8] }
+        let(:source) do
+          pixels = Random.new(42).bytes(256 * 256 * 4).unpack('N*')
+          StringIO.new(ChunkyPNG::Image.new(256, 256, pixels).to_blob)
+        end
+
+        it 'preserves exact-fit frames, checks framing overhead and streams larger previews' do
+          expected = TerminalImage.encode(source, size: size)
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+          expect(TerminalImage.encode(source, size: size)).to eq(expected)
+
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+          expect { TerminalImage.encode(source, size: size) }.to raise_error(TerminalImage::ImageTooLarge)
+
+          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+          expect { TerminalImage.show(source, size: size) }.to output("#{expected}\n").to_stdout
+        end
+      end
+
       it 'sends the original PNG when it fits the requested size' do
         source = png(24, 8)
         expected = TerminalImage::KittyEncoder.encode(source)
@@ -250,14 +274,16 @@ RSpec.describe 'bounded previews' do
         expect { TerminalImage.show(png(8, 4), size: [1, 1]) }.to output("#{original}\n").to_stdout
       end
 
-      it 'rejects a PNG without usable dimensions before writing Kitty output' do
-        source = png(8, 4)
-        allow(FastImage).to receive(:size).with(source).and_return(nil)
+      [nil, [1, nil], [0, 8], [5, -1]].each do |dimensions|
+        it "rejects dimensions #{dimensions.inspect} before writing Kitty output" do
+          source = png(8, 4)
+          allow(FastImage).to receive(:size).with(source).and_return(dimensions)
 
-        expect do
-          expect { TerminalImage.show(source, size: [1, 1]) }
-            .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
-        end.not_to output.to_stdout
+          expect do
+            expect { TerminalImage.show(source, size: [1, 1]) }
+              .to raise_error(an_instance_of(TerminalImage::UnsupportedFormat), 'Could not determine image dimensions')
+          end.not_to output.to_stdout
+        end
       end
 
       it 'rejects truncated Adam7 scanlines before writing a resized Kitty preview' do

@@ -39,7 +39,9 @@ module TerminalImage
     end
 
     def encode(file, sixel: nil, size: nil)
-      with_preview(file, sixel: sixel, size: size) { |backend, *arguments| backend.encode(*arguments) }
+      with_preview(file, sixel: sixel, size: size, retain_output: true) do |backend, *arguments|
+        backend.encode(*arguments)
+      end
     end
 
     private
