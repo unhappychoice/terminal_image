@@ -27,6 +27,49 @@ RSpec.describe TerminalImage::SixelEncoder do
     expect(stdout).to start_with("\eP").and end_with("\e\\\n")
   end
 
+  describe 'fitted Sixel bands' do
+    before do
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+    end
+
+    (1..8).each do |height|
+      it "paints a #{height}x#{height} preview through encode and show" do
+        size = [height, height]
+        File.open('spec/files/sample.png', 'rb') do |file|
+          encoded = TerminalImage.encode(file, sixel: true, size: size)
+          expect { TerminalImage.show(file, sixel: true, size: size) }.to output("#{encoded}\n").to_stdout
+
+          painted = encoded.sub(/"\d+;\d+;\d+;\d+/, '')
+          expect(TerminalImage::SixelInputSize.read(StringIO.new(painted)).dimensions).to eq(size)
+          next if height < 6
+
+          reference, status = Open3.capture2('img2sixel', '-S', '-w', height.to_s, '-h', height.to_s,
+                                             stdin_data: File.binread(file.path), binmode: true)
+          expect(status).to be_success
+          expect(encoded).to eq(reference)
+        end
+      end
+    end
+  end
+
+  describe 'fragmented Sixel output' do
+    {
+      '3#0;2;0;0;0-#0F' => '3#0;2;0;0;0#0F',
+      '3#0F-#1@' => '3#0F-#1@',
+      '7#0;2;0;0;0-#0@' => '7#0;2;0;0;0-#0@'
+    }.each do |raster, expected|
+      it "preserves legitimate advances in #{raster} with one-byte reads" do
+        header = %Q(\ePq"1;1;1;)
+        input = StringIO.new("#{header}#{raster}\e\\")
+        allow(input).to receive(:readpartial) { |_, buffer| input.read(1, buffer) }
+        result = ''.b
+        described_class.const_get(:SixelOutput).new(input).each_chunk { |chunk| result << chunk }
+
+        expect(result).to eq("#{header}#{expected}\e\\")
+      end
+    end
+  end
+
   context 'when the GIF logical canvas exceeds the source pixel limit' do
     let(:gif_path) { 'spec/files/offset-opaque.gif' }
     let(:url) { 'https://example.com/offset-opaque.gif' }
