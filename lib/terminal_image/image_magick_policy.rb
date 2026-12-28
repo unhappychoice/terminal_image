@@ -56,7 +56,7 @@ module TerminalImage
 
       def policy_verified?(probe, env, policy)
         output, status = probe.call(env)
-        status.success? && policy_loaded_last?(output, policy)
+        status&.success? && policy_loaded_last?(output, policy)
       rescue SystemCallError, Timeout::Error
         false
       end
@@ -64,7 +64,7 @@ module TerminalImage
       def policy_loaded_last?(output, policy)
         sections = output.split(/^Path: /).drop(1)
         path, rules = sections.reject { |section| section.start_with?("[built-in]\n") }.last.to_s.split("\n", 2)
-        path == policy && rules.to_s.scan(/Policy: (Delegate|Path)\s+rights: None\s+pattern: (\S+)/) ==
+        path == policy.b && rules.to_s.scan(/Policy: (Delegate|Path)\s+rights: None\s+pattern: (\S+)/) ==
           [['Delegate', '*'], ['Path', '@*']]
       end
 

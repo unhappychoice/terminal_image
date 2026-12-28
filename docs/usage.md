@@ -1,12 +1,12 @@
 # Usage reference
 
-This reference describes the current source. For installation and availability
-of the command-line executable, see the [README](https://github.com/unhappychoice/terminal_image/blob/master/README.md#command-line).
+This reference describes the current source. For the unreleased CLI, follow the
+[checkout instructions](https://github.com/unhappychoice/terminal_image/blob/master/README.md#command-line).
 
 ## Command line
 
 ```text
-terminal_image [options] PATH_OR_URL [PATH_OR_URL ...]
+bundle exec exe/terminal_image [options] PATH_OR_URL [PATH_OR_URL ...]
 ```
 
 Pass one or more local file paths or trusted HTTP(S) URLs. Use `-h` or `--help` to print
@@ -15,8 +15,8 @@ parsing. The command selects the renderer automatically and writes previews to
 stdout. Pass `--size COLSxROWS` to fit each preview within the specified dimensions.
 
 ```sh
-terminal_image --size 40x12 screenshots/*.png
-terminal_image --size 40x12 screenshot.png https://example.com/reference.png
+bundle exec exe/terminal_image --size 40x12 screenshots/*.png
+bundle exec exe/terminal_image --size 40x12 screenshot.png https://example.com/reference.png
 ```
 
 With multiple inputs, the command processes them in argument order and prints a
@@ -37,7 +37,7 @@ the batch, and exits with status 1 if any input failed.
 Open local images in binary mode (`'rb'`). When using either URL method, pass
 a trusted URL without embedded credentials.
 
-Both URL methods and the CLI enforce two separate download limits:
+Both URL methods and the CLI enforce two cumulative download limits:
 
 - The image body and any redirect bodies read along the way share a 10 MiB limit.
 - Each chunked HTTP response has its own 10 MiB limit for chunk-size lines
@@ -46,6 +46,11 @@ Both URL methods and the CLI enforce two separate download limits:
 If either limit is exceeded, the Ruby methods raise `TerminalImage::ImageTooLarge`
 before rendering and the CLI reports the error on stderr. If a small image
 fails because of redirect bodies, try the final trusted image URL directly.
+
+The HTTP parser (`net-http` 0.11.1) also limits each chunk-size line (including
+extensions) and each trailer line to 1 MiB. If a line exceeds this limit before
+the response reaches the 10 MiB framing limit, both Ruby methods raise
+`Net::HTTPBadResponse` with the message `response line too long` before rendering.
 
 The entire download, including redirects, has a 30-second deadline by default.
 Pass a finite positive number of seconds up to 2,147,483,647 as `download_timeout:` to change it.
@@ -92,3 +97,15 @@ size limit, it uses the smaller of that width and the requested number of
 columns, with up to two image pixel rows per requested terminal row. It looks
 for ImageMagick on `PATH` to convert JPEG, GIF, and WebP images. See the
 [ANSI fallback format requirements](https://github.com/unhappychoice/terminal_image/blob/master/README.md#fallback) for conversion restrictions.
+
+### Converter lookup
+
+For each command (`img2sixel`, `magick`, or `convert`), TerminalImage searches
+`PATH` directories in order. An empty entry means the current working directory,
+even when the entire value is empty. If `PATH` is unset, TerminalImage finds
+no converters.
+
+On Windows, TerminalImage tries the extensions in `PATHEXT` in order within
+each directory. For example, with `PATHEXT=.BAT;.EXE`, it checks
+`img2sixel.BAT` before `img2sixel.EXE`. On POSIX systems, it ignores
+`PATHEXT` and looks for the command name without an extension.

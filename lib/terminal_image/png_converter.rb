@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require 'fastimage'
 require 'open3'
-require 'stringio'
+require 'tempfile'
 require 'timeout'
 require 'terminal_image/executable_discovery'
+require 'terminal_image/image_dimensions'
 require 'terminal_image/image_magick_policy'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
@@ -95,6 +95,7 @@ module TerminalImage
     GIF_HEADER_SIZE = 13
     GIF_GLOBAL_COLOR_TABLE = 0x80
     GIF_MAX_PALETTE_SIZE = 256 * 3
+    PROBE_MAX_BYTES = 64 * 1024
     PROBE_TIMEOUT = 2
     CONVERSION_TIMEOUT = 10
 
@@ -102,16 +103,26 @@ module TerminalImage
 
     class << self # rubocop:disable Metrics/ClassLength
       def prepare(file, type:, bounds:)
-        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
-        dimensions = source_dimensions(file)
-        with_verified_converter do |command, executable, env|
-          return convert(file, decoder: decoder, converter: [command, executable, env],
-                               dimensions: dimensions, bounds: bounds)
+        Tempfile.create('terminal-image') do |png|
+          png.binmode
+          convert_to_png(file, png, type, bounds)
+          png.rewind
+          yield png
         end
-        raise UnsupportedFormat, "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
       end
 
       private
+
+      def convert_to_png(file, png, type, bounds)
+        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
+        dimensions = source_dimensions(file)
+        with_verified_converter do |*converter|
+          return convert(file, decoder:, converter:, dimensions:, bounds:) do |stdout|
+            IO.copy_stream(stdout, png)
+          end
+        end
+        raise UnsupportedFormat, "Install ImageMagick to show #{type} images without iTerm2 or libsixel"
+      end
 
       def with_verified_converter
         rejected = false
@@ -131,9 +142,7 @@ module TerminalImage
       end
 
       def source_dimensions(file)
-        width, height = FastImage.size(file)
-        raise UnsupportedFormat, 'Could not determine image dimensions' unless width&.positive? && height&.positive?
-
+        width, height = ImageDimensions.probe(file)
         RasterLimit.check(width, height)
         [width, height]
       end
@@ -149,7 +158,7 @@ module TerminalImage
         _, executable, env = converter
         args = [executable, *RESOURCE_LIMITS, 'webp:-[0]', '-auto-orient', '-format', '%w %h', 'info:']
         output, status = read_image(file, args, env, CONVERSION_TIMEOUT)
-        unless status.success? && /\A[1-9]\d* [1-9]\d*\z/.match?(output)
+        unless status&.success? && /\A[1-9]\d* [1-9]\d*\z/.match?(output)
           raise UnsupportedFormat, 'Could not determine WebP dimensions'
         end
 
@@ -176,23 +185,21 @@ module TerminalImage
         end
       end
 
-      def convert(file, decoder:, converter:, dimensions:, bounds:)
+      def convert(file, decoder:, converter:, dimensions:, bounds:, &)
         command, executable, env = converter
         target, timeout = sampling_target(file, decoder, converter, dimensions, bounds)
         args = conversion_args(file, executable, decoder, target)
-        png, status = read_image(file, args, env, timeout)
+        _, status = read_image(file, args, env, timeout, &)
         raise UnsupportedFormat, "#{command} could not convert the image to PNG" unless status.success?
-
-        StringIO.new(png)
       rescue SystemCallError => e
         raise UnsupportedFormat, "#{command} conversion process failed (#{e.class})"
       rescue Timeout::Error
         raise ConversionTimeout, "#{command} conversion timed out after #{CONVERSION_TIMEOUT} seconds"
       end
 
-      def read_image(file, args, env, timeout)
+      def read_image(file, args, env, timeout, &)
         file.rewind
-        pipe(args, timeout, input: file, env: env)
+        pipe(args, timeout, input: file, env: env, &)
       end
 
       def validated_image_magick?(path)
@@ -201,7 +208,7 @@ module TerminalImage
 
       def probe_version(path)
         output, status = pipe([path, '-version'], PROBE_TIMEOUT, err: %i[child out])
-        output.include?('ImageMagick') if status.success?
+        output.include?('ImageMagick') if status&.success?
       rescue SystemCallError, Timeout::Error
         nil
       end
@@ -237,17 +244,24 @@ module TerminalImage
         ->(env) { pipe([executable, '-list', 'policy'], PROBE_TIMEOUT, env: env) }
       end
 
-      def pipe(args, seconds, input: nil, err: File::NULL, env: {})
+      def pipe(args, seconds, input: nil, err: File::NULL, env: {}, &)
         Open3.popen2(env, *args, err: err) do |stdin, stdout, wait|
           [stdin, stdout].each(&:binmode)
-          exchange(stdin, stdout, wait, seconds, input)
+          exchange(stdin, stdout, wait, seconds, input, &)
         end
+      end
+
+      def read_probe(stdout)
+        output = stdout.read(PROBE_MAX_BYTES + 1).to_s
+        output if output.bytesize <= PROBE_MAX_BYTES
       end
 
       def exchange(stdin, stdout, wait, seconds, input)
         writer = Thread.new { stream(input, stdin) }
         Timeout.timeout(seconds) do
-          output = stdout.read
+          output = block_given? ? yield(stdout) : read_probe(stdout)
+          next unless output
+
           writer.join
           [output, wait.value]
         end

@@ -37,10 +37,15 @@ module TerminalImage
       end
 
       def terminal_width
-        [console_width, ENV.fetch('COLUMNS', nil).to_i].compact.find(&:positive?) || DEFAULT_WIDTH
+        [console_width, environment_width].compact.find(&:positive?) || DEFAULT_WIDTH
       end
 
       private
+
+      def environment_width
+        columns = ENV.fetch('COLUMNS', nil).to_s.b
+        columns.to_i if columns.match?(/\A\d+\z/)
+      end
 
       def console_width
         IO.console&.winsize&.last
@@ -129,7 +134,9 @@ module TerminalImage
     class << self
       def prepare(file, size, type:)
         width, height = ansi_bounds(size)
-        [png_source(file, type, width, height), width, height]
+        return yield file, width, height if type == :png
+
+        PngConverter.prepare(file, type: type, bounds: [width, height]) { |png| yield png, width, height }
       end
 
       def encode(file, width, height)
@@ -152,12 +159,6 @@ module TerminalImage
         return [width, nil] unless size
 
         [[width, size[0]].min, size[1] * 2]
-      end
-
-      def png_source(file, type, width, height)
-        return file if type == :png
-
-        PngConverter.prepare(file, type: type, bounds: [width, height])
       end
     end
   end

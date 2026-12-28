@@ -18,22 +18,25 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     %w[TERM TMUX STY].each { |key| allow(ENV).to receive(:[]).with(key).and_return(nil) }
   end
 
-  [nil, [12, 4]].each do |size|
-    it "delegates preparation and rendering to the selected backend with size #{size.inspect}" do
-      source = StringIO.new('source image')
-      prepared = StringIO.new('prepared image')
-      backend = double('selected backend')
-      expect(described_class).to receive(:select_native_backend).with(anything, sixel: nil).twice.and_return(backend)
-      expect(backend).to receive(:prepare).with(source, size).ordered.and_return([prepared, :render_option])
-      expect(backend).to receive(:encode).with(prepared, :render_option).ordered.and_return('encoded image')
-      expect(backend).to receive(:prepare).with(source, size).ordered.and_return([prepared, :render_option])
-      expect(backend).to receive(:show).with(prepared, anything, :render_option).ordered do |_, output|
-        output.write('streamed image')
-      end
-
-      expect(described_class.encode(source, size: size)).to eq('encoded image')
-      expect { described_class.show(source, size: size) }.to output('streamed image').to_stdout
+  it 'passes pixel bounds and the output mode to the selected backend' do
+    size = [12, 4]
+    bounds = [96, 64]
+    source = StringIO.new('source image')
+    prepared = StringIO.new('prepared image')
+    backend = double('selected backend')
+    expect(TerminalImage::PreviewSize).to receive(:pixel_bounds).with(size).twice.and_return(bounds)
+    expect(described_class).to receive(:select_native_backend).with(anything, sixel: nil).twice.and_return(backend)
+    expect(backend).to receive(:prepare).with(source, bounds, retain_output: true)
+                                        .ordered.and_yield(prepared, :render_option)
+    expect(backend).to receive(:encode).with(prepared, :render_option).ordered.and_return('encoded image')
+    expect(backend).to receive(:prepare).with(source, bounds, retain_output: false)
+                                        .ordered.and_yield(prepared, :render_option)
+    expect(backend).to receive(:show).with(prepared, anything, :render_option).ordered do |_, output|
+      output.write('streamed image')
     end
+
+    expect(described_class.encode(source, size: size)).to eq('encoded image')
+    expect { described_class.show(source, size: size) }.to output('streamed image').to_stdout
   end
 
   shared_context 'with an img2sixel reference' do
@@ -90,6 +93,73 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
     after do
       expect(Dir.children(@download_directory)).to be_empty
+    end
+  end
+
+  shared_examples 'bounded inline output' do
+    include_context 'with an image URL'
+
+    it 'rejects an 8 MiB regular file before processing any Base64 chunks' do
+      Tempfile.create do |file|
+        file.binmode
+        file.write(image)
+        file.truncate(8 * 1024 * 1024)
+        expect(TerminalImage::Base64Payload).not_to receive(:each_chunk)
+
+        expect { described_class.encode(file) }.to raise_error(TerminalImage::ImageTooLarge)
+      end
+    end
+
+    it 'stops at the first oversized chunk when the file size is unavailable' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 4095)
+      File.open('images/sample.png', 'rb') do |input|
+        allow(input).to receive(:stat).and_raise(Errno::EIO)
+        expect(TerminalImage::Base64Payload).to receive(:each_chunk).and_call_original
+
+        expect { described_class.encode(input) }.to raise_error(TerminalImage::ImageTooLarge)
+        expect(input).not_to be_eof
+      end
+    end
+
+    it 'streams the entire image even when the Base64 payload alone exceeds the limit' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', image.bytesize)
+
+      expect { described_class.show_url(url) }.to output("#{expected}\n").to_stdout
+    end
+
+    it 'returns the complete framed output at the byte limit' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+
+      expect(described_class.encode(StringIO.new(image))).to eq(expected)
+      expect(described_class.encode_url(url)).to eq(expected)
+    end
+
+    it 'rejects one extra framing byte while still streaming the entire preview' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+
+      expect { described_class.encode(StringIO.new(image)) }.to raise_error(TerminalImage::ImageTooLarge)
+      expect { described_class.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge)
+      expect { described_class.show(StringIO.new(image)) }.to output("#{expected}\n").to_stdout
+      expect { described_class.show_url(url) }.to output("#{expected}\n").to_stdout
+    end
+  end
+
+  context 'with an iTerm2 output limit' do
+    before { allow(ENV).to receive(:fetch).with('TERM_PROGRAM', nil).and_return('iTerm.app') }
+
+    let(:expected) { "\e]1337;#{File.read('spec/files/sample_encoded_iterm')}\a" }
+
+    include_examples 'bounded inline output'
+  end
+
+  context 'with a Kitty output limit' do
+    include_examples 'bounded inline output'
+    include_context 'with direct Kitty'
+
+    let(:image) { File.binread(png_path).ljust(3073, 'a') }
+    let(:expected) do
+      "\e_Ga=T,f=100,t=d,q=2,m=1;#{Base64.strict_encode64(image.byteslice(0, 3072))}\e\\" \
+        "\e_Gm=0;YQ==\e\\"
     end
   end
 
@@ -215,6 +285,13 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         .to raise_error(URI::InvalidURIError, 'Invalid image URL') { |error| expect(error.cause).to be_nil }
     end
 
+    it 'rejects a missing hostname before connecting' do
+      expect(download_http).not_to receive(:start)
+
+      expect { TerminalImage.public_send(method, 'http:/sample.png?signature=private') }
+        .to raise_error(ArgumentError, 'Missing HTTP hostname')
+    end
+
     it 'rejects a malformed redirect target without exposing its signature' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/invalid path.png?signature=private-signature'
@@ -287,6 +364,18 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
         .to raise_error(ArgumentError, 'Invalid HTTP proxy URL') { |error| expect(error.cause).to be_nil }
+    end
+
+    ['http:proxy.example:3128', 'http://user:secret@:3128?token=private'].each do |proxy|
+      it "rejects a proxy with no hostname (#{proxy}) before connecting" do
+        allow(ENV).to receive(:[]).with('https_proxy').and_return(proxy)
+        allow(ENV).to receive(:[]).with('no_proxy').and_return('')
+        allow(IPSocket).to receive(:getaddress).with('proxied.example').and_return('192.0.2.1')
+        expect(download_http).not_to receive(:start)
+
+        expect { TerminalImage.public_send(method, 'https://proxied.example/sample.png') }
+          .to raise_error(ArgumentError, 'Missing HTTP hostname')
+      end
     end
 
     it 'rejects unsupported proxy schemes before connecting' do
@@ -649,10 +738,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       include_context 'with direct Kitty'
       it { expect { TerminalImage.show(file) }.to output("#{kitty_encoding}\n").to_stdout }
 
-      it 'preserves the input position when showing non-PNG files with Sixel' do
+      it 'reuses the JPEG type and preserves the input position when showing with Sixel' do
         allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
         File.open('spec/files/sample.jpg', 'rb') do |image|
           image.pos = 16
+          expect(FastImage).to receive(:type).with(image).once.and_call_original
           expect { TerminalImage.show(image) }.to output(/\A\eP/).to_stdout
           expect(image.pos).to eq(16)
         end
@@ -660,6 +750,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'prints sixel for an explicit sixel destination' do
         allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
+        expect(FastImage).not_to receive(:type)
         expected = TerminalImage.encode(file, sixel: true)
         expect(expected).to start_with("\eP")
         expect { TerminalImage.show(file, sixel: true) }.to output("#{expected}\n").to_stdout
@@ -1120,8 +1211,8 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
 
       it 'selects sixel for an explicit sixel destination' do
         expect(FastImage).not_to receive(:type)
-        expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter,
-                                                                     nil).and_return('sixel output')
+        expect(TerminalImage::SixelEncoder).to receive(:render)
+          .with(file, sixel_converter, nil, preview: anything).and_return('sixel output')
         expect(TerminalImage.encode(file, sixel: true)).to eq('sixel output')
       end
 
@@ -1137,7 +1228,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           image = StringIO.new(File.binread('spec/files/sample.jpg'))
           expect(FastImage).to receive(:type).with(image).once.and_call_original
           expect(TerminalImage::PngConverter).to receive(:prepare)
-            .with(image, type: :jpeg, bounds: anything).and_return(file)
+            .with(image, type: :jpeg, bounds: anything).and_yield(file)
 
           expect(TerminalImage.encode(image)).to eq(TerminalImage::AnsiEncoder.encode(file))
         end
@@ -1174,20 +1265,29 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(file.pos).to eq(16)
       end
 
-      it 'preserves the input position when encoding non-PNG files with Sixel' do
+      it 'reuses the JPEG type and preserves the input position when encoding with Sixel' do
         allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
         File.open('spec/files/sample.jpg', 'rb') do |image|
           image.pos = 16
+          expect(FastImage).to receive(:type).with(image).once.and_call_original
           expect(TerminalImage.encode(image)).to start_with("\eP")
           expect(image.pos).to eq(16)
         end
       end
 
+      it 'reuses an unknown type when encoding Sixel input' do
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_call_original
+        image = StringIO.new("\ePq~\e\\")
+        expect(FastImage).to receive(:type).with(image).once.and_call_original
+
+        expect(TerminalImage.encode(image)).to start_with("\eP")
+      end
+
       %w[TMUX STY].each do |key|
         it "keeps Sixel available when #{key} identifies a multiplexer" do
           allow(ENV).to receive(:[]).with(key).and_return('session')
-          expect(TerminalImage::SixelEncoder).to receive(:render).with(file, sixel_converter,
-                                                                       nil).and_return('sixel output')
+          expect(TerminalImage::SixelEncoder).to receive(:render)
+            .with(file, sixel_converter, nil, preview: anything).and_return('sixel output')
           expect(TerminalImage.encode(file)).to eq('sixel output')
         end
       end
@@ -1421,7 +1521,11 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before { allow(ENV).to receive(:[]).with('PATH').and_return(@command_directory) }
       before { allow(ENV).to receive(:[]).with('PATHEXT').and_return(nil) }
       before { allow(TerminalImage::AnsiEncoder).to receive(:terminal_width) { 30 } }
-      before { allow(TerminalImage::PngConverter).to receive(:pipe) { [png, status] } }
+      before do
+        allow(TerminalImage::PngConverter).to receive(:pipe) do |*_args, &collect|
+          [collect.call(StringIO.new(png)), status]
+        end
+      end
       before { allow(TerminalImage::ImageMagickPolicy).to receive(:policy_verified?).and_return(true) }
 
       def stub_command(path, version: 'Version: ImageMagick')

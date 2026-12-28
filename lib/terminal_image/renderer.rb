@@ -2,6 +2,7 @@
 
 require 'fastimage'
 require 'terminal_image/executable_discovery'
+require 'terminal_image/preview_size'
 
 module TerminalImage
   module Renderer
@@ -29,18 +30,18 @@ module TerminalImage
 
     private
 
-    # Backends prepare the source and render arguments, or return nil to use ANSI.
-    def with_preview(file, sixel:, size:)
+    def with_preview(file, sixel:, size:, retain_output: false)
       PreviewSize.validate(size)
       image = PreviewImage.new(file)
       backend = select_native_backend(image, sixel: sixel)
-      prepared = backend&.prepare(file, size)
-      unless prepared
-        backend = AnsiBackend
-        prepared = backend.prepare(file, size, type: image.type)
+      if backend
+        return yield backend, file unless size
+
+        bounds = PreviewSize.pixel_bounds(size)
+        return backend.prepare(file, bounds, retain_output:) { |*args| yield backend, *args } if bounds
       end
 
-      yield backend, *prepared
+      AnsiBackend.prepare(file, size, type: image.type) { |*args| yield AnsiBackend, *args }
     end
 
     def select_native_backend(image, sixel:)
@@ -52,7 +53,7 @@ module TerminalImage
       end
 
       converter = Renderer.which('img2sixel')
-      SixelEncoder::Backend.new(converter) if converter
+      SixelEncoder::Backend.new(converter, image) if converter
     end
 
     def direct_kitty?

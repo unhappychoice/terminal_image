@@ -17,10 +17,19 @@ module TerminalImage
       return hdr_dimensions(file, header) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
       return if header.bytesize < 10
       return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
+      return extended_bmp_dimensions(header) if header.start_with?('BM')
       return header.unpack('n2', offset: 92) if softimage_pic_header?(header)
 
       png_dimensions(header)
     end
+
+    def self.extended_bmp_dimensions(header)
+      return if header.bytesize < 26
+
+      dib_size, width, height = header.unpack('Vl<2', offset: 14)
+      [width, height.abs] if [108, 124].include?(dib_size)
+    end
+    private_class_method :extended_bmp_dimensions
 
     def self.png_dimensions(header)
       return unless header.bytesize >= 24 && header.start_with?(ChunkyPNG::Datastream::SIGNATURE)

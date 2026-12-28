@@ -5,6 +5,15 @@ require 'tempfile'
 
 module TerminalImage
   module PngSampling
+    def self.columns(source_width, width, height)
+      return unless width < source_width
+      return indices(source_width, width) if height > 1
+
+      Enumerator.new(width) do |columns|
+        width.times { |x| columns << source_index(x, source_width, width) }
+      end
+    end
+
     def self.indices(source_size, target_size)
       Array.new(target_size) { |target| source_index(target, source_size, target_size) }
     end
@@ -20,16 +29,23 @@ module TerminalImage
 
         packed_byte_positions(columns, depth)
       elsif columns.size * pixel_size != byte_count
-        byte_positions(columns.to_a, pixel_size)
+        BytePositions.new(columns, pixel_size)
       end
     end
 
-    def self.byte_positions(columns, pixel_size)
-      Array.new(columns.size * pixel_size) do |index|
-        column = columns[index / pixel_size]
-        1 + (column * pixel_size) + (index % pixel_size)
+    BytePositions = Data.define(:columns, :pixel_size) do
+      def each
+        columns.each do |column|
+          start = 1 + (column * pixel_size)
+          pixel_size.times { |index| yield start + index }
+        end
+      end
+
+      def size
+        columns.size * pixel_size
       end
     end
+    private_constant :BytePositions
 
     def self.packed_byte_positions(columns, depth)
       columns.each_with_object([]) do |x, positions|
@@ -89,9 +105,10 @@ module TerminalImage
     end
 
     def stream_rows(&emit)
-      columns = PngSampling.indices(@header.width, @width) if @width < @header.width
       rows = PngRowSampler.new(@header.height, @height)
-      PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, _, line_size|
+      PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass|
+        line_size = pass.line_size
+        columns = PngSampling.columns(@header.width, @width, @height)
         sampler.decoder(rows, columns, line_size) do |_, buffer, offset|
           next emit.call(pixel_decoder.decode_sample(buffer, offset, columns)) if columns
 
@@ -107,31 +124,31 @@ module TerminalImage
       end
 
       pixels = Array.new(count)
-      PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass, line_size|
-        pass_decoder(sampler, pass, pixels, line_size)
+      PngSampledScanline.new(@stream, @pixel_size).each_pass(@width) do |sampler, pass|
+        pass_decoder(sampler, pass, pixels)
       end
       pixels
     end
 
-    def pass_decoder(sampler, pass, pixels, line_size)
-      offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass)
-      return decode_full_pass(pixels, offsets, line_size) if @unscaled
+    def pass_decoder(sampler, pass, pixels)
+      offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass.index)
+      return decode_full_pass(pixels, offsets, pass) if @unscaled
 
       rows = PngPassRows.new(@header.height, @height, offsets.last(2))
       columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.next_row
       return PngScanline.method(:validate_filter) unless columns
 
+      line_size = pass.line_size
       sparse_columns = columns.sources unless columns.full_source?
       sampler.decoder(rows, sparse_columns, line_size, &pass_row_writer(pixels, columns, line_size))
     end
 
-    def decode_full_pass(pixels, (x_shift, x_offset, y_shift, y_offset), line_size)
-      scanline = PngScanline.new(line_size, @pixel_size)
-      width = ((@width - 1 - x_offset) >> x_shift) + 1
+    def decode_full_pass(pixels, (x_shift, x_offset, y_shift, y_offset), pass)
+      scanline = PngScanline.new(pass.line_size, @pixel_size)
       write_row = full_pass_row_writer(pixels, x_shift, x_offset)
       lambda do |source, source_offset, y|
         scanline.decode(source, source_offset, y, true) do |buffer, offset|
-          row = pixel_decoder.decode_full_row(buffer, offset, line_size, width)
+          row = pixel_decoder.decode_full_row(buffer, offset, pass.line_size, pass.width)
           write_row.call((y << y_shift) + y_offset, row)
         end
       end
@@ -174,8 +191,8 @@ module TerminalImage
     def each_pass(target_width)
       decode_line = nil
       sample_columns = target_width < @stream.header_chunk.width
-      @stream.each_scanline(sample_columns:) do |pass, source, offset, line_size, y|
-        decode_line = yield self, pass, line_size if y.zero?
+      @stream.each_scanline(sample_columns:) do |pass, source, offset, y|
+        decode_line = yield self, pass if y.zero?
         decode_line.call(source, offset, y)
       end
     ensure
@@ -318,6 +335,8 @@ module TerminalImage
 
     def decode_row_pixels(buffer, offset, width)
       pixels = send(@decoder, buffer, offset, width, @palette)
+      raise ChunkyPNG::ExpectationFailed, 'Invalid PNG palette index' if @palette && pixels.include?(nil)
+
       pixels.map! { |pixel| pixel == @transparent_color ? ChunkyPNG::Color::TRANSPARENT : pixel } if @transparent_color
       pixels
     end
@@ -353,15 +372,25 @@ module TerminalImage
     def transparency(stream)
       chunk = stream.transparency_chunk
       case @header.color
-      when ChunkyPNG::COLOR_INDEXED
-        palette = ChunkyPNG::Palette.from_chunks(stream.palette_chunk, chunk)
-        raise ChunkyPNG::ExpectationFailed, 'This palette is not suitable for decoding!' unless palette.can_decode?
-
-        [palette, nil]
+      when ChunkyPNG::COLOR_INDEXED then [indexed_palette(stream.palette_chunk, chunk), nil]
       when ChunkyPNG::COLOR_TRUECOLOR then [nil, chunk&.truecolor_entry(@header.depth)]
       when ChunkyPNG::COLOR_GRAYSCALE then [nil, chunk&.grayscale_entry(@header.depth)]
       else [nil, nil]
       end
+    end
+
+    def indexed_palette(chunk, transparency)
+      raise ChunkyPNG::ExpectationFailed, 'Missing PNG palette (PLTE)' unless chunk
+
+      length = chunk.content.bytesize
+      unless length.positive? && (length % 3).zero?
+        raise ChunkyPNG::ExpectationFailed, "Invalid PNG palette length: #{length}"
+      end
+
+      palette = ChunkyPNG::Palette.from_chunks(chunk, transparency)
+      raise ChunkyPNG::ExpectationFailed, 'Invalid PNG palette' unless palette&.can_decode?
+
+      palette
     end
   end
 
@@ -371,22 +400,22 @@ module TerminalImage
     def decode_up(source, source_offset, row, final)
       return unless @up_replay || start_up_replay
 
-      return sample_up(source, source_offset, @sample_buffer, 0, final) unless @up_replay.empty?
-      return sample_up(source, source_offset, @previous_source, @previous_offset, final) if previous_unfiltered?
+      first = @up_replay.empty?
+      return fallback_to_full(row) unless final || @up_replay.retain(source, source_offset)
+      return sample_up(source, source_offset, @sample_buffer, 0) unless first
+      return sample_up(source, source_offset, @previous_source, @previous_offset) if previous_unfiltered?
 
-      sample_reconstructed_up(source, source_offset, row, final)
+      sample_reconstructed_up(source, source_offset, row)
     end
 
-    def sample_reconstructed_up(source, source_offset, row, final)
-      @buffer ||= "\x00".b * PngScanline::Storage.full_buffer_bytes(@line_size)
+    def sample_reconstructed_up(source, source_offset, row)
+      @buffer ||= "\x00".b * PngScanline::Storage.full_buffer_bytes(@line_size, @pixel_size)
       restore_previous_row(row) if @previous_source
       @previous_source = nil
-      sample_up(source, source_offset, @buffer, row.even? ? @line_size : 0, final)
+      sample_up(source, source_offset, @buffer, PngScanline::Storage.previous_offset(row, @line_size))
     end
 
-    def sample_up(source, source_offset, previous, offset, final)
-      return unless final || @up_replay.retain(source, source_offset)
-
+    def sample_up(source, source_offset, previous, offset)
       @sample_positions.each do |position|
         value = source.getbyte(source_offset + position) + previous.getbyte(offset + position)
         @sample_buffer.setbyte(position, value & 0xff)
@@ -405,6 +434,29 @@ module TerminalImage
       @up_replay = PngUpReplay.new(@line_size)
     end
 
+    def fallback_to_full(row)
+      replay_up_rows(row) unless @up_replay.empty?
+      dispose_up_replay
+    end
+
+    def dispose_up_replay
+      @up_replay&.clear
+      @up_replay = @sample_buffer = nil
+    end
+
+    def finish_up_run(row, needs_previous:)
+      return if !@up_replay || @up_replay.empty?
+
+      replay_up_rows(row) if needs_previous
+      @up_replay.clear
+    end
+
+    def replay_up_rows(row)
+      @up_replay.each_row(row) do |source, offset, y|
+        reconstruct(source, offset, y, ChunkyPNG::FILTER_UP)
+      end
+    end
+
     def sample_byte_positions
       PngSampling.sparse_byte_positions(@columns, @depth, @pixel_size, @line_size - 1)
     end
@@ -415,17 +467,29 @@ module TerminalImage
     include ChunkyPNG::Canvas::PNGDecoding
     include PngSparseUp
 
-    DEFERRED_FILTERS = [ChunkyPNG::FILTER_AVERAGE, ChunkyPNG::FILTER_PAETH].freeze
+    DEFERRED_FILTERS = [ChunkyPNG::FILTER_UP, ChunkyPNG::FILTER_AVERAGE, ChunkyPNG::FILTER_PAETH].freeze
     private_constant :DEFERRED_FILTERS
 
     module Storage
-      def self.reconstruction_bytes(line_size, height, sample_columns:)
+      def self.required_bytes(line_size, height, pixel_size, sample_columns:)
+        # The current row can arrive while the previous and deferred source rows are retained.
+        source_bytes = [height, 3].min * line_size
         # A sampled Up row can coexist with both full rows after a different filter.
-        full_buffer_bytes(line_size) + (sample_columns && height > 1 ? line_size : 0)
+        sampled_up_bytes = sample_columns && height > 1 ? line_size : 0
+        source_bytes + full_buffer_bytes(line_size, pixel_size) + sampled_up_bytes
       end
 
-      def self.full_buffer_bytes(line_size)
-        2 * line_size
+      def self.full_buffer_bytes(line_size, pixel_size)
+        # Only RGB8 uses three bytes per pixel and needs a trailing byte for ChunkyPNG.
+        (2 * line_size) + (pixel_size == 3 ? 1 : 0)
+      end
+
+      def self.current_offset(row, line_size)
+        row.even? ? 0 : line_size
+      end
+
+      def self.previous_offset(row, line_size)
+        current_offset(row - 1, line_size) unless row.zero?
       end
     end
 
@@ -448,7 +512,7 @@ module TerminalImage
       if !sampled && DEFERRED_FILTERS.include?(filter)
         @deferred_source = source
         @deferred_offset = source_offset
-      elsif filter == ChunkyPNG::FILTER_UP && (buffer = decode_up(source, source_offset, row, final))
+      elsif (buffer = decode_sparse_up(source, source_offset, row, filter, final:))
         yield buffer, 0 if sampled
       else
         decode_full(source, source_offset, row, filter, sampled, &)
@@ -456,8 +520,7 @@ module TerminalImage
     end
 
     def close
-      @up_replay&.clear
-      nil
+      dispose_up_replay
     end
 
     private
@@ -473,13 +536,19 @@ module TerminalImage
     def resolve_deferred(filter, row)
       if depends_on_previous?(filter)
         deferred_filter = @deferred_source.getbyte(@deferred_offset)
-        decode_full(@deferred_source, @deferred_offset, row - 1, deferred_filter, false)
+        unless decode_sparse_up(@deferred_source, @deferred_offset, row - 1, deferred_filter)
+          decode_full(@deferred_source, @deferred_offset, row - 1, deferred_filter, false)
+        end
       end
       @deferred_source = nil
     end
 
+    def decode_sparse_up(source, source_offset, row, filter, final: false)
+      decode_up(source, source_offset, row, final) if filter == ChunkyPNG::FILTER_UP
+    end
+
     def decode_full(source, source_offset, row, filter, sampled)
-      finish_up_run(row, filter)
+      finish_up_run(row, needs_previous: depends_on_previous?(filter))
       if filter.zero? || (filter == ChunkyPNG::FILTER_SUB && !sampled)
         @previous_source = source
         @previous_offset = source_offset
@@ -495,26 +564,8 @@ module TerminalImage
       @previous_source && @previous_source.getbyte(@previous_offset) != ChunkyPNG::FILTER_SUB
     end
 
-    def finish_up_run(row, filter)
-      return unless @up_replay
-
-      fallback = filter == ChunkyPNG::FILTER_UP
-      empty = @up_replay.empty?
-      return if empty && !fallback
-
-      replay_up_rows(row) if !empty && depends_on_previous?(filter)
-      @up_replay.clear
-      @up_replay = @sample_buffer = nil if fallback
-    end
-
-    def replay_up_rows(row)
-      @up_replay.each_row(row) do |source, offset, y|
-        reconstruct(source, offset, y, ChunkyPNG::FILTER_UP)
-      end
-    end
-
     def reconstruct(source, source_offset, row, filter)
-      @buffer ||= "\x00".b * Storage.full_buffer_bytes(@line_size)
+      @buffer ||= "\x00".b * Storage.full_buffer_bytes(@line_size, @pixel_size)
       restore_previous_row(row) if @previous_source && depends_on_previous?(filter)
       @previous_source = nil
       unfilter(source, source_offset, row)
@@ -523,15 +574,15 @@ module TerminalImage
     def restore_previous_row(row)
       return unfilter(@previous_source, @previous_offset, row - 1) unless previous_unfiltered?
 
-      offset = row.even? ? @line_size : 0
+      offset = Storage.previous_offset(row, @line_size)
       @buffer.bytesplice(offset, @line_size, @previous_source, @previous_offset, @line_size)
     end
 
     def unfilter(source, source_offset, row)
-      # Alternate slots so ChunkyPNG can read the previous row in place.
-      offset = row.even? ? 0 : @line_size
+      offset = Storage.current_offset(row, @line_size)
+      previous = Storage.previous_offset(row, @line_size)
       @buffer.bytesplice(offset, @line_size, source, source_offset, @line_size)
-      decode_png_str_scanline(@buffer, offset, row.zero? ? nil : @line_size - offset, @line_size - 1, @pixel_size)
+      decode_png_str_scanline(@buffer, offset, previous, @line_size - 1, @pixel_size)
       offset
     end
   end

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-require 'fastimage'
 require 'terminal_image/base64_payload'
+require 'terminal_image/image_dimensions'
 require 'terminal_image/preview_size'
 
 module TerminalImage
@@ -10,11 +10,8 @@ module TerminalImage
     private_constant :READ_SIZE
 
     class << self
-      def prepare(file, size)
-        return [file] unless size
-
-        bounds = PreviewSize.pixel_bounds(size)
-        [file, PreviewSize.fit(*image_dimensions(file), *bounds)] if bounds
+      def prepare(file, bounds, **)
+        yield file, PreviewSize.fit(*image_dimensions(file), *bounds)
       end
 
       def show(file, output, dimensions = nil)
@@ -27,17 +24,15 @@ module TerminalImage
       end
 
       def encode(file, dimensions = nil)
-        frame = iterm2_header(file, dimensions)
-        each_encoded_chunk(file) { |chunk| frame << chunk }
-        frame << "\a"
+        frame = +''
+        Base64Payload.append(frame, iterm2_header(file, dimensions))
+        Base64Payload.check_file_size(file)
+        each_encoded_chunk(file) { |chunk| Base64Payload.append(frame, chunk) }
+        Base64Payload.append(frame, "\a")
       end
 
       def image_dimensions(file)
-        file.rewind if file.respond_to?(:rewind)
-        width, height = FastImage.size(file)
-        return [width, height] if width&.positive? && height&.positive?
-
-        raise InvalidImage, 'Could not determine image dimensions'
+        ImageDimensions.probe(file) { InvalidImage }
       end
 
       private
