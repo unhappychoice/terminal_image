@@ -49,6 +49,12 @@ RSpec.describe 'PNG preview decoding' do
       end
     end
 
+    it 'decodes all rows at the exact budget including the trailing byte' do
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', (5 * 7) + 1)
+
+      expect(TerminalImage::PngPreviewDecoder.decode(stream, 2, 4).pixels).to eq(source.pixels)
+    end
+
     it 'includes the trailing byte in the scanline budget before inflation' do
       stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', 5 * 7)
       expect(Zlib::Inflate).not_to receive(:new)
