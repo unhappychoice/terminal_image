@@ -315,6 +315,19 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
       expect(described_class.terminal_width).to eq(42)
     end
 
+    [IOError, NotImplementedError].each do |error|
+      { '42' => 42, nil => 80 }.each do |columns, width|
+        it "uses #{width} columns when winsize raises #{error} and COLUMNS is #{columns.inspect}" do
+          console = instance_double(IO)
+          allow(IO).to receive(:console).and_return(console)
+          allow(console).to receive(:winsize).and_raise(error)
+          allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return(columns)
+
+          expect(described_class.terminal_width).to eq(width)
+        end
+      end
+    end
+
     [nil, '', 'invalid', '0', '-1'].each do |columns|
       it "falls back to 80 columns without a console when COLUMNS is #{columns.inspect}" do
         allow(IO).to receive(:console).and_return(nil)

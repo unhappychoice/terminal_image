@@ -112,18 +112,21 @@ RSpec.describe 'bounded previews' do
     end
   end
 
-  it 'renders a bounded ANSI preview when the console rejects the window size request' do
-    stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
-    console = instance_double(IO)
-    allow(IO).to receive(:console).and_return(console)
-    allow(console).to receive(:ioctl).with(0x5413, anything).and_raise(Errno::ENOTTY)
-    allow(ENV).to receive(:[]).and_call_original
-    allow(ENV).to receive(:[]).with('TERM').and_return('xterm')
+  [IOError, Errno::ENOTTY, NotImplementedError].each do |error|
+    it "renders a bounded ANSI preview when console size queries raise #{error}" do
+      stub_const('TerminalImage::PreviewSize::WINSIZE_REQUEST', 0x5413)
+      console = instance_double(IO)
+      allow(IO).to receive(:console).and_return(console)
+      allow(console).to receive(:ioctl).with(0x5413, anything).and_raise(error)
+      allow(console).to receive(:winsize).and_raise(error)
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_call_original
+      allow(ENV).to receive(:fetch).with('COLUMNS', nil).and_return('42')
 
-    output = TerminalImage.encode(png(20, 80), size: [20, 4])
+      output = TerminalImage.encode(png(20, 80), size: [20, 4])
 
-    expect(output).to start_with("\e[38;2;")
-    expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+      expect(output).to start_with("\e[38;2;")
+      expect(plain(output)).to eq((['▀▀'] * 4).join("\n"))
+    end
   end
 
   {
