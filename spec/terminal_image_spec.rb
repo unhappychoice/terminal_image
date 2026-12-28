@@ -99,12 +99,32 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
   shared_examples 'bounded inline output' do
     include_context 'with an image URL'
 
-    it 'stops reading as soon as the first payload exceeds the limit' do
-      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 4095)
-      input = StringIO.new(File.binread('images/sample.png'))
+    it 'rejects an 8 MiB regular file before processing any Base64 chunks' do
+      Tempfile.create do |file|
+        file.binmode
+        file.write(image)
+        file.truncate(8 * 1024 * 1024)
+        expect(TerminalImage::Base64Payload).not_to receive(:each_chunk)
 
-      expect { described_class.encode(input) }.to raise_error(TerminalImage::ImageTooLarge)
-      expect(input).not_to be_eof
+        expect { described_class.encode(file) }.to raise_error(TerminalImage::ImageTooLarge)
+      end
+    end
+
+    it 'stops at the first oversized chunk when the file size is unavailable' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 4095)
+      File.open('images/sample.png', 'rb') do |input|
+        allow(input).to receive(:stat).and_raise(Errno::EIO)
+        expect(TerminalImage::Base64Payload).to receive(:each_chunk).and_call_original
+
+        expect { described_class.encode(input) }.to raise_error(TerminalImage::ImageTooLarge)
+        expect(input).not_to be_eof
+      end
+    end
+
+    it 'streams the entire image even when the Base64 payload alone exceeds the limit' do
+      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', image.bytesize)
+
+      expect { described_class.show_url(url) }.to output("#{expected}\n").to_stdout
     end
 
     it 'returns the complete framed output at the byte limit' do
