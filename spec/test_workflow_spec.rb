@@ -7,6 +7,7 @@ RSpec.describe 'GitHub Actions test workflow' do
   subject(:workflow) { YAML.safe_load_file(File.expand_path('../.github/workflows/test.yaml', __dir__), aliases: true) }
 
   let(:jobs) { workflow.fetch('jobs') }
+  let(:lint_job) { jobs.fetch('lint') }
   let(:test_job) { jobs.fetch('test') }
   let(:libsixel_build) do
     test_job.fetch('steps').find { |step| step['name'] == 'Build img2sixel from the maintained upstream release' }
@@ -16,8 +17,6 @@ RSpec.describe 'GitHub Actions test workflow' do
   let(:push_only) { "github.event_name == 'push' && github.ref == 'refs/heads/master'" }
 
   it 'runs the same Ruby lint task as local development' do
-    lint_job = jobs.fetch('lint')
-
     expect(lint_job['if']).to be_nil
     expect(lint_job.fetch('steps')).to include(a_hash_including('run' => 'bundle exec rake lint'))
   end
@@ -62,14 +61,29 @@ RSpec.describe 'GitHub Actions test workflow' do
     end
   end
 
-  it 'checks all workflows with a verified actionlint binary' do
-    steps = jobs.fetch('lint').fetch('steps')
-    check = steps.find { |step| step['name'] == 'Run actionlint' }
+  it 'restores the actionlint archive before running actionlint' do
+    steps = lint_job.fetch('steps')
+    cache = steps.find { |step| step['name'] == 'Cache actionlint archive' }
 
+    expect(cache.fetch('uses')).to start_with('actions/cache@')
+    expect(cache.fetch('with')).to include(
+      'path' => '${{ runner.temp }}/actionlint_${{ env.ACTIONLINT_VERSION }}_linux_amd64.tar.gz',
+      'key' => 'actionlint-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}'
+    )
+    expect(steps.index(cache)).to be < steps.index { |step| step['name'] == 'Run actionlint' }
+  end
+
+  it 'downloads actionlint only on cache misses and verifies it on every run' do
+    check = lint_job.fetch('steps').find { |step| step['name'] == 'Run actionlint' }
+    script = check.fetch('run')
+
+    expect(lint_job.fetch('env')).to include(
+      'ACTIONLINT_VERSION' => a_string_matching(/\A\d+\.\d+\.\d+\z/),
+      'ACTIONLINT_SHA256' => a_string_matching(/\A[0-9a-f]{64}\z/)
+    )
     expect(check).not_to have_key('if')
-    expect(check.fetch('env').fetch('ACTIONLINT_SHA256')).to match(/\A[0-9a-f]{64}\z/)
-    expect(check.fetch('run')).to include('sha256sum --check')
-    expect(check.fetch('run').lines.last.strip).to eq('"$RUNNER_TEMP/actionlint"')
+    expect(script).to match(%r{if \[\[ ! -f "\$RUNNER_TEMP/\$archive" \]\]; then\s+curl .*?^fi\n.*sha256sum --check}m)
+    expect(script.lines.last.strip).to eq('"$RUNNER_TEMP/actionlint"')
   end
 
   it 'uses the locked Bundler version and caches gems for lint and test jobs' do
