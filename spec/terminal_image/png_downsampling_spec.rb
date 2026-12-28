@@ -21,6 +21,43 @@ RSpec.describe 'PNG preview decoding' do
     end)
   end
 
+  describe 'full-width RGB8 scanlines' do
+    let(:source) { ChunkyPNG::Image.new(2, 4, colors.first) }
+    let(:blob) { source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR, filtering: ChunkyPNG::FILTER_SUB) }
+    let(:stream) { TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob)) }
+    let(:decoder) { TerminalImage.const_get(:PngPixelDecoder).build(stream, 3) }
+    let(:scanline) { TerminalImage.const_get(:PngScanline).new(7, 3) }
+
+    it 'decodes alternating Sub rows directly from both offsets of the same buffer' do
+      data = (1..4).map { |n| [1, n, 2, 3, 4, 5, 6].pack('C*') }.join
+      storage = nil
+      4.times do |row|
+        scanline.decode(data, row * 7, row, true) do |buffer, offset|
+          storage ||= buffer
+          expect(decoder).to receive(:decode_row_pixels).with(equal(storage), (row % 2) * 7, 2).and_call_original
+          expect(decoder.decode_full_row(buffer, offset, 7, 2))
+            .to eq([ChunkyPNG::Color.rgb(row + 1, 2, 3), ChunkyPNG::Color.rgb(row + 5, 7, 9)])
+        end
+      end
+    end
+
+    it 'decodes an unfiltered final row ending at the source boundary' do
+      data = [0, 1, 2, 3, 4, 5, 6].pack('C*').freeze
+      scanline.decode(data, 0, 0, true, final: true) do |buffer, offset|
+        expect(decoder.decode_full_row(buffer, offset, 7, 2))
+          .to eq([ChunkyPNG::Color.rgb(1, 2, 3), ChunkyPNG::Color.rgb(4, 5, 6)])
+      end
+    end
+
+    it 'includes the trailing byte in the scanline budget before inflation' do
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', 5 * 7)
+      expect(Zlib::Inflate).not_to receive(:new)
+
+      expect { TerminalImage::PngPreviewDecoder.decode(stream, 2, 4) }
+        .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+    end
+  end
+
   describe 'indexed PNG palettes' do
     let(:source) { ChunkyPNG::Image.new(2, 1, colors.first) }
     let(:stream) { source.to_datastream(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 8) }
