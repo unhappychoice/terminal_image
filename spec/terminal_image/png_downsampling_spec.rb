@@ -116,6 +116,50 @@ RSpec.describe 'PNG preview decoding' do
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid PNG preview dimensions: 1x0')
   end
 
+  describe 'full-width RGB8 rows' do
+    let(:source) { ChunkyPNG::Image.new(2, 4, (1..8).map { |i| ChunkyPNG::Color.rgb(i, i + 10, i + 20) }) }
+    let(:line_size) { 1 + (source.width * 3) }
+    let(:budget) { (5 * line_size) + 1 }
+    let(:stream) do
+      blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR, filtering: ChunkyPNG::FILTER_SUB)
+      TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    end
+
+    it 'decodes both alternating offsets directly from the same reconstruction buffer at the exact budget' do
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget)
+      rows = []
+      expect(TerminalImage.const_get(:PngPixelDecoder)).to receive(:build).and_wrap_original do |build, *args|
+        build.call(*args).tap do |decoder|
+          allow(decoder).to receive(:decode_row_pixels).and_wrap_original do |decode, buffer, offset, width|
+            rows << [buffer.object_id, offset]
+            decode.call(buffer, offset, width)
+          end
+        end
+      end
+
+      expect(TerminalImage::PngPreviewDecoder.decode(stream, source.width, source.height).pixels).to eq(source.pixels)
+      expect(rows.map(&:first).uniq.size).to eq(1)
+      expect(rows.map(&:last)).to eq([0, line_size, 0, line_size])
+    end
+
+    it 'counts the trailing byte before inflating' do
+      stub_const('TerminalImage::BoundedPngDatastream::SCANLINE_MEMORY_BUDGET', budget - 1)
+      expect(Zlib::Inflate).not_to receive(:new)
+
+      expect { TerminalImage::PngPreviewDecoder.decode(stream, source.width, source.height) }
+        .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
+    end
+
+    it 'decodes an unfiltered final row ending at the source buffer boundary' do
+      png = source.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR, filtering: ChunkyPNG::FILTER_NONE)
+      decoder = TerminalImage.const_get(:PngPixelDecoder).build(png, 3)
+      buffer = png.imagedata.freeze
+
+      expect(decoder.decode_full_row(buffer, buffer.bytesize - line_size, line_size, source.width))
+        .to eq(source.row(source.height - 1))
+    end
+  end
+
   it 'samples RGB pixels at a nonzero row offset without slicing the source string' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
     decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, 3)
