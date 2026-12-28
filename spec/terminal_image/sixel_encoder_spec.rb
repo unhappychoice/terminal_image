@@ -59,6 +59,51 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  it 'passes unrecognized input to the converter without measuring it for an unsized preview' do
+    expect(FastImage).not_to receive(:size)
+    command = [['img2sixel', 'img2sixel'], '-S']
+    expect(described_class.const_get(:Converter)).to receive(:run).with(anything, command, nil)
+
+    described_class::Backend.new('img2sixel').encode(StringIO.new('unknown'))
+  end
+
+  context 'when sizing relies on FastImage fallback dimensions' do
+    let(:backend) { described_class::Backend.new('img2sixel') }
+    let(:converter) { described_class.const_get(:Converter) }
+
+    before do
+      allow(FastImage).to receive(:type).and_return(:webp)
+    end
+
+    %i[encode show].each do |method|
+      it "rejects oversized dimensions before fitting or converting via #{method}" do
+        File.open('spec/files/sample.webp', 'rb') do |file|
+          file.pos = 3
+          allow(FastImage).to receive(:size).with(file).and_return([10_000, 6000])
+          expect(TerminalImage::PreviewSize).not_to receive(:fit)
+          expect(converter).not_to receive(:run)
+
+          args = method == :show ? [file, StringIO.new] : [file]
+          expect { backend.public_send(method, *args, [100, 60]) }
+            .to raise_error(TerminalImage::ImageTooLarge, /10000x6000 exceeds the 50000000 pixel limit/)
+          expect(file.pos).to eq(3)
+        end
+      end
+    end
+
+    it 'fits dimensions at the pixel limit and restores the file position' do
+      File.open('spec/files/sample.webp', 'rb') do |file|
+        file.pos = 3
+        allow(FastImage).to receive(:size).with(file).and_return([10_000, 5000])
+        command = [['img2sixel', 'img2sixel'], '-S', '-w', '100', '-h', '50']
+        expect(converter).to receive(:run).with(file, command, nil)
+
+        backend.encode(file, [100, 60])
+        expect(file.pos).to eq(3)
+      end
+    end
+  end
+
   context 'when the TGA raster exceeds the source pixel limit' do
     before do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('/stub/img2sixel')
