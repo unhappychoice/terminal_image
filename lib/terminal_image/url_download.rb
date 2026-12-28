@@ -177,7 +177,7 @@ module TerminalImage
             uri = redirect_uri(uri, redirect, visited.size)
             target_connection = redirect_connection(uri, visited)
             # Leaving the response block early skips Net::HTTP's automatic body read.
-            return [uri, target_connection] unless target_connection == connection
+            return [uri, target_connection] if target_connection != connection || redirect.connection_close?
           end
           return if response.is_a?(Net::HTTPSuccess)
 
