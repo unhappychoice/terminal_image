@@ -103,6 +103,26 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  it 'rejects an empty hostname before connecting to a local listener' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      url = "http://:#{server.addr[1]}/sample.png?signature=private"
+      expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 2) }
+        .to raise_error(ArgumentError, 'Missing HTTP hostname')
+      expect(server.wait_readable(0)).to be_nil
+    end
+  end
+
+  it 'rejects a redirect with an empty hostname before connecting to a local listener' do
+    TCPServer.open('127.0.0.1', 0) do |server|
+      target = "http://:#{server.addr[1]}/sample.png?signature=private"
+      with_responses("HTTP/1.1 302 Found\r\nLocation: #{target}\r\nContent-Length: 0\r\n\r\n") do |url|
+        expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 2) }
+          .to raise_error(ArgumentError, 'Missing HTTP hostname')
+      end
+      expect(server.wait_readable(0)).to be_nil
+    end
+  end
+
   it 'rejects an initial URL before connecting to the truncated port' do
     with_wrapped_port do |port|
       url = "http://127.0.0.1:#{port}/sample.png?signature=private"
@@ -169,13 +189,11 @@ RSpec.describe 'URL downloads' do
           path = destination == server ? '/final.png' : '/sample.png'
           location = "http://127.0.0.1:#{destination.addr[1]}#{path}"
           connection = destination == server ? 'close' : 'keep-alive'
-          body = destination == server ? '' : 'x'
-          length = destination == server ? 0 : 1024 * 1024
           worker = Thread.new do
             respond(server) do |socket|
-              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: #{length}\r\n" \
-                           "Connection: #{connection}\r\n\r\n#{body}")
-              socket.eof? if destination != server
+              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: 10\r\n" \
+                           "Connection: #{connection}\r\n\r\nx")
+              socket.eof?
             end
             respond(destination) do |socket, request|
               send_image(socket, image)
@@ -226,15 +244,15 @@ RSpec.describe 'URL downloads' do
     end
   end
 
-  it 'keeps the remaining byte budget when a redirect closes the connection' do
-    body = 'x' * (TerminalImage::URLDownload::MAX_BYTES - 3)
-    redirect = "HTTP/1.1 302 Found\r\nLocation: /final.png\r\nConnection: close\r\n" \
-               "Content-Length: #{body.bytesize}\r\n\r\n#{body}"
+  it 'does not charge a skipped closing redirect body against the byte budget' do
+    stub_const('TerminalImage::URLDownload::MAX_BYTES', 4)
+    redirect = "HTTP/1.1 302 Found\r\nLocation: /final.png\r\nConnection: close\r\nContent-Length: 4\r\n\r\nskip"
     response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nxxxx"
 
     with_responses(redirect, response) do |url|
-      expect { TerminalImage::URLDownload.write(url, StringIO.new, timeout: 5) }
-        .to raise_error(TerminalImage::ImageTooLarge, /byte limit/)
+      file = StringIO.new
+      TerminalImage::URLDownload.write(url, file, timeout: 2)
+      expect(file.string).to eq('xxxx')
     end
   end
 
@@ -291,6 +309,16 @@ RSpec.describe 'URL downloads' do
       expect(TerminalImage).to receive(renderer) { |file, **| expect(file.read).to eq(image) }
 
       with_responses(response) { |url| TerminalImage.public_send(method, url) }
+    end
+
+    it "rejects a single oversized trailer line below the framing budget before rendering from #{method}" do
+      response = chunked_image_response(trailer: "X-Test: #{'x' * (2 * 1024 * 1024)}\r\n\r\n")
+      expect(TerminalImage).not_to receive(renderer)
+
+      with_responses(response) do |url|
+        expect { TerminalImage.public_send(method, url) }
+          .to raise_error(Net::HTTPBadResponse, 'response line too long')
+      end
     end
 
     {

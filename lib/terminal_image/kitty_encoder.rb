@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'fastimage'
 require 'stringio'
 require 'terminal_image/base64_payload'
 require 'terminal_image/bounded_png_datastream'
+require 'terminal_image/image_dimensions'
 require 'terminal_image/png_preview_decoder'
 require 'terminal_image/png_preview_writer'
 require 'terminal_image/preview_size'
@@ -13,11 +13,12 @@ module TerminalImage
     CHUNK_SIZE = 4096
     RAW_CHUNK_SIZE = CHUNK_SIZE / 4 * 3
 
-    def self.prepare(file, bounds)
-      dimensions = image_dimensions(file)
-      return [file] if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
+    def self.prepare(file, bounds, retain_output: false, &)
+      dimensions = ImageDimensions.probe(file)
+      return yield file if dimensions.zip(bounds).all? { |pixels, limit| pixels <= limit }
 
-      [resized_png(file, bounds)]
+      check_size = Base64Payload.method(:check_raw_size) if retain_output
+      with_resized_png(file, bounds, check_size:, &)
     end
 
     def self.show(file, output)
@@ -27,6 +28,7 @@ module TerminalImage
 
     def self.encode(file)
       output = +''
+      Base64Payload.check_file_size(file)
       each_frame(file) { |frame| Base64Payload.append(output, frame) }
       output
     end
@@ -41,24 +43,15 @@ module TerminalImage
       end
     end
 
-    def self.image_dimensions(file)
-      file.rewind
-      width, height = FastImage.size(file)
-      return [width, height] if width&.positive? && height&.positive?
-
-      raise UnsupportedFormat, 'Could not determine image dimensions'
-    end
-    private_class_method :image_dimensions
-
-    def self.resized_png(file, bounds)
+    def self.with_resized_png(file, bounds, check_size:, &)
       file.rewind
       stream = BoundedPngDatastream.from_io(file)
       header = stream.header_chunk
       fitted = PreviewSize.fit(header.width, header.height, *bounds)
-      return PngPreviewWriter.spool(stream, *fitted) if header.interlace == ChunkyPNG::INTERLACING_NONE
+      return PngPreviewWriter.spool(stream, *fitted, check_size:, &) if header.interlace == ChunkyPNG::INTERLACING_NONE
 
-      StringIO.new(PngPreviewDecoder.decode(stream, *fitted).to_blob)
+      yield StringIO.new(PngPreviewDecoder.decode(stream, *fitted).to_blob)
     end
-    private_class_method :resized_png
+    private_class_method :with_resized_png
   end
 end
