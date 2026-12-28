@@ -92,3 +92,15 @@ size limit, it uses the smaller of that width and the requested number of
 columns, with up to two image pixel rows per requested terminal row. It looks
 for ImageMagick on `PATH` to convert JPEG, GIF, and WebP images. See the
 [ANSI fallback format requirements](https://github.com/unhappychoice/terminal_image/blob/master/README.md#fallback) for conversion restrictions.
+
+### Converter lookup
+
+For each command (`img2sixel`, `magick`, or `convert`), TerminalImage searches
+`PATH` directories in order. An empty entry means the current working directory,
+even when the entire value is empty. If `PATH` is unset, TerminalImage finds
+no converters.
+
+On Windows, TerminalImage tries the extensions in `PATHEXT` in order within
+each directory. For example, with `PATHEXT=.BAT;.EXE`, it checks
+`img2sixel.BAT` before `img2sixel.EXE`. On POSIX systems, it ignores
+`PATHEXT` and looks for the command name without an extension.
