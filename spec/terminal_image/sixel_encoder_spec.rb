@@ -588,27 +588,61 @@ RSpec.describe TerminalImage::SixelEncoder do
     expect(source.pos).to eq(3)
   end
 
-  it 'removes the normalized tempfile when the conversion deadline expires during a raster read' do
-    stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.5)
-    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
-    source = StringIO.new("P6\n1 1\n65535\n".b)
-    source.pos = 3
-    allow(source).to receive(:read).with(4096).and_call_original
-    allow(source).to receive(:read).with(6) { sleep 5 }
-    normalized_path = nil
-    expect(Tempfile).to receive(:create).once.and_wrap_original do |create, &block|
-      create.call do |file|
-        normalized_path = file.path
-        block.call(file)
+  describe 'temporary converter input' do
+    [
+      ['16-bit PPM', "P6\n1 1\n65535\n\xff\xff\x80\0\0\0".b, "P6\n1 1\n255\n\xff\x80\0".b],
+      ['spaced Sixel', "\eP 0; 1q ~\e\\".b, "\eP0;1q ~\e\\".b],
+      ['unmodified StringIO', "P5\n1 1\n255\n\xff".b, "P5\n1 1\n255\n\xff".b]
+    ].each do |format, bytes, expected|
+      it "rewinds and removes the binary file for #{format}" do
+        path = nil
+        expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+          path = input.path
+          expect(input).to be_binmode
+          expect(input.pos).to eq(0)
+          expect(input.read).to eq(expected)
+          'preview'
+        end
+
+        expect(described_class.render(StringIO.new(bytes), '/stub/img2sixel', nil)).to eq('preview')
+        expect(File.exist?(path)).to be(false)
       end
     end
-    expect(Process).not_to receive(:spawn)
 
-    expect { TerminalImage.encode(source, sixel: true) }
-      .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
-    expect(source).to have_received(:read).with(6)
-    expect(File.exist?(normalized_path)).to be(false)
-    expect(source.pos).to eq(3)
+    context 'when normalization fails' do
+      let(:source) { StringIO.new("P6\n1 1\n65535\n".b) }
+
+      before do
+        allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+        source.pos = 3
+        expect(Tempfile).to receive(:create).once.and_wrap_original do |create, &block|
+          create.call do |file|
+            @normalized_path = file.path
+            block.call(file)
+          end
+        end
+        expect(Process).not_to receive(:spawn)
+      end
+
+      it 'removes the normalized tempfile after a truncated raster' do
+        expect { TerminalImage.encode(source, sixel: true) }
+          .to raise_error(TerminalImage::ConversionError, 'Truncated 16-bit PPM raster')
+        expect(File.exist?(@normalized_path)).to be(false)
+        expect(source.pos).to eq(3)
+      end
+
+      it 'removes the normalized tempfile when the conversion deadline expires during a raster read' do
+        stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.5)
+        allow(source).to receive(:read).with(4096).and_call_original
+        allow(source).to receive(:read).with(6) { sleep 5 }
+
+        expect { TerminalImage.encode(source, sixel: true) }
+          .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+        expect(source).to have_received(:read).with(6)
+        expect(File.exist?(@normalized_path)).to be(false)
+        expect(source.pos).to eq(3)
+      end
+    end
   end
 
   [nil, [2, 1]].each do |size|

@@ -134,27 +134,36 @@ module TerminalImage
     module InputPreparation
       private
 
-      def with_converter_input(file, header, &)
+      def with_converter_input(file, header, &convert)
         case header
         when PNMHeader::Metadata
-          return normalize_pnm(file, header, &) if header.normalize?
+          if header.normalize?
+            file.pos = header.raster_position
+            return with_temporary_input(convert) { |buffer| write_normalized_pnm(file, buffer, header) }
+          end
         when SixelInputSize::Metadata
           header_size = header.header_size if header.spaced
         end
-        file.rewind
-        with_file_input(file, header_size, &)
+        with_file_input(file, header_size, &convert)
       end
 
-      def with_file_input(file, header_size)
+      def with_file_input(file, header_size, &convert)
+        file.rewind
         input = IO.try_convert(file) unless header_size
         return yield input if input
 
-        with_conversion_tempfile do |buffer|
-          buffer.binmode
+        with_temporary_input(convert) do |buffer|
           copy_sixel_header(file, buffer, header_size) if header_size
           IO.copy_stream(file, buffer)
-          buffer.rewind
+        end
+      end
+
+      def with_temporary_input(convert)
+        with_conversion_tempfile do |buffer|
+          buffer.binmode
           yield buffer
+          buffer.rewind
+          convert.call(buffer)
         end
       end
 
@@ -178,16 +187,6 @@ module TerminalImage
       SAMPLE_VALUES = 1 << 16
 
       private
-
-      def normalize_pnm(file, header)
-        file.pos = header.raster_position
-        with_conversion_tempfile do |buffer|
-          buffer.binmode
-          write_normalized_pnm(file, buffer, header)
-          buffer.rewind
-          yield buffer
-        end
-      end
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
