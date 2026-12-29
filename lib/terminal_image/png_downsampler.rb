@@ -23,6 +23,14 @@ module TerminalImage
       (((2 * target) + 1) * source_size) / (2 * target_size)
     end
 
+    def self.byte_position(column, pixel_size)
+      1 + (column * pixel_size)
+    end
+
+    def self.packed_byte_position(column, depth)
+      1 + ((column * depth) >> 3)
+    end
+
     def self.sparse_byte_positions(columns, depth, pixel_size, byte_count)
       if depth < 8
         return if full_packed_byte_coverage?(columns, depth, byte_count)
@@ -36,7 +44,7 @@ module TerminalImage
     BytePositions = Data.define(:columns, :pixel_size) do
       def each
         columns.each do |column|
-          start = 1 + (column * pixel_size)
+          start = PngSampling.byte_position(column, pixel_size)
           pixel_size.times { |index| yield start + index }
         end
       end
@@ -49,7 +57,7 @@ module TerminalImage
 
     def self.packed_byte_positions(columns, depth)
       columns.each_with_object([]) do |x, positions|
-        position = 1 + ((x * depth) / 8)
+        position = packed_byte_position(x, depth)
         positions << position unless positions.last == position
       end
     end
@@ -59,10 +67,10 @@ module TerminalImage
 
       covered = 0
       columns.each do |x|
-        byte = (x * depth) / 8
-        return false if byte > covered
+        position = packed_byte_position(x, depth)
+        return false if position > covered + 1
 
-        covered += 1 if byte == covered
+        covered = position
       end
       covered == byte_count
     end
@@ -344,7 +352,8 @@ module TerminalImage
     def sample_bytes(buffer, offset, columns)
       sample = "\x00".b * (1 + (columns.size * @pixel_size))
       columns.each_with_index do |x, index|
-        sample.bytesplice(1 + (index * @pixel_size), @pixel_size, buffer, offset + 1 + (x * @pixel_size), @pixel_size)
+        source = offset + PngSampling.byte_position(x, @pixel_size)
+        sample.bytesplice(1 + (index * @pixel_size), @pixel_size, buffer, source, @pixel_size)
       end
       sample
     end
@@ -358,9 +367,9 @@ module TerminalImage
     end
 
     def packed_value(buffer, offset, column, bits)
-      position = column * bits
-      source = offset + 1 + (position >> 3)
-      (buffer.getbyte(source) >> (8 - bits - (position & 7))) & ((1 << bits) - 1)
+      source = offset + PngSampling.packed_byte_position(column, bits)
+      shift = 8 - bits - ((column * bits) & 7)
+      (buffer.getbyte(source) >> shift) & ((1 << bits) - 1)
     end
 
     def write_packed_value(sample, index, bits, value)
@@ -714,7 +723,7 @@ module TerminalImage
     end
 
     def decode_sample(buffer, offset, columns)
-      columns.map { |x| decode_pixel(buffer, offset + 1 + (x * @pixel_size)) }
+      columns.map { |x| decode_pixel(buffer, offset + PngSampling.byte_position(x, @pixel_size)) }
     end
 
     private

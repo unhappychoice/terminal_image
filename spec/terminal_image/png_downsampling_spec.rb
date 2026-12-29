@@ -190,6 +190,29 @@ RSpec.describe 'PNG preview decoding' do
       .to raise_error(ChunkyPNG::ExpectationFailed, 'Invalid PNG preview dimensions: 1x0')
   end
 
+  it 'reconstructs shared packed bytes once and reads samples on both sides of a byte boundary' do
+    stream = ChunkyPNG::Image.new(12, 1, ChunkyPNG::Color::BLACK).to_datastream(color_mode: ChunkyPNG::COLOR_GRAYSCALE)
+    stream.header_chunk.depth = 2
+    decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, 1)
+    columns = [2, 3, 4]
+    sampling = TerminalImage.const_get(:PngSampling)
+    expect(sampling.sparse_byte_positions(columns, 2, 1, 3)).to eq([1, 2])
+
+    buffer = "prefix\x00\x06\xc0\x00".b
+    expected = [85, 170, 255].map { |value| ChunkyPNG::Color.grayscale(value) }
+    expect(decoder.decode_sample(buffer, 6, columns)).to eq(expected)
+  end
+
+  it 'enumerates the bytes of selected RGB pixels only when needed' do
+    columns = Enumerator.new(2) do |samples|
+      samples << 1
+      raise 'Read beyond the first pixel'
+    end
+    positions = TerminalImage.const_get(:PngSampling).sparse_byte_positions(columns, 8, 3, 12)
+
+    expect(positions.enum_for(:each).take(3)).to eq([4, 5, 6])
+  end
+
   it 'samples RGB pixels at a nonzero row offset without slicing the source string' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
     decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, 3)
