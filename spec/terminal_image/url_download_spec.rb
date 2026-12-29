@@ -5,14 +5,11 @@ require 'socket'
 require 'terminal_image'
 
 RSpec.describe 'URL downloads' do
-  def with_responses(*responses, delay: 0)
+  def with_responses(*responses)
     TCPServer.open('127.0.0.1', 0) do |server|
       worker = Thread.new do
         responses.each do |response|
-          respond(server) do |socket|
-            sleep delay
-            socket.write(response)
-          end
+          respond(server) { |socket| socket.write(response) }
         end
       rescue Errno::ECONNRESET, Errno::EPIPE
         # The client can close the connection while rejecting the response.
@@ -362,18 +359,26 @@ RSpec.describe 'URL downloads' do
       end
     end
 
-    it "renders from #{method} after the HTTP client's default read timeout" do
+    it "uses the remaining download time for each connection and renders from #{method}" do
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+      read_timeouts = []
       http_class = TerminalImage::URLDownload.const_get(:HTTP)
-      allow(http_class).to receive(:new).and_wrap_original do |build, *args|
-        build.call(*args).tap { |http| http.read_timeout = 0.05 }
+      allow(http_class).to receive(:start).and_wrap_original do |start, *args, &block|
+        start.call(*args) do |http|
+          read_timeouts << http.read_timeout
+          block.call(http).tap { now += 15 }
+        end
       end
 
       path = 'spec/files/sample.png'
       image = File.binread(path)
+      redirect = "HTTP/1.1 302 Found\r\nLocation: /final.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
       response = "HTTP/1.1 200 OK\r\nContent-Length: #{image.bytesize}\r\n\r\n#{image}"
       preview = File.open(path, 'rb') { |file| TerminalImage.encode(file, sixel: false) }
 
-      with_responses(response, delay: 0.15) do |url|
+      with_responses(redirect, response) do |url|
         render = -> { TerminalImage.public_send(method, url, sixel: false, download_timeout: 90) }
         if method == :show_url
           expect(&render).to output("#{preview}\n").to_stdout
@@ -381,6 +386,7 @@ RSpec.describe 'URL downloads' do
           expect(render.call).to eq(preview)
         end
       end
+      expect(read_timeouts).to eq([90, 75])
     end
 
     it "enforces the same deadline across redirect connections from #{method}" do
