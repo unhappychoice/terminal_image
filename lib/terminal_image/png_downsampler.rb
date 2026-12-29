@@ -517,7 +517,7 @@ module TerminalImage
 
     def decode(source, source_offset, row, sampled, final: false, &)
       filter = effective_filter(source.getbyte(source_offset), row)
-      resolve_deferred(filter, row) if @deferred_source
+      resolve_deferred(filter, row, sampled) if @deferred_source
       if !sampled && DEFERRED_FILTERS.include?(filter)
         @deferred_source = source
         @deferred_offset = source_offset
@@ -542,10 +542,11 @@ module TerminalImage
       filter > ChunkyPNG::FILTER_SUB
     end
 
-    def resolve_deferred(filter, row)
+    def resolve_deferred(filter, row, sampled)
       if depends_on_previous?(filter)
         deferred_filter = @deferred_source.getbyte(@deferred_offset)
-        unless decode_sparse_up(@deferred_source, @deferred_offset, row - 1, deferred_filter)
+        sparse = !sampled || filter == ChunkyPNG::FILTER_UP
+        unless sparse && decode_sparse_up(@deferred_source, @deferred_offset, row - 1, deferred_filter)
           decode_full(@deferred_source, @deferred_offset, row - 1, deferred_filter, false)
         end
       end
