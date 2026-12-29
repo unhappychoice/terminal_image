@@ -877,6 +877,18 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   %i[average paeth].each do |filter|
+    it "reconstructs isolated Up rows directly before sampled #{filter} rows" do
+      source = image.resample_nearest_neighbor(image.width, 10)
+      blob = filtered_stream(source, [:none, filter] + ([:up, filter] * 4)).to_blob
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 5)
+      stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
+      expect(Tempfile).not_to receive(:new)
+      expect(TerminalImage.const_get(:PngUpReplay)).not_to receive(:new)
+
+      expect(TerminalImage::PngDownsampler.new(stream, 7, 5).decode.pixels).to eq(expected.pixels)
+    end
+
     it "discards pending Up rows and unsampled #{filter} when the next row is independent" do
       stream = filtered_stream(image, [:up, :up, filter, :none])
       data = Zlib.inflate(stream.data_chunks.map(&:content).join)
@@ -1027,10 +1039,11 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   %i[average paeth].product(%i[in_memory creation_failure]).each do |filter, storage|
-    it "restores a deferred Sub row only once before Up and #{filter} with #{storage} replay storage" do
-      blob = filtered_stream(image, [:sub, :up, filter] + ([:none] * 8)).to_blob
+    it "restores a deferred Sub row only once before an Up run and sampled #{filter} with #{storage} replay storage" do
+      source = image.resample_nearest_neighbor(image.width, 7)
+      blob = filtered_stream(source, [:sub, :up, :up, filter]).to_blob
       stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
-      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 2)
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(7, 1)
       if storage == :creation_failure
         stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
         expect(Tempfile).to receive(:new).once.and_raise(Errno::EACCES)
@@ -1038,12 +1051,16 @@ RSpec.describe 'PNG preview decoding' do
 
       expect(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
         build.call(*args).tap do |scanline|
+          if storage == :in_memory
+            expect(scanline).to receive(:sample_up).once.and_call_original
+            expect(scanline).to receive(:replay_up_rows).with(2).once.and_call_original
+          end
           allow(scanline).to receive(:unfilter).and_call_original
           expect(scanline).to receive(:unfilter).with(anything, anything, 0).once.and_call_original
         end
       end
 
-      expect(TerminalImage::PngDownsampler.new(stream, 7, 2).decode.pixels).to eq(expected.pixels)
+      expect(TerminalImage::PngDownsampler.new(stream, 7, 1).decode.pixels).to eq(expected.pixels)
     end
   end
 
