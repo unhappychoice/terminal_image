@@ -269,7 +269,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       let(:bytes) { "\x90q".b + ('?' * (16 * 1024)) + "\x9c".b }
 
       before do
-        stub_const('TerminalImage::SixelEncoder::MAX_OUTPUT_BYTES', bytes.bytesize - 1)
+        stub_const('TerminalImage::RetainedOutput::MAX_BYTES', bytes.bytesize - 1)
         allow(TerminalImage::URLDownload).to receive(:write) { |_, file, **| file.write('image') }
       end
 
@@ -284,7 +284,7 @@ RSpec.describe TerminalImage::SixelEncoder do
       end
 
       it 'preserves every binary byte at the limit across multiple reads' do
-        stub_const('TerminalImage::SixelEncoder::MAX_OUTPUT_BYTES', bytes.bytesize)
+        stub_const('TerminalImage::RetainedOutput::MAX_BYTES', bytes.bytesize)
         write_converter(bytes)
         expect(TerminalImage.encode(StringIO.new('image'), sixel: true)).to eq(bytes)
       end

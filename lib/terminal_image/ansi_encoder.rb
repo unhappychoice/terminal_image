@@ -7,6 +7,7 @@ require 'terminal_image/png_converter'
 require 'terminal_image/png_preview_decoder'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
+require 'terminal_image/retained_output'
 
 module TerminalImage
   # Renders a PNG with 24-bit ANSI colors, two pixel rows per character cell.
@@ -19,15 +20,13 @@ module TerminalImage
     RESET = "\e[0m"
     DEFAULT_WIDTH = 80
     MIN_VISIBLE_ALPHA = 128
-    MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 
     class << self
       def encode(file, width: terminal_width, height: nil)
         output = +''
-        each_row_pair(file, width, height, max_bytes: MAX_OUTPUT_BYTES) do |top, bottom|
-          separator = output.empty? ? '' : "\n"
-          remaining = MAX_OUTPUT_BYTES - output.bytesize - separator.bytesize
-          output << separator << encode_line(top, bottom, remaining)
+        each_row_pair(file, width, height, retain_output: true) do |top, bottom|
+          output << "\n" unless output.empty?
+          output << encode_line(top, bottom, output.bytesize)
         end
         output
       end
@@ -53,12 +52,12 @@ module TerminalImage
         nil
       end
 
-      def each_row_pair(file, width, height, max_bytes: nil)
+      def each_row_pair(file, width, height, retain_output: false)
         file.rewind
         stream = BoundedPngDatastream.from_io(file)
         header = stream.header_chunk
         fitted = PreviewSize.fit(header.width, header.height, width, height)
-        consume_bytes(max_bytes, minimum_output_bytes(*fitted)) if max_bytes
+        RetainedOutput.check('ANSI', minimum_output_bytes(*fitted)) if retain_output
 
         PngPreviewDecoder.each_row(stream, *fitted).each_slice(2) do |top, bottom|
           yield top, bottom || []
@@ -71,20 +70,18 @@ module TerminalImage
         (rows * blank_row_bytes) + (rows - 1)
       end
 
-      def encode_line(top, bottom, remaining = nil)
+      def encode_line(top, bottom, used = nil)
         output = +''
-        remaining = consume_bytes(remaining, RESET.bytesize) if remaining
+        used = count_bytes(used, RESET.bytesize) if used
         each_styled_cell(top, bottom) do |foreground, background, glyph|
-          remaining = consume_bytes(remaining, foreground.bytesize + background.bytesize + glyph.bytesize) if remaining
+          used = count_bytes(used, foreground.bytesize + background.bytesize + glyph.bytesize) if used
           output << foreground << background << glyph
         end
         output << RESET
       end
 
-      def consume_bytes(remaining, bytes)
-        raise ImageTooLarge, "ANSI output exceeds the #{MAX_OUTPUT_BYTES} byte limit" if bytes > remaining
-
-        remaining - bytes
+      def count_bytes(used, bytes)
+        RetainedOutput.check('ANSI', used + bytes)
       end
 
       def each_styled_cell(top, bottom)

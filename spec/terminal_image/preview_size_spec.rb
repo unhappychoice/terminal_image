@@ -248,13 +248,13 @@ RSpec.describe 'bounded previews' do
 
         it 'preserves exact-fit frames, checks framing overhead and streams larger previews' do
           expected = TerminalImage.encode(source, size: size)
-          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+          stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize)
           expect(TerminalImage.encode(source, size: size)).to eq(expected)
 
-          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+          stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize - 1)
           expect { TerminalImage.encode(source, size: size) }.to raise_error(TerminalImage::ImageTooLarge)
 
-          stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+          stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 24_000)
           expect { TerminalImage.show(source, size: size) }.to output("#{expected}\n").to_stdout
         end
       end
