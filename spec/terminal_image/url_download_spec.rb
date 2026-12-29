@@ -360,7 +360,7 @@ RSpec.describe 'URL downloads' do
     end
 
     it "uses the remaining download time for each connection and renders from #{method}" do
-      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      now = 100
       allow(Process).to receive(:clock_gettime).and_call_original
       allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
       read_timeouts = []
