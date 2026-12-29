@@ -29,6 +29,10 @@ jobs:
         run: bundle exec rake lint
       - name: Lint the setup script
         run: shellcheck bin/setup
+      - name: Check setup script formatting
+        run: |
+          sudo apt-get install -y shfmt
+          shfmt -d bin/setup
       - name: Cache actionlint archive
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

@@ -35,6 +35,8 @@ check for remaining offenses.
 
 Install [ShellCheck](https://www.shellcheck.net/) and run `shellcheck bin/setup`
 to lint the Bash setup script.
+Install [shfmt](https://github.com/mvdan/sh) and run `shfmt -d bin/setup`
+to check its formatting or `shfmt -w bin/setup` to apply fixes.
 
 Install [actionlint](https://github.com/rhysd/actionlint) and run `actionlint`
 from the repository root to check the GitHub Actions workflows.
