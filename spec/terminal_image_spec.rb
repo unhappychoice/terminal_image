@@ -944,6 +944,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       before do
         redirect = Net::HTTPFound.new('1.1', '302', 'Found')
         redirect['Location'] = '/redirected.png'
+        redirect['Content-Length'] = '0'
         allow(redirect).to receive(:read_body)
         expect(http).to receive(:request).with(have_attributes(path: '/sample.png'))
                                          .ordered.and_yield(redirect).and_return(redirect)
@@ -983,6 +984,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       stub_const('TerminalImage::URLDownload::MAX_BYTES', image.bytesize + redirect_body.bytesize)
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/redirected.png?signature=redirect%2Fsignature'
+      redirect['Content-Length'] = redirect_body.bytesize.to_s
       allow(redirect).to receive(:read_body).and_yield(redirect_body)
       expect(http).to receive(:request).with(have_attributes(path: '/sample.png?token=image%2Ftoken'))
                                        .ordered.and_yield(redirect).and_return(redirect)
@@ -1024,6 +1026,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     it 'rejects an oversized redirect body before following the redirect' do
       redirect = Net::HTTPFound.new('1.1', '302', 'Found')
       redirect['Location'] = '/redirected.png'
+      redirect['Transfer-Encoding'] = 'chunked'
       allow(redirect).to receive(:read_body).and_yield(image + 'a')
       expect(http).to receive(:request).once.and_yield(redirect)
       expect(TerminalImage).not_to receive(:encode)

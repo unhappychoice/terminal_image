@@ -184,12 +184,16 @@ module TerminalImage
             uri = redirect_uri(uri, redirect, visited.size)
             target_connection = redirect_connection(uri, visited)
             # Leaving the response block early skips Net::HTTP's automatic body read.
-            return [uri, target_connection] if target_connection != connection || redirect.connection_close?
+            return [uri, target_connection] if target_connection != connection || reconnect?(redirect)
           end
           return if response.is_a?(Net::HTTPSuccess)
 
           reused = true
         end
+      end
+
+      def reconnect?(redirect)
+        redirect.connection_close? || (redirect.content_length.nil? && !redirect.chunked?)
       end
 
       def receive(uri, budget, http, reused:)
