@@ -82,7 +82,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
         image = ChunkyPNG::Image.new(2, 3, transparent)
         blob = image.to_blob(interlace: interlace)
         row = "\e[49m  \e[0m"
-        stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', row.bytesize * 2)
+        stub_const('TerminalImage::RetainedOutput::MAX_BYTES', row.bytesize * 2)
         expect(TerminalImage::PngPreviewDecoder).not_to receive(:each_row)
 
         expect { described_class.encode(StringIO.new(blob), width: 80) }
@@ -93,22 +93,26 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
     it 'accepts a transparent preview fitted exactly to the byte limit' do
       image = ChunkyPNG::Image.new(4, 6, transparent)
       expected = "\e[49m  \e[0m\n\e[49m  \e[0m"
-      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize)
 
       expect(described_class.encode(StringIO.new(image.to_blob), width: 2)).to eq(expected)
     end
 
     it 'preserves complete ANSI rows and their separator at the byte limit' do
       expected = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m\n#{fg(0, 0, 255)}#{bg(0, 0, 255)}▀\e[0m"
-      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize)
 
-      expect(described_class.encode(png([[red], [red], [blue], [blue]]), width: 80))
-        .to eq(expected)
+      image = png([[red], [red], [blue], [blue]])
+      expect(described_class.encode(image, width: 80)).to eq(expected)
+
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize - 1)
+      expect { described_class.encode(image, width: 80) }
+        .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
     end
 
     it 'counts both changed color escapes against the byte limit' do
       expected = "#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀#{fg(0, 0, 255)}#{bg(255, 0, 0)}▀\e[0m"
-      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize - 1)
 
       expect { described_class.encode(png([[red, blue], [blue, red]]), width: 80) }
         .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
@@ -116,7 +120,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
     it 'stops at the first cell that cannot fit with the row reset' do
       two_cells = "#{fg(255, 0, 0)}#{bg(0, 0, 255)}▀▀\e[0m"
-      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', two_cells.bytesize - 1)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', two_cells.bytesize - 1)
       expect(described_class).to receive(:cell_glyph).twice.and_call_original
 
       expect { described_class.encode(png([[red, red, blue], [blue, blue, red]]), width: 80) }
@@ -125,7 +129,7 @@ RSpec.describe TerminalImage::AnsiEncoder do # rubocop:disable Metrics/BlockLeng
 
     it 'stops rendering when the next row and its separator would exceed the byte limit' do
       row = "#{fg(255, 0, 0)}#{bg(255, 0, 0)}▀\e[0m"
-      stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', row.bytesize * 2)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', row.bytesize * 2)
       expect(described_class).to receive(:encode_line).twice.and_call_original
 
       expect { described_class.encode(png([[red]] * 6), width: 80) }

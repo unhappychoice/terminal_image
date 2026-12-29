@@ -111,7 +111,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     it 'stops at the first oversized chunk when the file size is unavailable' do
-      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 4095)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 4095)
       File.open('images/sample.png', 'rb') do |input|
         allow(input).to receive(:stat).and_raise(Errno::EIO)
         expect(TerminalImage::Base64Payload).to receive(:each_chunk).and_call_original
@@ -122,20 +122,20 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
     end
 
     it 'streams the entire image even when the Base64 payload alone exceeds the limit' do
-      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', image.bytesize)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', image.bytesize)
 
       expect { described_class.show_url(url) }.to output("#{expected}\n").to_stdout
     end
 
     it 'returns the complete framed output at the byte limit' do
-      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize)
 
       expect(described_class.encode(StringIO.new(image))).to eq(expected)
       expect(described_class.encode_url(url)).to eq(expected)
     end
 
     it 'rejects one extra framing byte while still streaming the entire preview' do
-      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize - 1)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize - 1)
 
       expect { described_class.encode(StringIO.new(image)) }.to raise_error(TerminalImage::ImageTooLarge)
       expect { described_class.encode_url(url) }.to raise_error(TerminalImage::ImageTooLarge)
@@ -695,7 +695,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       end
 
       it 'streams rows larger than the retained output limit' do
-        stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', 1)
+        stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 1)
         image = ChunkyPNG::Image.new(2, 3, ChunkyPNG::Color::TRANSPARENT)
 
         expect { TerminalImage.show(StringIO.new(image.to_blob)) }.to output("\e[49m  \e[0m\n" * 2).to_stdout
@@ -1113,7 +1113,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
       it { expect(TerminalImage.encode_url(url, sixel: false)).to eq(ansi_output) }
 
       it 'rejects downloaded previews that exceed the ANSI output byte limit' do
-        stub_const('TerminalImage::AnsiEncoder::MAX_OUTPUT_BYTES', 1)
+        stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 1)
 
         expect { TerminalImage.encode_url(url, sixel: false) }
           .to raise_error(TerminalImage::ImageTooLarge, 'ANSI output exceeds the 1 byte limit')

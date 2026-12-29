@@ -7,12 +7,12 @@ require 'tempfile'
 require 'timeout'
 require 'terminal_image/preview_size'
 require 'terminal_image/raster_limit'
+require 'terminal_image/retained_output'
 require 'terminal_image/sixel_input_size'
 
 module TerminalImage
   module SixelEncoder
     CONVERSION_TIMEOUT = 10
-    MAX_OUTPUT_BYTES = 10 * 1024 * 1024
     class DeadlineExceeded < Timeout::Error; end
     private_constant :DeadlineExceeded
 
@@ -339,13 +339,7 @@ module TerminalImage
 
         def read_encoded_output(output)
           result = ''.b
-          output.each_chunk do |chunk|
-            if result.bytesize + chunk.bytesize > MAX_OUTPUT_BYTES
-              raise ImageTooLarge, "Sixel output exceeds the #{MAX_OUTPUT_BYTES} byte limit"
-            end
-
-            result << chunk
-          end
+          output.each_chunk { |chunk| RetainedOutput.append('Sixel', result, chunk) }
           result unless result.empty?
         end
 

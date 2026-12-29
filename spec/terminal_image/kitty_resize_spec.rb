@@ -34,7 +34,7 @@ RSpec.describe 'Kitty PNG resizing' do
   it 'checks the fitted PNG when the original file exceeds the output limit' do
     expected = TerminalImage.encode(StringIO.new(blob), size:)
     expect(blob.bytesize).to be > expected.bytesize
-    stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', expected.bytesize)
+    stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize)
 
     Tempfile.create(binmode: true) do |file|
       file.write(blob)
@@ -74,7 +74,7 @@ RSpec.describe 'Kitty PNG resizing' do
 
   %i[encode encode_url].each do |method|
     it "stops decoding before the last fitted row and removes the temporary file for #{method}" do
-      stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 24_000)
       allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(blob) }
       input = method == :encode ? StringIO.new(blob) : 'https://example.com/image.png'
       rows = 0
@@ -100,7 +100,7 @@ RSpec.describe 'Kitty PNG resizing' do
       end
     end
     allow(TerminalImage).to receive(:select_native_backend).and_return(backend)
-    stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 24_000)
+    stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 24_000)
     expect(backend).not_to receive(:encode)
 
     expect { TerminalImage.encode(StringIO.new(blob), size:) }.to raise_error(TerminalImage::ImageTooLarge)
@@ -108,7 +108,7 @@ RSpec.describe 'Kitty PNG resizing' do
 
   it 'releases the spool when encoding exceeds the output limit' do
     track_spool
-    stub_const('TerminalImage::Base64Payload::MAX_OUTPUT_BYTES', 1)
+    stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 1)
 
     expect { TerminalImage.encode(StringIO.new(blob), size:) }.to raise_error(TerminalImage::ImageTooLarge)
     expect_spool_released
