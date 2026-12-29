@@ -15,8 +15,7 @@ module TerminalImage
 
     def each_metadata_chunk(&)
       header = read_ihdr
-      @indexed = header.color == ChunkyPNG::COLOR_INDEXED
-      @seen = {}
+      @palette_metadata = PngPaletteMetadata.new(header)
       yield header
       each_remaining_chunk(&)
       raise Zlib::BufError, 'Missing PNG image data' unless @has_image_data
@@ -48,22 +47,17 @@ module TerminalImage
       when 'IHDR' then raise ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk'
       when 'IDAT' then skip_idat(length)
       when *TEXT_CHUNK_TYPES then skip_chunk(length)
-      when 'PLTE', 'tRNS'
-        validate_order!(type)
-        yield read_chunk(length, type)
+      when 'PLTE', 'tRNS' then yield read_palette_chunk(length, type)
       when 'IEND' then yield read_chunk(length, type)
       else discard_ancillary_chunk(length, type)
       end
     end
 
-    def validate_order!(type)
+    def read_palette_chunk(length, type)
       raise ChunkyPNG::ExpectationFailed, "#{type} must precede IDAT" if @first_idat
-      raise ChunkyPNG::ExpectationFailed, "Duplicate #{type} chunk" if @seen[type]
-      if type == 'tRNS' && @indexed && !@seen['PLTE']
-        raise ChunkyPNG::ExpectationFailed, 'tRNS must follow PLTE for indexed PNGs'
-      end
 
-      @seen[type] = true
+      @palette_metadata.record!(type, length)
+      read_chunk(length, type)
     end
 
     def read_ihdr
@@ -125,5 +119,33 @@ module TerminalImage
     end
   end
 
-  private_constant :PngChunkReader
+  class PngPaletteMetadata
+    def initialize(header)
+      @indexed_depth = header.depth if header.color == ChunkyPNG::COLOR_INDEXED
+      @lengths = {}
+    end
+
+    def record!(type, length)
+      raise ChunkyPNG::ExpectationFailed, "Duplicate #{type} chunk" if @lengths[type]
+      if type == 'tRNS' && @indexed_depth && !@lengths['PLTE']
+        raise ChunkyPNG::ExpectationFailed, 'tRNS must follow PLTE for indexed PNGs'
+      end
+
+      validate_indexed_length!(type, length) if @indexed_depth
+      @lengths[type] = length
+    end
+
+    private
+
+    def validate_indexed_length!(type, length)
+      if type == 'PLTE' && length > 3 * (2**@indexed_depth)
+        raise ChunkyPNG::ExpectationFailed, "PNG chunk PLTE exceeds the palette size for bit depth #{@indexed_depth}"
+      end
+      return unless type == 'tRNS' && length > @lengths.fetch('PLTE') / 3
+
+      raise ChunkyPNG::ExpectationFailed, 'PNG chunk tRNS has more entries than the palette'
+    end
+  end
+
+  private_constant :PngChunkReader, :PngPaletteMetadata
 end
