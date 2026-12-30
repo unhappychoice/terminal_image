@@ -856,6 +856,48 @@ RSpec.describe 'PNG preview decoding' do
     stream
   end
 
+  describe 'scanline reconstruction through the last sampled column' do
+    def reconstruction_lengths(blob, width, height)
+      lengths = []
+      allow(TerminalImage.const_get(:PngScanline)).to receive(:new).and_wrap_original do |build, *args|
+        build.call(*args).tap do |scanline|
+          allow(scanline).to receive(:decode_png_str_scanline).and_wrap_original do |decode, *params|
+            lengths << params[3]
+            decode.call(*params)
+          end
+        end
+      end
+
+      stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+      expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(width, height)
+      expect(TerminalImage::PngDownsampler.new(stream, width, height).decode.pixels).to eq(expected.pixels)
+      lengths
+    end
+
+    { sub: [14_004], average: [14_004] * 4, paeth: [14_004] * 4 }.each do |filter, lengths|
+      it "limits #{filter} reconstruction to the center RGBA pixel and its predecessors" do
+        source = image.resample_nearest_neighbor(7000, 7)
+        blob = filtered_stream(source, [filter] * 7).to_blob
+
+        expect(reconstruction_lengths(blob, 1, 1)).to eq(lengths)
+      end
+    end
+
+    it 'includes the last packed byte in each contributing Adam7 pass' do
+      source = image.resample_nearest_neighbor(65, 11)
+      blob = source.to_blob(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2,
+                            interlace: true, filtering: ChunkyPNG::FILTER_PAETH)
+
+      expect(reconstruction_lengths(blob, 3, 11).uniq).to eq([2, 3, 4, 7, 14])
+    end
+
+    it 'replays Up prefixes at the original source stride before Average and Paeth' do
+      blob = filtered_stream(image, %i[sub up up up average up up paeth none up sub]).to_blob
+
+      expect(reconstruction_lengths(blob, 3, 11).uniq).to eq([52])
+    end
+  end
+
   it 'samples Up rows after reconstructed even and odd predecessors' do
     # Sampling rows 1, 4, 6 and 9 reads deferred Sub rows 0 and 3, Paeth row 5 and Average row 8.
     filters = %i[sub up average sub up paeth up none average up none]
@@ -1005,8 +1047,8 @@ RSpec.describe 'PNG preview decoding' do
   end
 
   it 'writes and replays spilled narrow Up rows in bounded batches including the final partial batch' do
-    stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
-    replay = TerminalImage.const_get(:PngUpReplay).new(9)
+    stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 1300)
+    replay = TerminalImage.const_get(:PngUpReplay).new(9, 13)
     writes = []
     reads = []
     batch = nil
@@ -1023,8 +1065,11 @@ RSpec.describe 'PNG preview decoding' do
       end
     end
 
-    data = (0...5000).map { |index| [2, index].pack('CQ>') }.join
-    0.step(data.bytesize - 1, 9) { |offset| replay.retain(data, offset) }
+    data = (0...5000).map { |index| [2, index].pack('CQ>') }
+    data.each_slice(100) do |prefixes|
+      source = prefixes.map { |prefix| prefix + 'tail' }.join
+      0.step(source.bytesize - 1, 13) { |offset| replay.retain(source, offset) }
+    end
     rows = ''.b
     replay.each_row(5000) do |buffer, offset, _|
       expect(buffer).to equal(batch)
@@ -1033,7 +1078,7 @@ RSpec.describe 'PNG preview decoding' do
 
     expect(writes).to eq([16_380, 16_380, 12_240])
     expect(reads).to eq(writes)
-    expect(rows).to eq(data)
+    expect(rows).to eq(data.join)
   ensure
     replay&.clear
   end

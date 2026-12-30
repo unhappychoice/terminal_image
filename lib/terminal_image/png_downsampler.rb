@@ -9,10 +9,21 @@ module TerminalImage
       return unless width < source_width
       return indices(source_width, width) if height > 1
 
-      Enumerator.new(width) do |columns|
-        width.times { |x| columns << source_index(x, source_width, width) }
+      SingleRowColumns.new(source_width, width)
+    end
+
+    SingleRowColumns = Data.define(:source_width, :size) do
+      include Enumerable
+
+      def each
+        size.times { |x| yield PngSampling.source_index(x, source_width, size) }
+      end
+
+      def last
+        PngSampling.source_index(size - 1, source_width, size)
       end
     end
+    private_constant :SingleRowColumns
 
     def self.indices(source_size, target_size)
       Array.new(target_size) { |target| source_index(target, source_size, target_size) }
@@ -29,6 +40,12 @@ module TerminalImage
 
     def self.packed_byte_position(column, depth)
       1 + ((column * depth) >> 3)
+    end
+
+    def self.prefix_size(column, depth, pixel_size)
+      return packed_byte_position(column, depth) + 1 if depth < 8
+
+      byte_position(column, pixel_size) + pixel_size
     end
 
     def self.sparse_byte_positions(columns, depth, pixel_size, byte_count)
@@ -440,7 +457,7 @@ module TerminalImage
       return unless @sample_positions
 
       @sample_buffer = "\x00".b * @line_size
-      @up_replay = PngUpReplay.new(@line_size)
+      @up_replay = PngUpReplay.new(@line_size, @source_stride)
     end
 
     def fallback_to_full(row)
@@ -467,7 +484,7 @@ module TerminalImage
     end
 
     def sample_byte_positions
-      PngSampling.sparse_byte_positions(@columns, @depth, @pixel_size, @line_size - 1)
+      PngSampling.sparse_byte_positions(@columns, @depth, @pixel_size, @source_stride - 1)
     end
   end
   private_constant :PngSparseUp
@@ -509,7 +526,8 @@ module TerminalImage
     end
 
     def initialize(line_size, pixel_size, depth = nil, columns = nil)
-      @line_size = line_size
+      @source_stride = line_size
+      @line_size = columns ? PngSampling.prefix_size(columns.last, depth, pixel_size) : line_size
       @pixel_size = pixel_size
       @depth = depth
       @columns = columns
@@ -602,7 +620,8 @@ module TerminalImage
     BATCH_SIZE = 16 * 1024
     private_constant :BYTE_LIMIT, :BATCH_SIZE
 
-    def initialize(line_size)
+    def initialize(line_size, source_stride = line_size)
+      @source_stride = source_stride
       @line_size = line_size
       @blocks = []
       @bytes = 0
@@ -611,8 +630,8 @@ module TerminalImage
 
     def retain(source, offset)
       if @file || !fits?(source)
-        spill unless @file
-        return false unless append(source, offset)
+        return false unless @file || spill
+        return false unless append(@file, source, offset)
       else
         retain_in_memory(source, offset)
       end
@@ -639,7 +658,7 @@ module TerminalImage
       return each_spilled_row(row, &) if @file
 
       @blocks.each do |source, first, last|
-        first.step(last, @line_size) do |offset|
+        first.step(last, @source_stride) do |offset|
           yield source, offset, row
           row += 1
         end
@@ -648,17 +667,17 @@ module TerminalImage
 
     private
 
-    def append(source, offset)
-      return @file.write(source.byteslice(offset, @line_size)) if @line_size >= BATCH_SIZE
-      return false if @pending.bytesize + @line_size > BATCH_SIZE && !flush_pending
+    def append(file, source, offset)
+      return file.write(source.byteslice(offset, @line_size)) if @line_size >= BATCH_SIZE
+      return false if @pending.bytesize + @line_size > BATCH_SIZE && !flush_pending(file)
 
       @pending.bytesplice(@pending.bytesize, 0, source, offset, @line_size)
     end
 
-    def flush_pending
+    def flush_pending(file)
       return true if @pending.empty?
 
-      @file.write(@pending)
+      file.write(@pending)
       @pending.clear
     rescue SystemCallError, IOError, ArgumentError
       @write_failed = true
@@ -666,7 +685,7 @@ module TerminalImage
     end
 
     def each_spilled_row(first_row, &)
-      flush_pending unless @write_failed
+      flush_pending(@file) unless @write_failed
       # Ignore any partial write and replay the entire failed batch from memory.
       pending_rows = @pending.bytesize / @line_size
       written = @count - pending_rows
@@ -701,13 +720,14 @@ module TerminalImage
 
     def spill
       file = Tempfile.new(binmode: true)
-      # A failed append must leave the already retained rows readable.
+      # Keep the original blocks available until every prefix has been copied.
       file.sync = true
-      @blocks.each { |source, first, last| file.write(source.byteslice(first, last - first + @line_size)) }
-      @file = file
       @pending = ''.b
+      each_row(@count) { |source, offset| return false unless append(file, source, offset) }
+      @file = file
       @blocks.clear
       @bytes = 0
+      true
     ensure
       file&.close! unless @file
     end
