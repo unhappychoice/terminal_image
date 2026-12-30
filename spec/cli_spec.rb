@@ -350,6 +350,19 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'reports the download limit when Content-Length exceeds 10 MiB by one byte' do
+    limit = 10 * 1024 * 1024
+    headers = "HTTP/1.1 200 OK\r\nContent-Length: #{limit + 1}\r\nConnection: close\r\n\r\n"
+
+    serve_response(headers) do |url|
+      stdout, stderr, status = run_command(url)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stdout).to be_empty
+      expect(stderr).to eq("terminal_image: Image download exceeds the #{limit}-byte limit\n")
+    end
+  end
+
   it 'reports byte counts and skips rendering when the body is shorter than Content-Length' do
     png = File.binread(image)
     expected = png.bytesize + 1
