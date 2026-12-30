@@ -55,15 +55,13 @@ even when the type is unknown.
 image's aspect ratio when shrinking it to fit the bounds. Each backend uses
 the fitted dimensions differently:
 
-- [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L16) keeps
+- [`KittyEncoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L14) keeps
   the original PNG if it fits. When the image needs to shrink,
-  [`KittyEncoder.with_resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L45)
-  computes the fitted dimensions. For non-interlaced PNGs,
+  [`KittyEncoder.with_resized_png`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/kitty_encoder.rb#L44)
+  computes the fitted dimensions. For both non-interlaced and Adam7 PNGs,
   [`PngPreviewWriter.spool`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_writer.rb#L12)
   compresses fitted rows into a temporary PNG and rewinds the completed file
-  before Kitty sends the first frame. For Adam7 PNGs,
-  [`PngPreviewDecoder.decode`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_decoder.rb)
-  builds a fitted raster that Kitty encodes as a PNG in memory.
+  before Kitty sends the first frame.
 - [`Iterm2Encoder.prepare`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/iterm2_encoder.rb#L13) keeps
   the original image data and supplies the fitted dimensions for the inline
   image header.
@@ -96,9 +94,13 @@ decodes supported non-interlaced and Adam7 PNGs scanline by scanline, including
 ANSI previews that already fit. For PNGs with a 16-bit grayscale or truecolor
 transparency key, the decoder compares the original 16-bit samples.
 
-For non-interlaced PNGs, ANSI consumes rows in pairs and Kitty compresses
-each row as it arrives. Neither needs a full output raster in memory. Kitty
-needs temporary storage for the entire compressed preview PNG. `PngPreviewWriter.spool`
+[`PngPreviewDecoder.each_row`](https://github.com/unhappychoice/terminal_image/blob/master/lib/terminal_image/png_preview_decoder.rb)
+streams fitted rows directly for non-interlaced PNGs. For Adam7 PNGs, the
+decoder first assembles the passes into a fitted raster subject to the Adam7
+memory budget, then yields its rows in order.
+
+ANSI consumes rows in pairs. Kitty compresses each row as it arrives and
+stores the complete compressed preview in a temporary file. `PngPreviewWriter.spool`
 uses a `Tempfile.create` block to close and remove the file when `show` or
 `encode` returns or raises.
 
@@ -107,13 +109,9 @@ When `retain_output` is true, Kitty passes
 to the writer. Before writing each compressed chunk, the writer checks
 whether the PNG so far, including the pending chunk and end marker, would
 exceed 10 MiB after Base64 encoding. If so, it raises `TerminalImage::ImageTooLarge`
-without decoding the remaining rows. Kitty also checks the complete frames
+without compressing the remaining rows. Kitty also checks the complete frames
 as it appends them to the output string, since protocol headers and delimiters
 count toward the same limit.
-
-For Adam7 PNGs, both backends assemble pixels from successive passes into
-an output-sized raster in memory. Kitty also holds the encoded PNG in a
-`StringIO` for framing.
 
 ## Where to look for tests
 

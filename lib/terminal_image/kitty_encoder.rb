@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
-require 'stringio'
 require 'terminal_image/base64_payload'
 require 'terminal_image/bounded_png_datastream'
 require 'terminal_image/image_dimensions'
-require 'terminal_image/png_preview_decoder'
 require 'terminal_image/png_preview_writer'
 require 'terminal_image/preview_size'
 
@@ -48,9 +46,7 @@ module TerminalImage
       stream = BoundedPngDatastream.from_io(file)
       header = stream.header_chunk
       fitted = PreviewSize.fit(header.width, header.height, *bounds)
-      return PngPreviewWriter.spool(stream, *fitted, check_size:, &) if header.interlace == ChunkyPNG::INTERLACING_NONE
-
-      yield StringIO.new(PngPreviewDecoder.decode(stream, *fitted).to_blob)
+      PngPreviewWriter.spool(stream, *fitted, check_size:, &)
     end
     private_class_method :with_resized_png
   end

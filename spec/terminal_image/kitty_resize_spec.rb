@@ -9,7 +9,8 @@ RSpec.describe 'Kitty PNG resizing' do
     pixels[3] = 0x123456ff
     ChunkyPNG::Image.new(256, 192, pixels)
   end
-  let(:blob) { image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA) }
+  let(:interlace) { false }
+  let(:blob) { image.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, interlace:) }
 
   before do
     allow(ENV).to receive(:[]).and_call_original
@@ -19,16 +20,50 @@ RSpec.describe 'Kitty PNG resizing' do
     allow(TerminalImage::PreviewSize).to receive(:pixel_bounds).with(size).and_return(size)
   end
 
-  it 'preserves fitted RGBA pixels across multiple PNG chunks and Kitty frames' do
-    output = TerminalImage.encode(StringIO.new(blob), size:)
-    expect { TerminalImage.show(StringIO.new(blob), size:) }.to output("#{output}\n").to_stdout
+  shared_examples 'a spooled Kitty preview' do
+    it 'preserves fitted RGBA pixels across multiple PNG chunks and Kitty frames' do
+      output = TerminalImage.encode(StringIO.new(blob), size:)
+      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 1)
+      track_spool
+      expect { TerminalImage.show(StringIO.new(blob), size:) }.to output("#{output}\n").to_stdout
+      expect_spool_released
 
-    payloads = output.scan(/\e_G[^;]+;([^\e]*)\e\\/).flatten
-    png = Base64.strict_decode64(payloads.join)
-    chunks = ChunkyPNG::Datastream.from_blob(png).data_chunks
-    expect(chunks.size).to be > 1
-    expect(chunks.map { |chunk| chunk.content.bytesize }).to all(be <= 16_384)
-    expect(ChunkyPNG::Image.from_blob(png)).to eq(image.resample_nearest_neighbor(*size))
+      payloads = output.scan(/\e_G[^;]+;([^\e]*)\e\\/).flatten
+      png = Base64.strict_decode64(payloads.join)
+      chunks = ChunkyPNG::Datastream.from_blob(png).data_chunks
+      expect(chunks.size).to be > 1
+      expect(chunks.map { |chunk| chunk.content.bytesize }).to all(be <= 16_384)
+      expect(ChunkyPNG::Image.from_blob(png)).to eq(image.resample_nearest_neighbor(*size))
+    end
+
+    %i[encode encode_url].each do |method|
+      it "stops compression before the last fitted row and removes the temporary file for #{method}" do
+        stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 24_000)
+        allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(blob) }
+        input = method == :encode ? StringIO.new(blob) : 'https://example.com/image.png'
+        rows = 0
+        allow(TerminalImage::PngPreviewDecoder).to receive(:each_row).and_wrap_original do |each_row, *args, &emit|
+          each_row.call(*args) do |row|
+            rows += 1
+            emit.call(row)
+          end
+        end
+        track_spool
+
+        expect { TerminalImage.public_send(method, input, size:) }
+          .to raise_error(TerminalImage::ImageTooLarge, 'Inline image output exceeds the 24000 byte limit')
+        expect(rows).to be_between(1, size.last - 1)
+        expect_spool_released
+      end
+    end
+  end
+
+  include_examples 'a spooled Kitty preview'
+
+  context 'with an Adam7 PNG' do
+    let(:interlace) { true }
+
+    include_examples 'a spooled Kitty preview'
   end
 
   it 'checks the fitted PNG when the original file exceeds the output limit' do
@@ -70,27 +105,6 @@ RSpec.describe 'Kitty PNG resizing' do
       expect { TerminalImage.show(StringIO.new(data), size:) }.to raise_error(ChunkyPNG::CRCMismatch)
     end.not_to output.to_stdout
     expect_spool_released
-  end
-
-  %i[encode encode_url].each do |method|
-    it "stops decoding before the last fitted row and removes the temporary file for #{method}" do
-      stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 24_000)
-      allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(blob) }
-      input = method == :encode ? StringIO.new(blob) : 'https://example.com/image.png'
-      rows = 0
-      allow(TerminalImage::PngPreviewDecoder).to receive(:each_row).and_wrap_original do |each_row, *args, &emit|
-        each_row.call(*args) do |row|
-          rows += 1
-          emit.call(row)
-        end
-      end
-      track_spool
-
-      expect { TerminalImage.public_send(method, input, size:) }
-        .to raise_error(TerminalImage::ImageTooLarge, 'Inline image output exceeds the 24000 byte limit')
-      expect(rows).to be_between(1, size.last - 1)
-      expect_spool_released
-    end
   end
 
   it 'rejects oversized previews during preparation through a delegating backend' do
