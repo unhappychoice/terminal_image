@@ -66,7 +66,9 @@ RSpec.describe TerminalImage::SixelEncoder do
         canvas = ChunkyPNG::Image.new(20, 15, ChunkyPNG::Color::BLACK)
         red = ChunkyPNG::Color.rgb(255, 0, 0)
         canvas.rect(left, top, left + 9, top + 9, red, red)
-        expected = TerminalImage.encode(StringIO.new(canvas.to_blob), sixel: true, size: size)
+        # img2sixel quantizes indexed PNGs differently from the composed RGBA canvas.
+        png = canvas.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+        expected = TerminalImage.encode(StringIO.new(png), sixel: true, size: size)
 
         source = StringIO.new(gif)
         source.pos = 3
