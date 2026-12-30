@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'chunky_png'
+require 'terminal_image/gif_frame'
 require 'terminal_image/raster_limit'
 
 module TerminalImage
@@ -11,12 +12,20 @@ module TerminalImage
     HEADER_PARAMETER_BYTES = [*(9..13), 32, 59, *(48..57)].freeze
     private_constant :PIC_HEADER_SIZE, :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
 
-    def self.header_dimensions(file)
+    def self.read_header(file)
       file.rewind
       header = file.read(PIC_HEADER_SIZE).to_s.b
+      if header.bytesize >= 10 && header.start_with?('GIF87a', 'GIF89a')
+        return GifFrame.new(header.unpack('v2', offset: 6))
+      end
+
+      dimensions = header_dimensions(file, header)
+      Metadata.new(dimensions, nil, false) if dimensions&.all?(&:positive?)
+    end
+
+    def self.header_dimensions(file, header)
       return hdr_dimensions(file, header) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
       return if header.bytesize < 10
-      return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
       return extended_bmp_dimensions(header) if header.start_with?('BM')
       return header.unpack('n2', offset: 92) if softimage_pic_header?(header)
 
