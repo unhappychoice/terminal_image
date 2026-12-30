@@ -81,7 +81,7 @@ module TerminalImage
       row = Array.new(@dimensions.first, @background)
       if indices && @left < row.size
         indices.byteslice(0, row.size - @left).each_byte.with_index do |index, x|
-          row[@left + x] = colors.fetch(index) { raise ConversionError, 'Invalid GIF color' }
+          row[@left + x] = colors[index] || raise(ConversionError, 'Invalid GIF color')
         end
       end
       row

@@ -34,6 +34,16 @@ RSpec.describe 'Sixel GIF input' do
     expect(image.column(0)).to eq([ChunkyPNG::Color.rgb(0, 255, 0)] * 4)
   end
 
+  it 'rejects an undefined color below the transparent index' do
+    gif = 'GIF89a'.b + [2, 1, 0x80, 0, 0].pack('v2C3') + [0, 0, 0, 255, 0, 0].pack('C*')
+    gif << [0x21, 0xf9, 4, 1, 0, 0, 3, 0].pack('C*')
+    gif << ',' << [0, 0, 1, 1, 0].pack('v4C')
+    # Three-bit codes: clear, undefined color 2, end.
+    gif << [2, 2, 0x54, 0x01, 0, 0x3b].pack('C*')
+
+    expect { composed_image(gif) }.to raise_error(TerminalImage::ConversionError, 'Invalid GIF color')
+  end
+
   it 'rejects truncated frame data before launching img2sixel' do
     gif = File.binread('spec/files/looping.gif')
     gif[6, 4] = [20, 15].pack('v2')
