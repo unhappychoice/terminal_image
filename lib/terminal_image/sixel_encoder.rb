@@ -97,7 +97,7 @@ module TerminalImage
 
       def check_raster(file, preview, require_dimensions:)
         dimensions, header = probe_raster(file, preview)
-        dimensions ||= validate_dimensions(FastImage.size(file)) if require_dimensions
+        dimensions ||= validate_dimensions(FastImage.size(file.tap(&:rewind))) if require_dimensions
         RasterLimit.check(*dimensions) if dimensions
         [dimensions, header]
       end
@@ -117,11 +117,12 @@ module TerminalImage
         dimensions = SixelInputSize.header_dimensions(file)
         return dimensions if dimensions&.all?(&:positive?)
 
-        type = preview ? preview.type : FastImage.type(file)
+        type = preview ? preview.type : FastImage.type(file.tap(&:rewind))
         fast_image_dimensions(file) if %i[jpeg bmp psd].include?(type)
       end
 
       def fast_image_dimensions(file)
+        file.rewind
         image = FastImage.new(file)
         dimensions = validate_dimensions(image.size)
 
