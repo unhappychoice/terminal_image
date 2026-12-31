@@ -23,6 +23,10 @@ updates:
     versions:
     - 2.1.0
     - 2.1.1
+  # SimpleCov 1.4.0 requires Ruby 3.4, but CI still runs coverage on Ruby 3.3.
+  - dependency-name: simplecov
+    versions:
+    - 1.4.0
 - package-ecosystem: github-actions
   directory: "/"
   schedule:
