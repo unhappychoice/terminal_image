@@ -748,20 +748,22 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
-  it 'times out while reading a PPM header for a sized preview and restores the input position' do
-    stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.5)
-    allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
-    allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
-    source = StringIO.new("P6\n#".ljust(4096, 'x'))
-    source.pos = 3
-    expect(source).to receive(:read).with(4096).ordered.and_call_original
-    expect(source).to(receive(:read).with(4096).ordered { sleep 5 })
-    expect(Process).not_to receive(:spawn)
+  %i[encode show].each do |method|
+    it "restores the input position when #{method} times out reading a sized preview header" do
+      allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return('unused')
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 640, 384])
+      source = StringIO.new("P6\n#".ljust(4096, 'x'))
+      source.pos = 3
+      expect(source).to receive(:read).with(4096).ordered.and_call_original
+      expect(source).to receive(:read).with(4096).ordered.and_raise(described_class.const_get(:DeadlineExceeded))
+      expect(Process).not_to receive(:spawn)
 
-    expect do
-      Timeout.timeout(3) { TerminalImage.encode(source, sixel: true, size: [2, 1]) }
-    end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
-    expect(source.pos).to eq(3)
+      expect do
+        TerminalImage.public_send(method, source, sixel: true, size: [2, 1])
+      end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+        .and output('').to_stdout
+      expect(source.pos).to eq(3)
+    end
   end
 
   describe 'temporary converter input' do
@@ -807,16 +809,18 @@ RSpec.describe TerminalImage::SixelEncoder do
         expect(source.pos).to eq(3)
       end
 
-      it 'removes the normalized tempfile when the conversion deadline expires during a raster read' do
-        stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.5)
-        allow(source).to receive(:read).with(4096).and_call_original
-        allow(source).to receive(:read).with(6) { sleep 5 }
+      %i[encode show].each do |method|
+        it "removes the normalized tempfile when #{method} times out reading the raster" do
+          allow(source).to receive(:read).with(4096).and_call_original
+          allow(source).to receive(:read).with(6).and_raise(described_class.const_get(:DeadlineExceeded))
 
-        expect { TerminalImage.encode(source, sixel: true) }
-          .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
-        expect(source).to have_received(:read).with(6)
-        expect(File.exist?(@normalized_path)).to be(false)
-        expect(source.pos).to eq(3)
+          expect { TerminalImage.public_send(method, source, sixel: true) }
+            .to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+            .and output('').to_stdout
+          expect(source).to have_received(:read).with(6)
+          expect(File.exist?(@normalized_path)).to be(false)
+          expect(source.pos).to eq(3)
+        end
       end
     end
   end
