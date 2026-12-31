@@ -789,6 +789,17 @@ RSpec.describe 'PNG preview decoding' do
       .to eq(source.resample_nearest_neighbor(5, 2).pixels)
   end
 
+  it 'decodes nearly full-width Up rows followed by Paeth without retaining or spilling them' do
+    blob = filtered_stream(image, [:none] + ([:up] * (image.height - 2)) + [:paeth]).to_blob
+    stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+    expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(14, 10)
+    stub_const('TerminalImage::PngUpReplay::BYTE_LIMIT', 0)
+    expect(TerminalImage.const_get(:PngUpReplay)).not_to receive(:new)
+    expect(Tempfile).not_to receive(:new)
+
+    expect(TerminalImage::PngPreviewDecoder.decode(stream, 14, 10).pixels).to eq(expected.pixels)
+  end
+
   it 'reconstructs only sampled columns after a long Up run exceeds the replay budget' do
     source = image.resample_nearest_neighbor(4_097, 145)
     blob = source.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, filtering: ChunkyPNG::FILTER_UP)
