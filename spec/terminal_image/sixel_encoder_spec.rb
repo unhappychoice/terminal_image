@@ -461,13 +461,14 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
 
     {
+      'exits successfully without output' => ['', 0, ''],
       'fails before writing output' => ['', 1, ''],
       'fails with an open Sixel string' => ["\eP0;0q?", 1, "\eP0;0q?\e\\"],
       'fails after a complete Sixel string' => ["\ePq?\e\\", 1, "\ePq?\e\\"],
       'succeeds without a newline' => ["\ePq?\e\\", 0, "\ePq?\e\\\n"],
       'succeeds with a newline' => ["\ePq?\e\\\n", 0, "\ePq?\e\\\n"]
     }.each do |scenario, (bytes, status, expected_output)|
-      it "preserves stdout framing when the converter #{scenario}" do
+      it "validates buffered output and preserves stdout framing when the converter #{scenario}" do
         File.write(@converter, <<~RUBY)
           #!#{RbConfig.ruby}
           STDOUT.syswrite(#{bytes.dump})
@@ -475,14 +476,16 @@ RSpec.describe TerminalImage::SixelEncoder do
         RUBY
         File.chmod(0o755, @converter)
 
-        expect do
-          show = -> { TerminalImage.show(StringIO.new('image'), sixel: true) }
-          if status.zero?
-            show.call
-          else
-            expect(&show).to raise_error(TerminalImage::ConversionError, /could not convert/)
-          end
-        end.to output(expected_output).to_stdout
+        encode = -> { TerminalImage.encode(StringIO.new('image'), sixel: true) }
+        show = -> { TerminalImage.show(StringIO.new('image'), sixel: true) }
+        if status.zero? && !bytes.empty?
+          expect(encode.call).to eq(bytes)
+          expect(&show).to output(expected_output).to_stdout
+        else
+          expect(&encode).to raise_error(TerminalImage::ConversionError, /could not convert/)
+          expect(&show).to raise_error(TerminalImage::ConversionError, /could not convert/)
+            .and output(expected_output).to_stdout
+        end
       end
     end
   end
