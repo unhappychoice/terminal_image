@@ -540,6 +540,48 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  describe 'binary PNM metadata' do
+    [['P5', 'PGM', 1], ['P6', 'PPM', 3]].each do |magic, name, channels|
+      it "passes a canonical 8-bit #{magic} file directly to the converter" do
+        Tempfile.create do |file|
+          file.write("#{magic}\n1 1\n255\n" + ("#" * channels))
+          expect(described_class.const_get(:Converter)).to receive(:run) do |input, _, _|
+            expect(input).to equal(file)
+            expect(input.pos).to eq(0)
+          end
+
+          described_class.render(file, '/stub/img2sixel', nil)
+        end
+      end
+
+      [255, 256, 1000].each do |maximum|
+        it "distinguishes #{magic} sample conversion from header rewriting at maximum #{maximum}" do
+          parser = described_class.const_get(:PNMHeader)
+          canonical = parser.read(StringIO.new("#{magic}\n2 1\n#{maximum}\n"))
+          spaced = parser.read(StringIO.new("#{magic}\n# comment\n2\t1 #{maximum} "))
+
+          expect(canonical.rewrite_header?).to be(false)
+          expect(spaced.rewrite_header?).to be(true)
+          expect(canonical.normalize?).to eq(maximum > 255)
+          expect(spaced.normalize?).to be(true)
+          [canonical, spaced].each do |header|
+            expect(header.format_name).to eq(name)
+            expect(header.channels).to eq(channels)
+            expect(header.convert_samples?).to eq(maximum > 255)
+          end
+        end
+      end
+    end
+
+    it 'requires expansion of a canonical packed bitmap' do
+      header = described_class.const_get(:PNMHeader).read(StringIO.new("P4\n9 2\n"))
+
+      expect(header.raster).to eq(:packed)
+      expect(header.convert_samples?).to be(true)
+      expect(header.rewrite_header?).to be(false)
+    end
+  end
+
   describe '.pnm_dimensions' do
     it 'reads a one-mebibyte comment in blocks and restores the input position' do
       source = StringIO.new("P6\n##{'x' * (1024 * 1024)}\n1 1\n255\n\xff\0\0".b)

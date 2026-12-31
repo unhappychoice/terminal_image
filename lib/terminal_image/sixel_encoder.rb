@@ -196,11 +196,11 @@ module TerminalImage
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        return write_pbm_as_pgm(file, buffer, width, height) if header.magic == 'P4'
+        return write_pbm_as_pgm(file, buffer, width, height) if header.raster == :packed
 
         buffer.write(header.normalized_header)
-        samples = width * height * (header.magic == 'P5' ? 1 : 3)
-        if header.maximum > 255
+        samples = width * height * header.channels
+        if header.convert_samples?
           write_pnm_samples(file, buffer, samples, header)
         else
           IO.copy_stream(file, buffer, samples)
@@ -240,12 +240,11 @@ module TerminalImage
       end
 
       def write_pnm_samples(file, buffer, remaining, header)
-        format = header.magic == 'P5' ? 'PGM' : 'PPM'
         scale = pnm_sample_scaler(header.maximum, remaining)
         while remaining.positive?
           count = [remaining, 8192].min
           samples = file.read(count * 2)
-          raise ConversionError, "Truncated 16-bit #{format} raster" unless samples&.bytesize == count * 2
+          raise ConversionError, "Truncated 16-bit #{header.format_name} raster" unless samples&.bytesize == count * 2
 
           buffer.write(samples.unpack('n*').map!(&scale).pack('C*'))
           remaining -= count
@@ -464,15 +463,42 @@ module TerminalImage
     end
 
     class PNMHeader
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :original_header) do
-        def normalize? = raster_position && (magic == 'P4' || original_header != normalized_header)
+      Format = Data.define(:name, :channels, :raster, :implicit_maximum)
+      FORMATS = {
+        'P1' => Format.new('PBM', 1, :plain, 1),
+        'P2' => Format.new('PGM', 1, :plain, nil),
+        'P3' => Format.new('PPM', 3, :plain, nil),
+        'P4' => Format.new('PBM', 1, :packed, 1),
+        'P5' => Format.new('PGM', 1, :binary, nil),
+        'P6' => Format.new('PPM', 3, :binary, nil)
+      }.freeze
 
-        def normalized_header
-          "#{magic}\n#{dimensions.join(' ')}\n#{[maximum, 255].min}\n"
+      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :original_header) do
+        def format_name = format.name
+        def channels = format.channels
+
+        def raster
+          return format.raster unless format.raster == :binary
+
+          maximum > 255 ? :uint16 : :uint8
+        end
+
+        def convert_samples? = %i[packed uint16].include?(raster)
+        def rewrite_header? = raster != :plain && original_header != canonical_header(maximum)
+        def normalize? = convert_samples? || rewrite_header?
+        def normalized_header = canonical_header(raster == :uint16 ? 255 : maximum)
+
+        private
+
+        def format = FORMATS.fetch(magic)
+
+        def canonical_header(value)
+          header = "#{magic}\n#{dimensions.join(' ')}\n"
+          format.implicit_maximum ? header : "#{header}#{value}\n"
         end
       end
-      MAGIC = /P([1-6])[ \t\r\n\v\f]/
-      BINARY_PPM_MAGIC = /P(6)[ \t\r\n\v\f]/
+      MAGIC = /(P[1-6])[ \t\r\n\v\f]/
+      BINARY_PPM_MAGIC = /(P6)[ \t\r\n\v\f]/
       BLOCK_SIZE = 4096
       WHITESPACE = /[ \t\r\n\v\f]+/
       TOKEN_END = /[ \t\r\n\v\f#]/
@@ -494,15 +520,16 @@ module TerminalImage
       def read(magic)
         return unless buffered? && @buffer.scan(magic)
 
-        format = @buffer[1]
+        signature = @buffer[1]
+        format = FORMATS.fetch(signature)
         dimensions = Array.new(2) { number }
         return unless dimensions.all?
 
-        maximum = %w[1 4].include?(format) ? 1 : number
+        maximum = format.implicit_maximum || number
         return unless (1..65_535).cover?(maximum)
 
-        offset = raster_position if %w[4 5 6].include?(format)
-        Metadata.new(dimensions, maximum, offset, "P#{format}", original_header(offset))
+        offset = raster_position unless format.raster == :plain
+        Metadata.new(dimensions, maximum, offset, signature, original_header(offset))
       end
 
       private
