@@ -332,19 +332,18 @@ module TerminalImage
         private
 
         def read_conversion(output, wait, stream, error)
-          result = stream ? stream.copy_from(output) : read_encoded_output(output)
-          check_conversion(result, wait.value, error)
-          stream ? stream.finish(result) : result
+          buffer = ''.b unless stream
+          received_output = false
+          output.each_chunk do |chunk|
+            received_output = true
+            stream ? stream.write(chunk) : RetainedOutput.append('Sixel', buffer, chunk)
+          end
+          check_conversion(received_output, wait.value, error)
+          stream ? stream.finish : buffer
         end
 
-        def read_encoded_output(output)
-          result = ''.b
-          output.each_chunk { |chunk| RetainedOutput.append('Sixel', result, chunk) }
-          result unless result.empty?
-        end
-
-        def check_conversion(result, status, error)
-          return if status.success? && !result.nil?
+        def check_conversion(received_output, status, error)
+          return if status.success? && received_output
 
           raise ConversionError, "img2sixel could not convert the image (#{status}): #{diagnostic_excerpt(error)}"
         end
@@ -389,16 +388,8 @@ module TerminalImage
         @destination = destination
       end
 
-      def copy_from(output)
-        ends_with_newline = nil
-        output.each_chunk do |chunk|
-          write(chunk)
-          ends_with_newline = chunk.end_with?("\n")
-        end
-        ends_with_newline
-      end
-
       def write(chunk)
+        @ends_with_newline = chunk.end_with?("\n")
         @destination.flush if @destination.is_a?(IO)
         until chunk.empty?
           written = write_bytes(chunk)
@@ -415,8 +406,8 @@ module TerminalImage
         # A blocked or closed destination may be unable to accept the terminator.
       end
 
-      def finish(ends_with_newline)
-        @destination.puts unless ends_with_newline
+      def finish
+        @destination.puts unless @ends_with_newline
       end
 
       private
