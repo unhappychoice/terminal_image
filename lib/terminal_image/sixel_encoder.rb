@@ -318,11 +318,9 @@ module TerminalImage
     class Converter
       MAX_DIAGNOSTIC_BYTES = 4096
 
-      extend ConversionTempfile
-
       def self.run(file, command, destination)
         stream = SixelStream.new(destination) if destination
-        with_conversion_tempfile { |error| run_converter(file, command, stream, error) }
+        with_diagnostics { |error, diagnostics| run_converter(file, command, stream, error, diagnostics) }
       rescue ConversionError, DeadlineExceeded
         stream&.close_sequence
         raise
@@ -331,38 +329,51 @@ module TerminalImage
       class << self
         private
 
-        def read_conversion(output, wait, stream, error)
+        def with_diagnostics
+          Thread.handle_interrupt(DeadlineExceeded => :never) do
+            IO.pipe(binmode: true) do |errors, writer|
+              diagnostics = Thread.new { diagnostic_excerpt(errors) }
+              yield writer, diagnostics
+            ensure
+              diagnostics&.kill&.join
+            end
+          end
+        end
+
+        def read_conversion(output, wait, stream, diagnostics)
           buffer = ''.b unless stream
           received_output = false
           output.each_chunk do |chunk|
             received_output = true
             stream ? stream.write(chunk) : RetainedOutput.append('Sixel', buffer, chunk)
           end
-          check_conversion(received_output, wait.value, error)
+          check_conversion(received_output, wait.value, diagnostics.value)
           stream ? stream.finish : buffer
         end
 
-        def check_conversion(received_output, status, error)
+        def check_conversion(received_output, status, excerpt)
           return if status.success? && received_output
 
-          raise ConversionError, "img2sixel could not convert the image (#{status}): #{diagnostic_excerpt(error)}"
+          raise ConversionError, "img2sixel could not convert the image (#{status}): #{excerpt}"
         end
 
         def diagnostic_excerpt(error)
-          bytes = File.binread(error.path, MAX_DIAGNOSTIC_BYTES + 1).to_s
+          bytes = error.read(MAX_DIAGNOSTIC_BYTES + 1).to_s
           return bytes.strip if bytes.bytesize <= MAX_DIAGNOSTIC_BYTES
 
+          buffer = ''.b
+          error.read(16 * 1024, buffer) until error.eof?
           "#{bytes.byteslice(0, MAX_DIAGNOSTIC_BYTES).strip} [truncated]"
         end
 
-        def run_converter(file, command, stream, error)
+        def run_converter(file, command, stream, error, diagnostics)
           IO.pipe(binmode: true) do |output, writer|
-            wait = nil
-            Thread.handle_interrupt(DeadlineExceeded => :never) do
-              wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
-            end
+            wait = Process.detach(Process.spawn(*command, in: file, out: writer, err: error))
             writer.close
-            read_conversion(SixelOutput.new(output), wait, stream, error)
+            error.close
+            Thread.handle_interrupt(DeadlineExceeded => :immediate) do
+              read_conversion(SixelOutput.new(output), wait, stream, diagnostics)
+            end
           ensure
             terminate(wait) if wait&.alive?
           end
