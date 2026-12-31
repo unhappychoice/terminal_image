@@ -35,6 +35,10 @@ module TerminalImage
         each_row_pair(file, width, height) { |top, bottom| yield encode_line(top, bottom) }
       end
 
+      def check_output_size(width, height)
+        RetainedOutput.check('ANSI', minimum_output_bytes(width, height))
+      end
+
       def terminal_width
         [console_width, environment_width].compact.find(&:positive?) || DEFAULT_WIDTH
       end
@@ -57,7 +61,7 @@ module TerminalImage
         stream = BoundedPngDatastream.from_io(file)
         header = stream.header_chunk
         fitted = PreviewSize.fit(header.width, header.height, width, height)
-        RetainedOutput.check('ANSI', minimum_output_bytes(*fitted)) if retain_output
+        check_output_size(*fitted) if retain_output
 
         PngPreviewDecoder.each_row(stream, *fitted).each_slice(2) do |top, bottom|
           yield top, bottom || []
@@ -129,11 +133,14 @@ module TerminalImage
 
   module AnsiBackend
     class << self
-      def prepare(file, size, type:)
+      def prepare(file, size, type:, retain_output: false)
         width, height = ansi_bounds(size)
         return yield file, width, height if type == :png
 
-        PngConverter.prepare(file, type: type, bounds: [width, height]) { |png| yield png, width, height }
+        check_target = AnsiEncoder.method(:check_output_size) if retain_output
+        PngConverter.prepare(file, type:, bounds: [width, height], check_target:) do |png|
+          yield png, width, height
+        end
       end
 
       def encode(file, width, height)

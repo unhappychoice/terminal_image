@@ -69,6 +69,17 @@ RSpec.describe TerminalImage::PngConverter do
     end
 
     { jpg: 'jpeg', gif: 'gif', webp: 'webp' }.each do |extension, decoder|
+      it "rejects an oversized ANSI #{decoder.upcase} preview before looking for ImageMagick" do
+        file = StringIO.new(File.binread("spec/files/sample.#{extension}"))
+        allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(5000)
+        expect(FastImage).to receive(:size).with(file).once.and_return([5000, 5000])
+        expect(TerminalImage::ExecutableDiscovery).not_to receive(:candidates)
+        expect(IO).not_to receive(:copy_stream)
+
+        expect { TerminalImage.encode(file, sixel: false) }
+          .to raise_error(TerminalImage::ImageTooLarge, /ANSI output exceeds/)
+      end
+
       it "sends the complete #{decoder.upcase} source from a nonzero position" do
         bytes = File.binread("spec/files/sample.#{extension}")
         file = StringIO.new(bytes)

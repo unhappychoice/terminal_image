@@ -1228,7 +1228,7 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
           image = StringIO.new(File.binread('spec/files/sample.jpg'))
           expect(FastImage).to receive(:type).with(image).once.and_call_original
           expect(TerminalImage::PngConverter).to receive(:prepare)
-            .with(image, type: :jpeg, bounds: anything).and_yield(file)
+            .with(image, type: :jpeg, bounds: anything, check_target: anything).and_yield(file)
 
           expect(TerminalImage.encode(image)).to eq(TerminalImage::AnsiEncoder.encode(file))
         end
@@ -1559,6 +1559,26 @@ RSpec.describe TerminalImage do # rubocop:disable Metrics/BlockLength
         expect(TerminalImage::PngConverter).to have_received(:pipe)
           .with([magick, *TerminalImage::PngConverter::RESOURCE_LIMITS,
                  *gif_options], conversion_timeout, input: gif, env: policy_env).twice
+      end
+
+      it 'checks the fitted GIF preview against the output limit using one dimension probe' do
+        stub_command(magick)
+        expected = TerminalImage::AnsiEncoder.encode(StringIO.new(png), width: 2, height: 2)
+        stub_const('TerminalImage::RetainedOutput::MAX_BYTES', expected.bytesize)
+        expect(FastImage).to receive(:size).with(gif).once.and_call_original
+
+        expect(TerminalImage.encode(gif, sixel: false, size: [2, 1])).to eq(expected)
+      end
+
+      it 'streams local and downloaded GIFs regardless of the retained output limit' do
+        stub_command(magick)
+        url = 'https://example.com/sample.gif'
+        allow(TerminalImage::URLDownload).to receive(:write) { |_, file| file.write(File.binread(gif.path)) }
+        expected = TerminalImage::AnsiEncoder.encode(StringIO.new(png), width: 30)
+        stub_const('TerminalImage::RetainedOutput::MAX_BYTES', 1)
+
+        expect { TerminalImage.show(gif, sixel: false) }.to output("#{expected}\n").to_stdout
+        expect { TerminalImage.show_url(url, sixel: false) }.to output("#{expected}\n").to_stdout
       end
 
       it 'uses the same terminal width for GIF conversion and ANSI row output' do
