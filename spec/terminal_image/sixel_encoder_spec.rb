@@ -224,33 +224,77 @@ RSpec.describe TerminalImage::SixelEncoder do
       allow(TerminalImage::Renderer).to receive(:which).with('img2sixel').and_return(@converter)
     end
 
+    def expect_converter_cleanup
+      pipes = []
+      allow(IO).to receive(:pipe).and_wrap_original do |pipe, **options, &block|
+        pipe.call(**options) do |reader, writer|
+          pipes.push(reader, writer)
+          block.call(reader, writer)
+        end
+      end
+      reader_thread = nil
+      allow(described_class.const_get(:Converter)).to receive(:diagnostic_excerpt).and_wrap_original do |read, error|
+        reader_thread = Thread.current
+        read.call(error)
+      end
+
+      yield
+
+      expect(pipes).to all(be_closed)
+      expect(reader_thread).to be_a(Thread)
+      expect(reader_thread).not_to be_alive
+    end
+
     %i[show encode].each do |method|
       it "bounds diagnostics and cleans up after #{method} fails with 64 MiB of stderr" do
         stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 10)
         File.write(@converter, <<~RUBY)
           #!#{RbConfig.ruby}
           File.write(#{@pid_file.inspect}, Process.pid)
+          abort 'Expected a pipe' unless STDERR.stat.pipe?
           chunk = 'x' * (64 * 1024)
           1024.times { STDERR.write(chunk) }
           exit 7
         RUBY
         File.chmod(0o755, @converter)
 
-        diagnostic_path = nil
-        expect(File).to receive(:binread).and_wrap_original do |read, path, length|
-          diagnostic_path = path
-          expect(length).to eq(4097)
-          read.call(path, length)
+        expect(Tempfile).not_to receive(:create)
+        expect_converter_cleanup do
+          File.open('spec/files/sample.png', 'rb') do |file|
+            expect { TerminalImage.public_send(method, file, sixel: true) }
+              .to raise_error(TerminalImage::ConversionError, /exit 7.*: x{4096} \[truncated\]\z/)
+          end
         end
-
-        File.open('spec/files/sample.png', 'rb') do |file|
-          expect { TerminalImage.public_send(method, file, sixel: true) }
-            .to raise_error(TerminalImage::ConversionError, /exit 7.*: x{4096} \[truncated\]\z/)
-        end
-        expect(File.exist?(diagnostic_path)).to be(false)
         pid = Integer(File.read(@pid_file))
         expect { Process.wait(pid, Process::WNOHANG) }.to raise_error(Errno::ECHILD)
       end
+    end
+
+    it 'drains diagnostics while reading large converter output' do
+      File.write(@converter, <<~RUBY)
+        #!#{RbConfig.ruby}
+        16.times do
+          STDERR.write('x' * 65_536)
+          STDOUT.write('?' * 65_536)
+        end
+      RUBY
+      File.chmod(0o755, @converter)
+
+      expect_converter_cleanup do
+        expect(TerminalImage.encode(StringIO.new('image'), sixel: true)).to eq('?' * (1024 * 1024))
+      end
+    end
+
+    it 'preserves short diagnostics and the exit status' do
+      File.write(@converter, <<~RUBY)
+        #!#{RbConfig.ruby}
+        warn 'invalid image'
+        exit 3
+      RUBY
+      File.chmod(0o755, @converter)
+
+      expect { TerminalImage.encode(StringIO.new('image'), sixel: true) }
+        .to raise_error(TerminalImage::ConversionError, /exit 3.*: invalid image\z/)
     end
 
     it 'preserves diagnostics exactly at the limit when the converter produces no output' do
@@ -401,9 +445,11 @@ RSpec.describe TerminalImage::SixelEncoder do
           expect do
             File.open('spec/files/sample.png', 'rb') do |file|
               file.pos = 4
-              expect do
-                Timeout.timeout(3) { TerminalImage.public_send(method, file, sixel: true) }
-              end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+              expect_converter_cleanup do
+                expect do
+                  Timeout.timeout(3) { TerminalImage.public_send(method, file, sixel: true) }
+                end.to raise_error(TerminalImage::ConversionError, /img2sixel conversion timed out/)
+              end
               expect(file.pos).to eq(4)
             end
           end.to output(expected_output).to_stdout
