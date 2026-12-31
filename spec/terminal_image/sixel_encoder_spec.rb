@@ -52,6 +52,33 @@ RSpec.describe TerminalImage::SixelEncoder do
     end
   end
 
+  describe 'GIF logical canvas' do
+    before do
+      allow(TerminalImage::PreviewSize).to receive(:window_size).and_return([24, 80, 80, 24])
+    end
+
+    [nil, [12, 9]].product([[0, 0], [5, 2]]).each do |size, (left, top)|
+      it "places the first frame at (#{left}, #{top}) before fitting the canvas to #{size.inspect}" do
+        gif = File.binread('spec/files/looping.gif')
+        gif[6, 4] = [20, 15].pack('v2')
+        gif.setbyte(11, 1)
+        gif[gif.index(',') + 1, 4] = [left, top].pack('v2')
+        canvas = ChunkyPNG::Image.new(20, 15, ChunkyPNG::Color::BLACK)
+        red = ChunkyPNG::Color.rgb(255, 0, 0)
+        canvas.rect(left, top, left + 9, top + 9, red, red)
+        # img2sixel quantizes indexed PNGs differently from the composed RGBA canvas.
+        png = canvas.to_blob(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA)
+        expected = TerminalImage.encode(StringIO.new(png), sixel: true, size: size)
+
+        source = StringIO.new(gif)
+        source.pos = 3
+        expect(TerminalImage.encode(source, sixel: true, size: size)).to eq(expected)
+        expect { TerminalImage.show(source, sixel: true, size: size) }.to output("#{expected}\n").to_stdout
+        expect(source.pos).to eq(3)
+      end
+    end
+  end
+
   describe 'fragmented Sixel output' do
     {
       '3#0;2;0;0;0-#0F' => '3#0;2;0;0;0#0F',

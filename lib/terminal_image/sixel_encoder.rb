@@ -103,7 +103,7 @@ module TerminalImage
       end
 
       def probe_raster(file, preview)
-        header = PNMHeader.read(file)
+        header = PNMHeader.read(file) || SixelInputSize.read_header(file)
         dimensions = header&.dimensions || source_dimensions(file, preview)
         unless dimensions
           header = SixelInputSize.read(file)
@@ -114,9 +114,6 @@ module TerminalImage
       end
 
       def source_dimensions(file, preview)
-        dimensions = SixelInputSize.header_dimensions(file)
-        return dimensions if dimensions&.all?(&:positive?)
-
         type = preview ? preview.type : FastImage.type(file)
         fast_image_dimensions(file) if %i[jpeg bmp psd].include?(type)
       end
@@ -143,10 +140,9 @@ module TerminalImage
       def with_converter_input(file, header, &convert)
         case header
         when PNMHeader::Metadata
-          if header.normalize?
-            file.pos = header.raster_position
-            return with_temporary_input(convert) { |buffer| write_normalized_pnm(file, buffer, header) }
-          end
+          return with_temporary_input(convert) { |io| write_normalized_pnm(file, io, header) } if header.normalize?
+        when GifFrame
+          return with_temporary_input(convert) { |buffer| header.write_canvas(buffer) } if header.partial?(file)
         when SixelInputSize::Metadata
           header_size = header.header_size if header.spaced
         end
@@ -195,6 +191,7 @@ module TerminalImage
       private
 
       def write_normalized_pnm(file, buffer, header)
+        file.pos = header.raster_position
         width, height = header.dimensions
         return write_pbm_as_pgm(file, buffer, width, height) if header.magic == 'P4'
 

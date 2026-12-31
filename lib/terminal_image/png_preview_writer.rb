@@ -11,27 +11,27 @@ module TerminalImage
 
     def self.spool(stream, width, height, check_size: nil)
       Tempfile.create(binmode: true) do |file|
-        write_png(file, stream, width, height, check_size)
+        rows = PngPreviewDecoder.enum_for(:each_row, stream, width, height)
+        write_rows(file, rows, width, height, check_size)
         file.rewind
         yield file
       end
     end
 
-    def self.write_png(file, stream, width, height, check_size)
+    def self.write_rows(file, rows, width, height, check_size = nil)
       file << ChunkyPNG::Datastream::SIGNATURE
       ChunkyPNG::Chunk::Header.new(width:, height:, color: ChunkyPNG::COLOR_TRUECOLOR_ALPHA).write(file)
-      compress_rows(stream, width, height) do |data|
+      compress_rows(rows) do |data|
         # Include the pending IDAT and the empty IEND chunk.
         check_size&.call(file.pos + data.bytesize + (2 * CHUNK_OVERHEAD))
         ChunkyPNG::Chunk::ImageData.new('IDAT', data).write(file)
       end
       ChunkyPNG::Chunk::End.new.write(file)
     end
-    private_class_method :write_png
 
-    def self.compress_rows(stream, width, height, &write_chunk)
+    def self.compress_rows(rows, &write_chunk)
       deflater = Zlib::Deflate.new
-      PngPreviewDecoder.each_row(stream, width, height) do |row|
+      rows.each do |row|
         # Filter byte 0 followed by ChunkyPNG's packed RGBA pixels in network order.
         deflater.deflate(row.pack('xN*'), &write_chunk)
       end
