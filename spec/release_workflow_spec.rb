@@ -48,11 +48,7 @@ RSpec.describe 'Release workflow' do
   end
 
   it 'rejects a lockfile version that does not match the release tag' do
-    Dir.mktmpdir do |checkout|
-      FileUtils.mkdir_p(File.join(checkout, 'lib/terminal_image'))
-      %w[Gemfile CHANGELOG.md lib/terminal_image/version.rb].each do |path|
-        FileUtils.cp(File.join(root, path), File.join(checkout, path))
-      end
+    with_checkout do |checkout|
       lockfile = File.read(File.join(root, 'Gemfile.lock'))
       mismatched_version = Gem::Version.new(version).bump
       lockfile = lockfile.sub("terminal_image (#{version})", "terminal_image (#{mismatched_version})")
@@ -65,6 +61,48 @@ RSpec.describe 'Release workflow' do
         expect(output).to include("Gemfile.lock must record terminal_image #{version}.")
         expect(summary.read).to be_empty
       end
+    end
+  end
+
+  (0..3).each do |spaces|
+    context "a link definition with #{spaces} leading spaces" do
+      let(:reference) { "#{' ' * spaces}[#{version}]: https://example.org/v#{version}\n" }
+
+      it 'rejects a section containing only the reference and blank lines' do
+        verify_changelog("## [#{version}]\n\n#{reference}") do |output, status, summary|
+          expect(status).not_to be_success
+          expect(output).to include("Empty changelog entry for #{version}.")
+          expect(summary).to be_empty
+        end
+      end
+
+      it 'preserves the release notes and reference in the job summary' do
+        notes = "## [#{version}]\n\n- Fixed a bug.\n\n#{reference}"
+        verify_changelog(notes) do |output, status, summary|
+          expect(status).to be_success, output
+          expect(summary).to eq(notes)
+        end
+      end
+    end
+  end
+
+  def verify_changelog(notes)
+    with_checkout do |checkout|
+      File.write(File.join(checkout, 'CHANGELOG.md'), notes)
+      Tempfile.create do |summary|
+        output, status = verify_release("v#{version}", summary.path, checkout: checkout)
+        yield output, status, summary.read
+      end
+    end
+  end
+
+  def with_checkout
+    Dir.mktmpdir do |checkout|
+      FileUtils.mkdir_p(File.join(checkout, 'lib/terminal_image'))
+      %w[Gemfile Gemfile.lock CHANGELOG.md lib/terminal_image/version.rb].each do |path|
+        FileUtils.cp(File.join(root, path), File.join(checkout, path))
+      end
+      yield checkout
     end
   end
 
