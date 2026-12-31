@@ -5,6 +5,9 @@ require 'tempfile'
 
 module TerminalImage
   module PngSampling
+    MAX_SPARSE_UP_PERCENT = 90
+    private_constant :MAX_SPARSE_UP_PERCENT
+
     def self.columns(source_width, width, height)
       return unless width < source_width
       return indices(source_width, width) if height > 1
@@ -53,7 +56,7 @@ module TerminalImage
         return if full_packed_byte_coverage?(columns, depth, byte_count)
 
         packed_byte_positions(columns, depth)
-      elsif columns.size * pixel_size != byte_count
+      elsif columns.size * pixel_size * 100 <= byte_count * MAX_SPARSE_UP_PERCENT
         BytePositions.new(columns, pixel_size)
       end
     end
