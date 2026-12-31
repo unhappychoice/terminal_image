@@ -196,7 +196,7 @@ module TerminalImage
 
       def write_normalized_pnm(file, buffer, header)
         width, height = header.dimensions
-        return write_pbm_as_pgm(file, buffer, width, height) if header.magic == 'P4'
+        return write_pbm_as_pgm(file, buffer, width, height, ascii: header.magic == 'P1') if header.pbm?
 
         buffer.write(header.normalized_header)
         samples = width * height * (header.magic == 'P5' ? 1 : 3)
@@ -207,8 +207,28 @@ module TerminalImage
         end
       end
 
-      def write_pbm_as_pgm(file, buffer, width, height)
+      def write_pbm_as_pgm(file, buffer, width, height, ascii: false)
         buffer.write("P5\n#{width} #{height}\n255\n")
+        return write_ascii_pbm_pixels(file, buffer, width * height) if ascii
+
+        write_binary_pbm_pixels(file, buffer, width, height)
+      end
+
+      def write_ascii_pbm_pixels(file, buffer, remaining)
+        while remaining.positive?
+          pixels = file.read(16 * 1024)
+          raise ConversionError, 'Truncated ASCII PBM raster' if !pixels || pixels.empty?
+
+          pixels.delete!(" \t\r\n\v\f")
+          pixels = pixels.byteslice(0, remaining)
+          raise ConversionError, 'Invalid ASCII PBM pixel' if pixels.match?(/[^01]/n)
+
+          buffer.write(pixels.tr('01', "\xff\x00".b))
+          remaining -= pixels.bytesize
+        end
+      end
+
+      def write_binary_pbm_pixels(file, buffer, width, height)
         rows_per_block = [PBM_BLOCK_BYTES / width.ceildiv(8), 1].max
         output = String.new(capacity: PBM_BLOCK_PIXELS)
         0.step(height - 1, rows_per_block) do |row|
@@ -454,7 +474,9 @@ module TerminalImage
 
     class PNMHeader
       Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :original_header) do
-        def normalize? = raster_position && (magic == 'P4' || original_header != normalized_header)
+        def pbm? = %w[P1 P4].include?(magic)
+
+        def normalize? = raster_position && (pbm? || original_header != normalized_header)
 
         def normalized_header
           "#{magic}\n#{dimensions.join(' ')}\n#{[maximum, 255].min}\n"
@@ -490,7 +512,7 @@ module TerminalImage
         maximum = %w[1 4].include?(format) ? 1 : number
         return unless (1..65_535).cover?(maximum)
 
-        offset = raster_position if %w[4 5 6].include?(format)
+        offset = raster_position if %w[1 4 5 6].include?(format)
         Metadata.new(dimensions, maximum, offset, "P#{format}", original_header(offset))
       end
 
