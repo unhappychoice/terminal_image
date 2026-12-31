@@ -397,12 +397,24 @@ module TerminalImage
 
     def transparency(stream)
       chunk = stream.transparency_chunk
+      validate_transparency_samples!(chunk) if chunk
       case @header.color
       when ChunkyPNG::COLOR_INDEXED then [indexed_palette(stream.palette_chunk, chunk), nil]
       when ChunkyPNG::COLOR_TRUECOLOR then [nil, chunk&.truecolor_entry(@header.depth)]
       when ChunkyPNG::COLOR_GRAYSCALE then [nil, chunk&.grayscale_entry(@header.depth)]
       else [nil, nil]
       end
+    end
+
+    def validate_transparency_samples!(chunk)
+      return unless [ChunkyPNG::COLOR_GRAYSCALE, ChunkyPNG::COLOR_TRUECOLOR].include?(@header.color)
+
+      depth = @header.depth
+      maximum = (1 << depth) - 1
+      sample = chunk.content.unpack('n*').find { |value| value > maximum }
+      return unless sample
+
+      raise ChunkyPNG::ExpectationFailed, "PNG tRNS sample #{sample} exceeds the #{depth}-bit maximum of #{maximum}"
     end
 
     def indexed_palette(chunk, transparency)
