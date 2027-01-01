@@ -679,6 +679,27 @@ RSpec.describe 'PNG preview decoding' do
 
   [1, 2, 4].each do |depth|
     pixels_per_byte = 8 / depth
+    [18, 19].each do |target|
+      it "samples #{target} of 20 bytes in #{depth}-bit Up rows followed by Paeth" do
+        width = 20 * pixels_per_byte
+        pixels = Array.new(width * 5) { |i| ChunkyPNG::Color.rgb(((i + (i / width)) % (1 << depth)) * 17, 0, 255) }
+        source = ChunkyPNG::Image.new(width, 5, pixels)
+        blob = filtered_stream(source, %i[none up up up paeth], mode: ChunkyPNG::COLOR_INDEXED, depth: depth).to_blob
+        stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
+        expected = ChunkyPNG::Image.from_blob(blob).resample_nearest_neighbor(target, 3)
+
+        replay = TerminalImage.const_get(:PngUpReplay)
+        if target == 18
+          expect(replay).to receive(:new).once.and_call_original
+        else
+          expect(replay).not_to receive(:new)
+        end
+
+        expect(stream.header_chunk.depth).to eq(depth)
+        expect(TerminalImage::PngPreviewDecoder.decode(stream, target, 3).pixels).to eq(expected.pixels)
+      end
+    end
+
     width = (4 * pixels_per_byte) + 1
     targets = { (2 * pixels_per_byte) + 1 => nil, 2 * pixels_per_byte => [1, 2, 3, 4], 3 => [1, 3, 4] }
     targets.each do |target, positions|
@@ -866,16 +887,16 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
-  def filtered_stream(source, filters)
-    mode = ChunkyPNG::COLOR_TRUECOLOR_ALPHA
-    stream = source.to_datastream(color_mode: mode, filtering: ChunkyPNG::FILTER_NONE)
+  def filtered_stream(source, filters, mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, depth: 8)
+    stream = source.to_datastream(color_mode: mode, bit_depth: depth, filtering: ChunkyPNG::FILTER_NONE)
     data = Zlib.inflate(stream.data_chunks.map(&:content).join)
-    line_size = (source.width * 4) + 1
+    line_size = ChunkyPNG::Color.scanline_bytesize(mode, depth, source.width) + 1
+    pixel_size = ChunkyPNG::Color.pixel_bytesize(mode, depth)
 
     filters.each_with_index.reverse_each do |filter, y|
       offset = y * line_size
       previous = y.zero? ? nil : offset - line_size
-      source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, 4)
+      source.send("encode_png_str_scanline_#{filter}", data, offset, previous, line_size - 1, pixel_size)
     end
     stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks(data)
     stream
