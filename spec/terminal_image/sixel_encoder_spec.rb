@@ -544,6 +544,14 @@ RSpec.describe TerminalImage::SixelEncoder do
   end
 
   describe 'binary PNM metadata' do
+    it 'preserves the raster offset after a maximum padded across multiple blocks' do
+      prefix = "P6\n1 1\n#{'0' * 8192}255\n"
+      header = TerminalImage.const_get(:PNMHeader).read(StringIO.new(prefix + " #\0"))
+
+      expect(header.maximum).to eq(255)
+      expect(header.raster_position).to eq(prefix.bytesize)
+    end
+
     it 'normalizes the raster using the header read during inspection' do
       source = StringIO.new("P5\n# comment\n1 1\n255\n#")
       expect(TerminalImage.const_get(:PNMHeader)).to receive(:read).once.and_call_original
@@ -596,6 +604,24 @@ RSpec.describe TerminalImage::SixelEncoder do
   end
 
   describe '.pnm_dimensions' do
+    it 'skips leading zeros across blocks without allocating a string per zero' do
+      source = StringIO.new("P6\n#{'0' * 65_536}101 1\n255\n")
+      before = GC.stat(:total_allocated_objects)
+      dimensions = described_class.pnm_dimensions(source)
+      allocated = GC.stat(:total_allocated_objects) - before
+
+      expect(dimensions).to eq([101, 1])
+      expect(allocated).to be < 4096
+    end
+
+    ['', '2147483648', '1x'].each do |suffix|
+      it "rejects a zero-padded width ending in #{suffix.inspect}" do
+        source = StringIO.new("P6\n#{'0' * 8192}#{suffix} 1\n255\n")
+
+        expect(described_class.pnm_dimensions(source)).to be_nil
+      end
+    end
+
     it 'reads a one-mebibyte comment in blocks and restores the input position' do
       source = StringIO.new("P6\n##{'x' * (1024 * 1024)}\n1 1\n255\n\xff\0\0".b)
       source.pos = 5
