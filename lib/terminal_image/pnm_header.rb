@@ -87,6 +87,7 @@ module TerminalImage
 
     def number
       skip_separators
+      skip_leading_zeros
       value = 0
       while buffered? && (digit = @buffer.scan(/[0-9]/))
         value = (value * 10) + digit.to_i
@@ -95,15 +96,18 @@ module TerminalImage
       value if value.positive? && @buffer.match?(TOKEN_END)
     end
 
+    def skip_leading_zeros
+      while buffered?
+        break unless @buffer.skip(/0+/)
+      end
+    end
+
     def skip_separators
       while buffered?
-        if @buffer.skip(WHITESPACE)
-          next
-        elsif @buffer.skip(/#/)
-          skip_comment
-        else
-          break
-        end
+        next if @buffer.skip(WHITESPACE)
+        break unless @buffer.skip(/#/)
+
+        skip_comment
       end
     end
 
