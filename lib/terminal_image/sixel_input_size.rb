@@ -27,7 +27,7 @@ module TerminalImage
       return if header.bytesize < 26
 
       dib_size, width, height = header.unpack('Vl<2', offset: 14)
-      [width, height.abs] if [108, 124].include?(dib_size)
+      [width, height.abs] if [56, 108, 124].include?(dib_size)
     end
     private_class_method :extended_bmp_dimensions
 
