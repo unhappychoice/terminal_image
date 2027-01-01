@@ -12,8 +12,9 @@ module TerminalImage
     Metadata = Data.define(:dimensions, :header_size, :spaced)
     PIC_HEADER_SIZE = 104
     DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
-    HEADER_PARAMETER_BYTES = [*(9..13), 32, 59, *(48..57)].freeze
-    private_constant :Source, :PIC_HEADER_SIZE, :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
+    BLOCK_SIZE = 16 * 1024
+    HEADER_COMMAND = /[^0-9;\s]/
+    private_constant :Source, :PIC_HEADER_SIZE, :DCS_PREFIXES, :BLOCK_SIZE, :HEADER_COMMAND
 
     module Inspection
       def probe(file, preview: nil, require_dimensions: false)
@@ -95,19 +96,18 @@ module TerminalImage
     private_class_method :softimage_pic_header?
 
     def self.read(file)
-      header_size, spaced = sixel_header(file)
+      header_size, spaced, raster = sixel_header(file)
       return unless header_size
 
-      Metadata.new(raster_dimensions(file), header_size, spaced)
+      Metadata.new(raster_dimensions(file, raster), header_size, spaced)
     end
 
-    def self.raster_dimensions(file)
-      buffer = ''.b
+    def self.raster_dimensions(file, buffer)
       raster = SixelRaster.new
-      while file.read(16 * 1024, buffer)
-        terminated = buffer.empty? || raster.terminated_in?(buffer)
+      loop do
+        terminated = raster.terminated_in?(buffer)
         raster.check_painted_bounds
-        break if terminated
+        break if terminated || !read_block(file, buffer)
       end
       raster.dimensions
     end
@@ -123,14 +123,22 @@ module TerminalImage
     private_class_method :sixel_header
 
     def self.read_header_parameters(file, size)
+      buffer = ''.b
       spaced = false
-      while (byte = file.getbyte) && HEADER_PARAMETER_BYTES.include?(byte)
-        size += 1
-        spaced = true if byte == 32
+      while read_block(file, buffer)
+        command = buffer.index(HEADER_COMMAND) || buffer.bytesize
+        spaced ||= buffer.byteslice(0, command).include?(' ')
+        size += command
+        next if command == buffer.bytesize
+        return unless buffer.getbyte(command) == 'q'.ord
+
+        return [size + 1, spaced, buffer.byteslice((command + 1)..)]
       end
-      [size + 1, spaced] if byte == 'q'.ord
     end
     private_class_method :read_header_parameters
+
+    def self.read_block(file, buffer) = file.read(BLOCK_SIZE, buffer) && !buffer.empty?
+    private_class_method :read_block
 
     def self.hdr_dimensions(file, prefix)
       header = prefix + file.read((16 * 1024) - prefix.bytesize).to_s.b
