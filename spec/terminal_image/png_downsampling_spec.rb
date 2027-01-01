@@ -213,14 +213,28 @@ RSpec.describe 'PNG preview decoding' do
     expect(positions.enum_for(:each).take(3)).to eq([4, 5, 6])
   end
 
-  it 'samples RGB pixels at a nonzero row offset without slicing the source string' do
+  it 'samples RGB8 pixels at a nonzero row offset without slicing the source string' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
     decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, 3)
     buffer = "prefix\x00\xff\x00\x00\x00\xff\x00\x00\x00\xff".b
     expect(buffer).not_to receive(:byteslice)
 
     expected = [ChunkyPNG::Color.rgb(255, 0, 0), ChunkyPNG::Color.rgb(0, 0, 255)]
+    expect(decoder).to receive(:decode_row_pixels).with(have_attributes(bytesize: 8), 0, 2).and_call_original
     expect(decoder.decode_sample(buffer, 6, [0, 2])).to eq(expected)
+  end
+
+  it 'decodes full and sampled RGB16 rows without padding when there is no transparency key' do
+    stream = ChunkyPNG::Image.new(3, 1, colors.first).to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR)
+    stream.header_chunk.depth = 16
+    decoder = TerminalImage.const_get(:PngPixelDecoder).build(stream, 6)
+    buffer = "prefix\x00".b + [65535, 0, 0, 0, 65535, 0, 0, 0, 65535].pack('n*')
+    expected = [ChunkyPNG::Color.rgb(255, 0, 0), ChunkyPNG::Color.rgb(0, 255, 0), ChunkyPNG::Color.rgb(0, 0, 255)]
+
+    expect(buffer).not_to receive(:byteslice)
+    expect(decoder.decode_full_row(buffer, 6, buffer.bytesize - 6, 3)).to eq(expected)
+    expect(decoder).to receive(:decode_row_pixels).with(have_attributes(bytesize: 13), 0, 2).and_call_original
+    expect(decoder.decode_sample(buffer, 6, [0, 2])).to eq(expected.values_at(0, 2))
   end
 
   [false, true].each do |interlace|
