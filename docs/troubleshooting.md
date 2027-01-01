@@ -41,6 +41,16 @@ If the download times out, pass `download_timeout:` to the unreleased Ruby
 API's `show_url` or `encode_url`. See the [Ruby API reference](usage.md#ruby-api)
 for the default and accepted values.
 
+## Why do I get `Incomplete image download`?
+
+In the current source, `received 3 of 20 bytes` means the server declared a
+`Content-Length` of 20 bytes but the response ended after 3. Even if the bytes
+form a valid image, `show_url` and `encode_url` raise `EOFError` before rendering.
+The CLI reports the error on stderr and skips the preview for that input.
+
+Retry the download. If it fails again, check that the server sends the full
+response and that its `Content-Length` matches the number of bytes it sends.
+
 ## Why does a small image hit the 10 MiB download limit?
 
 In the current source, the CLI and both Ruby URL methods check two cumulative
