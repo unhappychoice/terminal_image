@@ -325,6 +325,11 @@ module TerminalImage
   class PngPixelDecoder
     include ChunkyPNG::Canvas::PNGDecoding
 
+    def self.needs_trailing_byte?(pixel_size)
+      # Only RGB8 has three bytes per pixel. ChunkyPNG reads four bytes for each RGB triple.
+      pixel_size == 3
+    end
+
     def self.build(stream, pixel_size)
       header = stream.header_chunk
       if header.depth == 16 && stream.transparency_chunk &&
@@ -339,13 +344,12 @@ module TerminalImage
       @header = stream.header_chunk
       @pixel_size = pixel_size
       @decoder = decode_png_pixels_from_scanline_method(@header.color, @header.depth)
-      @rgb8 = @header.color == ChunkyPNG::COLOR_TRUECOLOR && @header.depth == 8
+      @needs_trailing_byte = self.class.needs_trailing_byte?(pixel_size)
       @palette, @transparent_color = transparency(stream)
     end
 
     def decode_full_row(buffer, offset, line_size, width)
-      # ChunkyPNG's RGB8 decoder reads a fourth byte after each RGB triple.
-      if @rgb8 && offset + line_size == buffer.bytesize
+      if @needs_trailing_byte && offset + line_size == buffer.bytesize
         buffer = buffer.byteslice(offset, line_size) << ChunkyPNG::EXTRA_BYTE
         offset = 0
       end
@@ -355,7 +359,7 @@ module TerminalImage
     def decode_sample(buffer, offset, columns)
       bits = @header.depth
       sample = bits < 8 ? sample_packed(buffer, offset, bits, columns) : sample_bytes(buffer, offset, columns)
-      sample << ChunkyPNG::EXTRA_BYTE if @header.color == ChunkyPNG::COLOR_TRUECOLOR
+      sample << ChunkyPNG::EXTRA_BYTE if @needs_trailing_byte
       decode_row_pixels(sample, 0, columns.size)
     end
 
@@ -509,8 +513,7 @@ module TerminalImage
       end
 
       def self.full_buffer_bytes(line_size, pixel_size)
-        # Only RGB8 uses three bytes per pixel and needs a trailing byte for ChunkyPNG.
-        (2 * line_size) + (pixel_size == 3 ? 1 : 0)
+        (2 * line_size) + (PngPixelDecoder.needs_trailing_byte?(pixel_size) ? 1 : 0)
       end
 
       def self.current_offset(row, line_size)
