@@ -335,6 +335,21 @@ RSpec.describe 'terminal_image command' do
         expect(stderr).to eq("terminal_image: #{context}Image download failed (HTTP 403)\n")
       end
     end
+
+    it "omits malformed HTTP status lines in #{mode} mode" do
+      query = 'token=private-token'
+      serve_response("Invalid /sample.png?#{query}\r\n\r\n") do |url|
+        args = ["#{url}?#{query}"]
+        args << image if batch
+        stdout, stderr, status = run_command(*args)
+
+        expect(status.exitstatus).to eq(1)
+        preview, = run_command(image) if batch
+        expect(stdout).to eq(batch ? "[1] #{url}\n\n[2] #{image}\n#{preview}" : '')
+        context = "[1] #{url}: " if batch
+        expect(stderr).to eq("terminal_image: #{context}Image download failed (invalid HTTP response)\n")
+      end
+    end
   end
 
   it 'rejects HTTP 206 even when the response contains a renderable PNG' do

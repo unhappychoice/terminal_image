@@ -38,6 +38,7 @@ rescue URI::Error
 end
 
 def error_message(error)
+  return 'Image download failed (invalid HTTP response)' if error.is_a?(Net::HTTPBadResponse)
   return "Image download failed (HTTP #{error.response.code})" if error.is_a?(Net::HTTPExceptions)
 
   error.message
