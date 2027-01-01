@@ -155,41 +155,49 @@ RSpec.describe 'URL downloads' do
     end
   end
 
-  it 'requests different queries on one connection' do
-    image = File.binread('spec/files/sample.png')
-    TCPServer.open('127.0.0.1', 0) do |server|
-      worker = Thread.new do
-        respond(server) do |socket, first_request|
-          socket.write("HTTP/1.1 302 Found\r\nLocation: /sample.png?size=small\r\nContent-Length: 4\r\n" \
-                       "Connection: keep-alive\r\n\r\nskip")
-          final_request = read_request(socket)
-          send_image(socket, image) if final_request
-          [first_request, final_request]
+  {
+    'fixed-length' => "Content-Length: 4\r\nConnection: keep-alive\r\n\r\nskip",
+    'chunked' => "Transfer-Encoding: chunked\r\n\r\n4\r\nskip\r\n0\r\n\r\n"
+  }.each do |framing, response|
+    it "requests different queries on one connection with a #{framing} redirect" do
+      image = File.binread('spec/files/sample.png')
+      TCPServer.open('127.0.0.1', 0) do |server|
+        worker = Thread.new do
+          respond(server) do |socket, first_request|
+            socket.write("HTTP/1.1 302 Found\r\nLocation: /sample.png?size=small\r\n#{response}")
+            final_request = read_request(socket)
+            send_image(socket, image) if final_request
+            [first_request, final_request]
+          end
         end
-      end
 
-      begin
-        expect_image_download(server, image)
-        expect(worker.value).to eq(["GET /sample.png HTTP/1.1\r\n", "GET /sample.png?size=small HTTP/1.1\r\n"])
-      ensure
-        worker.kill.join
+        begin
+          expect_image_download(server, image)
+          expect(worker.value).to eq(["GET /sample.png HTTP/1.1\r\n", "GET /sample.png?size=small HTTP/1.1\r\n"])
+        ensure
+          worker.kill.join
+        end
       end
     end
   end
 
-  %i[closed_connection different_origin].each do |scenario|
-    it "opens a new connection after a redirect with #{scenario.to_s.tr('_', ' ')}" do
+  {
+    closed_connection: "Content-Length: 10\r\nConnection: close\r\n",
+    close_delimited_body: '',
+    different_origin: "Content-Length: 10\r\nConnection: keep-alive\r\n"
+  }.each do |scenario, headers|
+    it "opens a new connection before EOF after a redirect with #{scenario.to_s.tr('_', ' ')}" do
       image = File.binread('spec/files/sample.png')
+      stub_const('TerminalImage::URLDownload::MAX_BYTES', image.bytesize)
       TCPServer.open('127.0.0.1', 0) do |server|
         TCPServer.open('127.0.0.1', 0) do |other_server|
           destination = scenario == :different_origin ? other_server : server
           path = destination == server ? '/final.png' : '/sample.png'
           location = "http://127.0.0.1:#{destination.addr[1]}#{path}"
-          connection = destination == server ? 'close' : 'keep-alive'
+          version = scenario == :close_delimited_body ? '1.0' : '1.1'
           worker = Thread.new do
             respond(server) do |socket|
-              socket.write("HTTP/1.1 302 Found\r\nLocation: #{location}\r\nContent-Length: 10\r\n" \
-                           "Connection: #{connection}\r\n\r\nx")
+              socket.write("HTTP/#{version} 302 Found\r\nLocation: #{location}\r\n#{headers}\r\nx")
               socket.eof?
             end
             respond(destination) do |socket, request|
