@@ -77,8 +77,36 @@ RSpec.describe TerminalImage::SixelInputSize do
       end
     end
 
+    it 'reads long parameters in bounded blocks and measures the buffered raster' do
+      parameters = " 1;" + ('0' * (64 * 1024))
+      source = StringIO.new("\x90#{parameters}q!17~\e\\".b)
+      expect(source).not_to receive(:getbyte)
+      expect(source).to receive(:read).with(2).once.and_call_original
+      expect(source).to receive(:read).with(1).once.and_call_original
+      expect(source).to receive(:read).with(16 * 1024, anything).exactly(5).times.and_call_original
+
+      expect(described_class.read(source)).to have_attributes(
+        dimensions: [17, 6], header_size: parameters.bytesize + 2, spaced: true
+      )
+    end
+
+    [16_383, 16_384].each do |length|
+      it "recognizes the command after #{length} parameter bytes" do
+        parameters = "1;\t\n\v\f\r".ljust(length, '0')
+        source = StringIO.new("\eP#{parameters}q !12~\e\\")
+
+        expect(described_class.read(source)).to have_attributes(
+          dimensions: [12, 6], header_size: length + 3, spaced: false
+        )
+      end
+    end
+
+    it 'rejects a header ending without a command' do
+      expect(described_class.read(StringIO.new("\eP" + ('0' * 16_384)))).to be_nil
+    end
+
     it 'ignores spaced parameters followed by a different command' do
-      expect(described_class.read(StringIO.new("\eP0 p"))).to be_nil
+      expect(described_class.read(StringIO.new("\eP0 pq~"))).to be_nil
     end
 
     it 'stops reading after the raster terminator' do
@@ -105,7 +133,7 @@ RSpec.describe TerminalImage::SixelInputSize do
       'attributes discarded at ESC' => ['~"1;1;17;11', "\e\\", [1, 6]]
     }.each do |boundary, (first, second, dimensions)|
       it "preserves dimensions with #{boundary} split across blocks" do
-        padding = ' ' * ((16 * 1024) - first.bytesize)
+        padding = ' ' * ((16 * 1024) - 1 - first.bytesize)
         source = StringIO.new("\ePq#{padding}#{first}#{second}")
 
         expect(described_class.read(source).dimensions).to eq(dimensions)
