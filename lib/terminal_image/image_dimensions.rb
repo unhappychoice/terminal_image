@@ -4,9 +4,13 @@ require 'fastimage'
 
 module TerminalImage
   module ImageDimensions
-    def self.probe(file)
+    def self.probe(file, &)
       file.rewind if file.respond_to?(:rewind)
-      width, height = FastImage.size(file)
+      validate(FastImage.size(file), &)
+    end
+
+    def self.validate(dimensions)
+      width, height = dimensions
       return [width, height] if width&.positive? && height&.positive?
 
       error = block_given? ? yield : UnsupportedFormat
