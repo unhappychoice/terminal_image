@@ -52,13 +52,10 @@ module TerminalImage
     end
 
     def self.sparse_byte_positions(columns, depth, pixel_size, byte_count)
-      if depth < 8
-        return if full_packed_byte_coverage?(columns, depth, byte_count)
+      return if depth < 8 && full_packed_byte_coverage?(columns, depth, byte_count)
 
-        packed_byte_positions(columns, depth)
-      elsif columns.size * pixel_size * 100 <= byte_count * MAX_SPARSE_UP_PERCENT
-        BytePositions.new(columns, pixel_size)
-      end
+      positions = depth < 8 ? packed_byte_positions(columns, depth) : BytePositions.new(columns, pixel_size)
+      positions if positions.size * 100 <= byte_count * MAX_SPARSE_UP_PERCENT
     end
 
     BytePositions = Data.define(:columns, :pixel_size) do
