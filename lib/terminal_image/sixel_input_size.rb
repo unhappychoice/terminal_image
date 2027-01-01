@@ -1,15 +1,64 @@
 # frozen_string_literal: true
 
 require 'chunky_png'
+require 'fastimage'
+require 'terminal_image/image_dimensions'
+require 'terminal_image/pnm_header'
 require 'terminal_image/raster_limit'
 
 module TerminalImage
   module SixelInputSize
+    Source = Data.define(:dimensions, :header)
     Metadata = Data.define(:dimensions, :header_size, :spaced)
     PIC_HEADER_SIZE = 104
     DCS_PREFIXES = ["\eP".b, "\x90".b].freeze
     HEADER_PARAMETER_BYTES = [*(9..13), 32, 59, *(48..57)].freeze
-    private_constant :PIC_HEADER_SIZE, :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
+    private_constant :Source, :PIC_HEADER_SIZE, :DCS_PREFIXES, :HEADER_PARAMETER_BYTES
+
+    module Inspection
+      def probe(file, preview: nil, require_dimensions: false)
+        position = file.pos
+        source = detect_source(file, preview)
+        source = Source.new(ImageDimensions.probe(file), nil) if require_dimensions && !source.dimensions
+        RasterLimit.check(*source.dimensions) if source.dimensions
+        source
+      ensure
+        file.pos = position if position
+      end
+
+      private
+
+      def detect_source(file, preview)
+        header = PNMHeader.read(file)
+        return Source.new(header.dimensions, header) if header
+
+        dimensions = signature_dimensions(file, preview)
+        return Source.new(dimensions, nil) if dimensions
+
+        header = read(file)
+        Source.new(header&.dimensions || tga_dimensions(file), header)
+      end
+
+      def signature_dimensions(file, preview)
+        dimensions = header_dimensions(file)
+        return dimensions if dimensions&.all?(&:positive?)
+
+        file.rewind
+        type = preview ? preview.type : FastImage.type(file)
+        fast_image_dimensions(file) if %i[jpeg bmp psd].include?(type)
+      end
+
+      def fast_image_dimensions(file)
+        file.rewind
+        image = FastImage.new(file)
+        dimensions = ImageDimensions.validate(image.size)
+
+        # img2sixel renders JPEGs in stored raster order.
+        image.type == :jpeg && image.orientation >= 5 ? dimensions.reverse : dimensions
+      end
+    end
+    private_constant :Inspection
+    extend Inspection
 
     def self.header_dimensions(file)
       file.rewind

@@ -1,12 +1,9 @@
 # frozen_string_literal: true
 
-require 'fastimage'
 require 'io/nonblock'
-require 'strscan'
 require 'tempfile'
 require 'timeout'
 require 'terminal_image/preview_size'
-require 'terminal_image/raster_limit'
 require 'terminal_image/retained_output'
 require 'terminal_image/sixel_input_size'
 
@@ -72,10 +69,10 @@ module TerminalImage
       def render(file, executable, destination, dimensions = nil, preview: nil)
         position = file.pos
         with_conversion_deadline do
-          source, header = check_raster(file, preview, require_dimensions: block_given?)
-          dimensions = yield(source) if block_given?
+          source = SixelInputSize.probe(file, preview: preview, require_dimensions: block_given?)
+          dimensions = yield(source.dimensions) if block_given?
           command = converter_command(executable, dimensions)
-          with_converter_input(file, header) { |input| Converter.run(input, command, destination) }
+          with_converter_input(file, source.header) { |input| Converter.run(input, command, destination) }
         end
       ensure
         file.pos = position if position
@@ -93,47 +90,6 @@ module TerminalImage
         Timeout.timeout(CONVERSION_TIMEOUT, DeadlineExceeded, &)
       rescue DeadlineExceeded
         raise ConversionError, "img2sixel conversion timed out after #{CONVERSION_TIMEOUT} seconds"
-      end
-
-      def check_raster(file, preview, require_dimensions:)
-        dimensions, header = probe_raster(file, preview)
-        dimensions ||= validate_dimensions(FastImage.size(file)) if require_dimensions
-        RasterLimit.check(*dimensions) if dimensions
-        [dimensions, header]
-      end
-
-      def probe_raster(file, preview)
-        header = PNMHeader.read(file)
-        dimensions = header&.dimensions || source_dimensions(file, preview)
-        unless dimensions
-          header = SixelInputSize.read(file)
-          dimensions = header&.dimensions
-        end
-        dimensions ||= SixelInputSize.tga_dimensions(file)
-        [dimensions, header]
-      end
-
-      def source_dimensions(file, preview)
-        dimensions = SixelInputSize.header_dimensions(file)
-        return dimensions if dimensions&.all?(&:positive?)
-
-        type = preview ? preview.type : FastImage.type(file)
-        fast_image_dimensions(file) if %i[jpeg bmp psd].include?(type)
-      end
-
-      def fast_image_dimensions(file)
-        image = FastImage.new(file)
-        dimensions = validate_dimensions(image.size)
-
-        # img2sixel renders JPEGs in stored raster order.
-        image.type == :jpeg && image.orientation >= 5 ? dimensions.reverse : dimensions
-      end
-
-      def validate_dimensions(dimensions)
-        width, height = dimensions
-        return dimensions if width&.positive? && height&.positive?
-
-        raise UnsupportedFormat, 'Could not determine image dimensions'
       end
     end
 
@@ -452,129 +408,6 @@ module TerminalImage
         @trailing_escape = chunk.end_with?("\e")
       end
     end
-
-    class PNMHeader
-      Format = Data.define(:name, :channels, :raster, :implicit_maximum)
-      FORMATS = {
-        'P1' => Format.new('PBM', 1, :plain, 1),
-        'P2' => Format.new('PGM', 1, :plain, nil),
-        'P3' => Format.new('PPM', 3, :plain, nil),
-        'P4' => Format.new('PBM', 1, :packed, 1),
-        'P5' => Format.new('PGM', 1, :binary, nil),
-        'P6' => Format.new('PPM', 3, :binary, nil)
-      }.freeze
-
-      Metadata = Struct.new(:dimensions, :maximum, :raster_position, :magic, :original_header) do
-        def format_name = format.name
-        def channels = format.channels
-
-        def raster
-          return format.raster unless format.raster == :binary
-
-          maximum > 255 ? :uint16 : :uint8
-        end
-
-        def convert_samples? = %i[packed uint16].include?(raster)
-        def rewrite_header? = raster != :plain && original_header != canonical_header(maximum)
-        def normalize? = convert_samples? || rewrite_header?
-        def normalized_header = canonical_header(raster == :uint16 ? 255 : maximum)
-
-        private
-
-        def format = FORMATS.fetch(magic)
-
-        def canonical_header(value)
-          header = "#{magic}\n#{dimensions.join(' ')}\n"
-          format.implicit_maximum ? header : "#{header}#{value}\n"
-        end
-      end
-      MAGIC = /(P[1-6])[ \t\r\n\v\f]/
-      BINARY_PPM_MAGIC = /(P6)[ \t\r\n\v\f]/
-      BLOCK_SIZE = 4096
-      WHITESPACE = /[ \t\r\n\v\f]+/
-      TOKEN_END = /[ \t\r\n\v\f#]/
-      MAX_DIMENSION = (2**31) - 1
-
-      def self.read(file, magic = MAGIC)
-        position = file.pos
-        file.rewind
-        new(file).read(magic)
-      ensure
-        file.pos = position
-      end
-
-      def initialize(file)
-        @file = file
-        @buffer = StringScanner.new(''.b)
-      end
-
-      def read(magic)
-        return unless buffered? && @buffer.scan(magic)
-
-        signature = @buffer[1]
-        format = FORMATS.fetch(signature)
-        dimensions = Array.new(2) { number }
-        return unless dimensions.all?
-
-        maximum = format.implicit_maximum || number
-        return unless (1..65_535).cover?(maximum)
-
-        offset = raster_position unless format.raster == :plain
-        Metadata.new(dimensions, maximum, offset, signature, original_header(offset))
-      end
-
-      private
-
-      def original_header(offset)
-        # Headers spanning multiple blocks always need normalization.
-        @buffer.string.byteslice(0, offset) if offset == @buffer.pos
-      end
-
-      def raster_position
-        skip_comment unless @buffer.skip(/[ \t\r\n\v\f]/)
-        @file.pos - @buffer.rest_size
-      end
-
-      def number
-        skip_separators
-        value = 0
-        while buffered? && (digit = @buffer.scan(/[0-9]/))
-          value = (value * 10) + digit.to_i
-          return if value > MAX_DIMENSION
-        end
-        value if value.positive? && @buffer.match?(TOKEN_END)
-      end
-
-      def skip_separators
-        while buffered?
-          if @buffer.skip(WHITESPACE)
-            next
-          elsif @buffer.skip(/#/)
-            skip_comment
-          else
-            break
-          end
-        end
-      end
-
-      def skip_comment
-        while buffered?
-          return if @buffer.skip_until(/[\r\n]/)
-
-          @buffer.terminate
-        end
-      end
-
-      def buffered?
-        return true unless @buffer.eos?
-
-        block = @file.read(BLOCK_SIZE)
-        return false if block.nil? || block.empty?
-
-        @buffer.string = block.b
-        true
-      end
-    end
-    private_constant :SixelStream, :PNMHeader
+    private_constant :SixelStream
   end
 end

@@ -3,6 +3,43 @@
 require 'stringio'
 
 RSpec.describe TerminalImage::SixelInputSize do
+  describe '.probe' do
+    it 'uses the GIF canvas before attempting the signatureless TGA probe' do
+      source = StringIO.new('GIF89a' + [17, 11].pack('v2'))
+      expect(FastImage).not_to receive(:type)
+      expect(described_class).not_to receive(:tga_dimensions)
+
+      expect(described_class.probe(source).dimensions).to eq([17, 11])
+    end
+
+    it 'uses the cached JPEG type and stored dimensions before trying TGA' do
+      source = StringIO.new(File.binread('spec/files/orientation-6.jpg'))
+      source.pos = 4
+      preview = double(type: :jpeg)
+      expect(FastImage).not_to receive(:type)
+      expect(described_class).not_to receive(:tga_dimensions)
+
+      expect(described_class.probe(source, preview: preview).dimensions).to eq([3, 1])
+      expect(source.pos).to eq(4)
+    end
+
+    it 'leaves unknown dimensions unset without requested bounds' do
+      expect(FastImage).not_to receive(:size)
+
+      expect(described_class.probe(StringIO.new('unknown'))).to have_attributes(dimensions: nil, header: nil)
+    end
+
+    it 'rejects unknown dimensions and restores the position when bounds require sizing' do
+      source = StringIO.new('unknown')
+      source.pos = 3
+      expect(FastImage).to receive(:size).with(have_attributes(pos: 0)).once.and_call_original
+
+      expect { described_class.probe(source, require_dimensions: true) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+      expect(source.pos).to eq(3)
+    end
+  end
+
   describe '.hdr_dimensions' do
     def dimensions(source)
       described_class.hdr_dimensions(source, source.read(24))
