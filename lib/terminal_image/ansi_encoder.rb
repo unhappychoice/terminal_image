@@ -48,7 +48,7 @@ module TerminalImage
 
       def console_width
         IO.console&.winsize&.last
-      rescue SystemCallError
+      rescue IOError, SystemCallError, NotImplementedError
         nil
       end
 
