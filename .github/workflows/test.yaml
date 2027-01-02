@@ -53,8 +53,8 @@ jobs:
     env:
       IMAGEMAGICK_VERSION: 7.1.2-39
       IMAGEMAGICK_SHA256: e737c5e9e1ebf5a86e7b067be32cd4e27f99599985f0ba286542d80f645e473d
-      LIBSIXEL_VERSION: 1.8.7-r2
-      LIBSIXEL_SHA256: 9088475e5a1332f84b92ad46fd3c199ac56500c67f8a4054efccbc0db644bdba
+      LIBSIXEL_VERSION: 1.8.7-r3
+      LIBSIXEL_SHA256: 002aa0fcc86ab5d1c229e4d674b8adb7551eae6815d178bc757fbbd98c10412d
     strategy:
       matrix: &ruby_matrix
         ruby: ['4.1.0', '4.0.10', '3.4.13', '3.3.14']
@@ -100,12 +100,12 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           sudo apt-get install libjpeg-dev libpng-dev
-          archive="sixel-${LIBSIXEL_VERSION}.tar.gz"
+          archive="libsixel-${LIBSIXEL_VERSION}.tar.gz"
           curl --retry 2 --fail --silent --show-error --location --output "$archive" \
-            "https://github.com/saitoha/libsixel/releases/download/v${LIBSIXEL_VERSION}/$archive"
+            "https://github.com/saitoha/libsixel/archive/refs/tags/v${LIBSIXEL_VERSION}.tar.gz"
           printf '%s  %s\n' "$LIBSIXEL_SHA256" "$archive" | sha256sum --check
           tar -xzf "$archive"
-          cd "sixel-${LIBSIXEL_VERSION}"
+          cd "libsixel-${LIBSIXEL_VERSION}"
           prefix="$RUNNER_TEMP/libsixel"
           ./configure --prefix="$prefix" --with-png --with-jpeg --without-libcurl --disable-python
           make -j2
