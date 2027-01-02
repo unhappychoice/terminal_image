@@ -237,10 +237,13 @@ even if ImageMagick can read them.
 
 With the unreleased version from [Git](#install-from-git), ImageMagick conversion has these safeguards:
 
-- Conversion raises `TerminalImage::UnsupportedFormat` when the bundled security policy cannot be
-  verified, including on Windows and when a per-user ImageMagick policy is configured.
-- Each ImageMagick version probe has a 2-second deadline. A version probe that times out is treated as
-  unavailable. Policy verification has the same deadline.
+- TerminalImage checks `magick` candidates on `PATH` first, then `convert` candidates, in
+  `PATH` order for each command. It sends image data only to the first candidate that
+  passes both the ImageMagick version check and the bundled security policy check.
+- Each check has a 2-second deadline. If a check fails or times out, TerminalImage tries
+  the next candidate. If none passes both checks, it raises `TerminalImage::UnsupportedFormat`.
+- On Windows and Cygwin, or when a per-user ImageMagick policy is present, TerminalImage
+  raises `TerminalImage::UnsupportedFormat` before running the policy check or converting the image.
 - Conversion has a 10-second deadline and raises `TerminalImage::ConversionTimeout`, a subclass of
   `TerminalImage::UnsupportedFormat`, if the deadline expires.
 
