@@ -532,9 +532,10 @@ RSpec.describe 'PNG preview decoding' do
 
   describe 'Adam7 column selection' do
     let(:columns) { TerminalImage.const_get(:PngPassColumns) }
+    let(:axis) { TerminalImage.const_get(:PngPassAxis) }
 
     it 'covers the whole row when pass and output columns align' do
-      selection = columns.samples(4096, 2048, [1, 1])
+      selection = columns.samples(4096, 2048, axis.new(1, 1))
 
       expect(selection).to be_full_source
       expect(selection.sources.to_a).to eq((0...2048).to_a)
@@ -542,7 +543,7 @@ RSpec.describe 'PNG preview decoding' do
     end
 
     it 'samples final-pass source columns while covering the output row in order' do
-      selection = columns.samples(120, 80, [0, 0, 1, 1])
+      selection = columns.samples(120, 80, axis.new(0, 0))
 
       expect(selection).not_to be_full_source
       expect(selection.sources).to eq((0...120).reject { |x| x % 3 == 1 })
@@ -550,7 +551,7 @@ RSpec.describe 'PNG preview decoding' do
     end
 
     it 'maps a contiguous subset to its output columns' do
-      selection = columns.samples(10, 4, [1, 0])
+      selection = columns.samples(10, 4, axis.new(1, 0))
 
       expect(selection).not_to be_full_source
       expect(selection.sources.to_a).to eq([3, 4])
@@ -558,8 +559,8 @@ RSpec.describe 'PNG preview decoding' do
     end
 
     it 'skips passes with no selected columns' do
-      expect(columns.samples(4096, 2048, [1, 0])).to be_nil
-      expect(columns.samples(10, 4, [3, 4])).to be_nil
+      expect(columns.samples(4096, 2048, axis.new(1, 0))).to be_nil
+      expect(columns.samples(10, 4, axis.new(3, 4))).to be_nil
     end
   end
 
