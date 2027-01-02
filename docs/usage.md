@@ -37,13 +37,17 @@ the batch, and exits with status 1 if any input failed.
 Open local images in binary mode (`'rb'`). When using either URL method, pass
 a trusted URL without embedded credentials.
 
-Both URL methods and the CLI enforce two cumulative download limits:
+Both URL methods and the CLI reject responses with a `Content-Length` over
+10 MiB, even when TerminalImage would skip the redirect body to open a new
+connection.
+
+Two cumulative limits also apply:
 
 - The image body and any redirect bodies read along the way share a 10 MiB limit.
 - Each chunked HTTP response has its own 10 MiB limit for chunk-size lines
   (including extensions) and trailer lines combined.
 
-If either limit is exceeded, the Ruby methods raise `TerminalImage::ImageTooLarge`
+If any limit is exceeded, the Ruby methods raise `TerminalImage::ImageTooLarge`
 before rendering and the CLI reports the error on stderr. If a small image
 fails because of redirect bodies, try the final trusted image URL directly.
 
