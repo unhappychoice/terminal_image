@@ -253,6 +253,18 @@ RSpec.describe 'URL downloads' do
     end
   end
 
+  it 'skips a redirect larger than the remaining budget after draining a reusable redirect' do
+    stub_const('TerminalImage::URLDownload::MAX_BYTES', 5)
+    with_responses("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata") do |destination|
+      redirect = "HTTP/1.1 302 Found\r\nLocation: #{destination}\r\nContent-Length: 5\r\n\r\n"
+      with_keep_alive_redirect('x', redirect) do |url|
+        file = StringIO.new
+        TerminalImage::URLDownload.write(url, file, timeout: 2)
+        expect(file.string).to eq('data')
+      end
+    end
+  end
+
   def send_chunks(socket)
     socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
     40.times do
