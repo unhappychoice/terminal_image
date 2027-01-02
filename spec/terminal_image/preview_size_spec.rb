@@ -406,14 +406,15 @@ RSpec.describe 'bounded previews' do
       end
 
       context 'with Radiance HDR input' do
-        let(:header) { "#?RADIANCE\nGAMMA=0.454545\nFORMAT=32-bit_rle_rgbe\n\n" }
+        let(:comments) { "#comment\n" * 2000 }
+        let(:header) { "#?RADIANCE\n#{comments}GAMMA=0.454545\nFORMAT=32-bit_rle_rgbe\n\n" }
         let(:scanline) { [2, 2, 0, 8, 136, 128, 136, 0, 136, 0, 136, 129].pack('C*') }
 
-        { 4 => 4, 12 => 8 }.each do |bound, pixels|
-          it "encodes and shows an 8x8 image within #{bound}x#{bound} pixels" do
+        { nil => 8, 4 => 4, 12 => 8 }.each do |bound, pixels|
+          it "encodes and shows an 8x8 image with long metadata and bound #{bound.inspect}" do
             source = StringIO.new("#{header}-Y 8 +X 8\n".b + (scanline * 8))
             source.pos = 3
-            size = [bound, bound]
+            size = bound && [bound, bound]
             output = TerminalImage.encode(source, sixel: true, size: size)
 
             expect(output).to match(/"1;1;#{pixels};#{pixels}(?!\d)/)
