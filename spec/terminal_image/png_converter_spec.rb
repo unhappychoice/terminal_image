@@ -31,13 +31,37 @@ RSpec.describe TerminalImage::PngConverter do
     probe = described_class.send(:policy_probe, executable)
     TerminalImage::ImageMagickPolicy.with_verified_policy(probe) do |env|
       converter = [command, executable, env]
-      described_class.send(:convert, file, StringIO.new, decoder: decoder, converter: converter, target: target)
+      described_class.send(:convert, file, decoder:, converter:, dimensions: target, bounds: target) do |stdout|
+        IO.copy_stream(stdout, StringIO.new)
+      end
     end
   end
 
   let(:executable) { described_class.send(:with_verified_converter) { |_command, path| path } }
 
   describe 'conversion input' do
+    it 'checks the WebP canvas limit before probing EXIF orientation' do
+      stub_const('TerminalImage::RasterLimit::MAX_PIXELS', 1199)
+      expect(described_class).not_to receive(:pipe)
+
+      File.open('spec/files/orientation-6.webp', 'rb') do |file|
+        expect { described_class.prepare(file, type: :webp, bounds: [30, 30]) }
+          .to raise_error(TerminalImage::ImageTooLarge)
+      end
+    end
+
+    it 'shares the conversion deadline with the WebP orientation check' do
+      file = StringIO.new(File.binread('spec/files/orientation-6.webp'))
+      allow(described_class).to receive(:with_verified_converter).and_yield('magick', 'magick', {})
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(1, 4)
+      success = instance_double(Process::Status, success?: true)
+      expect(described_class).to receive(:pipe).with(anything, 10, input: file, env: {}).and_return(['20 60', success])
+      expect(described_class).to receive(:pipe).with(anything, 7, input: file, env: {}).and_return(['png', success])
+
+      described_class.prepare(file, type: :webp, bounds: [30, 30]) { |png| png.read }
+    end
+
     [nil, [1, nil], [0, 8], [5, -1]].each do |dimensions|
       it "rejects dimensions #{dimensions.inspect} before conversion" do
         file = StringIO.new
@@ -76,10 +100,11 @@ RSpec.describe TerminalImage::PngConverter do
 
         Dir.mktmpdir do |directory|
           path = write_converter(directory, 'STDOUT.binmode.write(STDIN.binmode.read)')
-          result = StringIO.new.binmode
           converter = ['magick', path, {}]
-          described_class.send(:convert, file, result, decoder: decoder, converter: converter, target: [80, 80])
-          expect(result.string).to eq(bytes)
+          described_class.send(:convert, file, decoder: decoder, converter: converter,
+                                               dimensions: [80, 80], bounds: [80, 80]) do |stdout|
+            expect(stdout.read).to eq(bytes)
+          end
         end
       end
     end
@@ -117,6 +142,24 @@ RSpec.describe TerminalImage::PngConverter do
           expect(rows.map { |row| row.count('▀') }).to eq([8] * 15)
         end
       end
+    end
+
+    it 'fits a 60x20 WebP with EXIF Orientation 6 after rotating it' do
+      File.open('spec/files/orientation-6.webp', 'rb') do |file|
+        described_class.prepare(file, type: :webp, bounds: [30, 30]) do |png|
+          expect(FastImage.size(png)).to eq([10, 30])
+        end
+      end
+    end
+
+    it 'shows and encodes the rotated WebP as 15 rows of 10 ANSI cells' do
+      allow(TerminalImage::AnsiEncoder).to receive(:terminal_width).and_return(80)
+      bytes = File.binread('spec/files/orientation-6.webp')
+      options = { sixel: false, size: [30, 15] }
+
+      encoded = TerminalImage.encode(StringIO.new(bytes), **options)
+      expect(encoded.lines.map { |row| row.count('▀') }).to eq([10] * 15)
+      expect { TerminalImage.show(StringIO.new(bytes), **options) }.to output("#{encoded}\n").to_stdout
     end
 
     it 'keeps the dimensions of a GIF narrower than the terminal' do
