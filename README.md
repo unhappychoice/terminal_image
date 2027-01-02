@@ -49,6 +49,13 @@ gem install terminal_image
 ruby -r terminal_image -e 'File.open(ARGV.fetch(0), "rb") { |image| TerminalImage.show(image) }' path/to/image.png
 ```
 
+When using Sixel with version `1.1.0`, choose a trusted file path without spaces
+or shell metacharacters. This release passes the path unquoted to the shell
+when running `img2sixel`, even if you quote the argument in the command above.
+For paths containing spaces, [install from Git](#install-from-git) and use
+`bundle exec ruby` with a quoted path such as `"my image.png"`. The Git version
+passes the open file to `img2sixel` through standard input.
+
 ## Usage
 
 See the [getting started guide](docs/getting-started.md) for a first walkthrough.
