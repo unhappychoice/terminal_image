@@ -7,6 +7,7 @@ module TerminalImage
   class PngChunkReader
     TEXT_CHUNK_TYPES = %w[tEXt zTXt iTXt].freeze
     BLOCK_SIZE = 16_384
+    TRANSPARENCY_KEY_LENGTHS = { ChunkyPNG::COLOR_GRAYSCALE => 2, ChunkyPNG::COLOR_TRUECOLOR => 6 }.freeze
     METADATA_MAX_LENGTHS = { 'IHDR' => 13, 'PLTE' => 768, 'tRNS' => 256, 'IEND' => 0 }.freeze
 
     def initialize(io)
@@ -18,7 +19,7 @@ module TerminalImage
       @indexed = header.color == ChunkyPNG::COLOR_INDEXED
       @seen = {}
       yield header
-      each_remaining_chunk(&)
+      each_remaining_chunk(TRANSPARENCY_KEY_LENGTHS[header.color], &)
       raise Zlib::BufError, 'Missing PNG image data' unless @has_image_data
     end
 
@@ -35,10 +36,12 @@ module TerminalImage
 
     private
 
-    def each_remaining_chunk(&)
+    def each_remaining_chunk(expected, &)
       loop do
-        length, type = read_header
-        process_chunk(length, type, &)
+        size, type = read_header
+        raise ChunkyPNG::ExpectationFailed, 'Invalid PNG tRNS length' if type == 'tRNS' && expected && size != expected
+
+        process_chunk(size, type, &)
         break if type == 'IEND'
       end
     end
