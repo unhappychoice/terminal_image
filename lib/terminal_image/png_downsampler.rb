@@ -307,24 +307,26 @@ module TerminalImage
 
   PngPassColumns = Data.define(:sources, :targets, :full_source?) do
     def self.samples(width, target_width, axis)
-      if axis.stride == 1 && width != target_width
-        return new(PngSampling.indices(width, target_width), 0...target_width, false)
-      end
+      step, remainder = width.divmod(target_width * axis.stride)
+      return collect_samples(width, target_width, axis) unless remainder.zero?
 
-      return collect_samples(width, target_width, axis) unless width == target_width * axis.stride
+      # Every pixel center has the same offset within the pass stride.
+      first = axis.pass_index(PngSampling.source_index(0, width, target_width))
+      return unless first
 
-      # Pixel centers coincide with every column of the pass at this offset.
-      return unless axis.pass_index(PngSampling.source_index(0, width, target_width))
+      targets = 0...target_width
+      return new(targets, targets, true) if step == 1
 
-      new(0...target_width, 0...target_width, true)
+      new((first...(target_width * step)).step(step), targets, false)
     end
 
     def self.collect_samples(width, target_width, axis)
+      return new(PngSampling.indices(width, target_width), 0...target_width, false) if axis.stride == 1
+
       sources = []
       targets = []
       target_width.times do |target|
-        source = PngSampling.source_index(target, width, target_width)
-        column = axis.pass_index(source)
+        column = axis.pass_index(PngSampling.source_index(target, width, target_width))
         next unless column
 
         sources << column
