@@ -206,7 +206,13 @@ uses the top pixel as its foreground color and the bottom pixel as its backgroun
 When only the bottom pixel is visible, a lower half block (`▄`) uses the bottom pixel as its foreground color.
 When neither pixel is visible, the cell is a space. Pixels with alpha below 128 (on a 0–255 scale) use the
 terminal's default background.
-The image is scaled down to the terminal width (`IO.console`, then `$COLUMNS`, then 80 columns) and is never scaled up.
+
+ANSI scales images down to the terminal width and never scales them up.
+If `IO.console` reports no positive width, ANSI uses `COLUMNS` or defaults to 80 columns.
+Set `COLUMNS` to a positive integer using only digits (for example, `COLUMNS=40`).
+Without a console, RubyGems version `1.1.0` reads `40px` as 40, while the
+unreleased version from [Git](#install-from-git) ignores `40px` and uses 80 columns.
+
 The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exceeds 50 million pixels (width × height)
 before resizing, even if the resized image would fit.
 
