@@ -9,16 +9,24 @@ module TerminalImage
     BLOCK_SIZE = 16_384
     METADATA_MAX_LENGTHS = { 'IHDR' => 13, 'PLTE' => 768, 'tRNS' => 256, 'IEND' => 0 }.freeze
 
+    FORBIDDEN_COLOR_TYPES = {
+      'PLTE' => [ChunkyPNG::COLOR_GRAYSCALE, ChunkyPNG::COLOR_GRAYSCALE_ALPHA],
+      'tRNS' => [ChunkyPNG::COLOR_GRAYSCALE_ALPHA, ChunkyPNG::COLOR_TRUECOLOR_ALPHA]
+    }.freeze
+
     def initialize(io)
       @io = io
     end
 
     def each_metadata_chunk(&)
-      header = read_ihdr
-      @indexed = header.color == ChunkyPNG::COLOR_INDEXED
+      @header = read_ihdr
       @seen = {}
-      yield header
-      each_remaining_chunk(&)
+      yield @header
+      loop do
+        length, type = read_header
+        process_chunk(length, type, &)
+        break if type == 'IEND'
+      end
       raise Zlib::BufError, 'Missing PNG image data' unless @has_image_data
     end
 
@@ -35,31 +43,25 @@ module TerminalImage
 
     private
 
-    def each_remaining_chunk(&)
-      loop do
-        length, type = read_header
-        process_chunk(length, type, &)
-        break if type == 'IEND'
-      end
-    end
-
     def process_chunk(length, type)
       case type
       when 'IHDR' then raise ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk'
       when 'IDAT' then skip_idat(length)
       when *TEXT_CHUNK_TYPES then skip_chunk(length)
-      when 'PLTE', 'tRNS'
-        validate_order!(type)
+      when 'PLTE', 'tRNS', 'IEND'
+        validate_metadata!(type) unless type == 'IEND'
         yield read_chunk(length, type)
-      when 'IEND' then yield read_chunk(length, type)
       else discard_ancillary_chunk(length, type)
       end
     end
 
-    def validate_order!(type)
+    def validate_metadata!(type)
       raise ChunkyPNG::ExpectationFailed, "#{type} must precede IDAT" if @first_idat
       raise ChunkyPNG::ExpectationFailed, "Duplicate #{type} chunk" if @seen[type]
-      if type == 'tRNS' && @indexed && !@seen['PLTE']
+      if FORBIDDEN_COLOR_TYPES.fetch(type).include?(@header.color)
+        raise ChunkyPNG::ExpectationFailed, "PNG chunk #{type} is forbidden for color type #{@header.color}"
+      end
+      if type == 'tRNS' && @header.color == ChunkyPNG::COLOR_INDEXED && !@seen['PLTE']
         raise ChunkyPNG::ExpectationFailed, 'tRNS must follow PLTE for indexed PNGs'
       end
 
