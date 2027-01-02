@@ -150,6 +150,11 @@ the detected terminal width. Native graphics use pixel dimensions reported by th
 If that information is unavailable, a sized preview uses ANSI with the format requirements
 described in [Fallback](#fallback).
 
+For iTerm2 output, `size:` and `--size` change only the display dimensions.
+TerminalImage still sends the original image as Base64. If that payload alone
+exceeds the 10 MiB limit for `encode` or `encode_url`, use a smaller source file
+or stream the preview with `show` or `show_url`.
+
 For Sixel output, TerminalImage checks source dimensions before resizing or running
 `img2sixel` for formats including PNG, GIF, JPEG, and BMP. If the detected width × height
 exceeds 50 million pixels, it raises `TerminalImage::ImageTooLarge` even when
