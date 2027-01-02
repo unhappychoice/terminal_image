@@ -12,6 +12,7 @@ module TerminalImage
     # Keep the interval representable even with signed 32-bit timer seconds.
     MAX_TIMEOUT = (2**31) - 1
 
+    ResponsePlan = Data.define(:disposition, :uri, :connection)
     BodyBudget = Struct.new(:file, :remaining)
 
     class HTTP < Net::HTTP
@@ -102,6 +103,13 @@ module TerminalImage
         raise e.class, 'Invalid image URL', cause: nil
       end
 
+      def redirect_plan(uri, redirect, visited, connection)
+        target = redirect_uri(uri, redirect, visited.size)
+        target_connection = redirect_connection(target, visited)
+        reusable = target_connection == connection && !redirect.connection_close?
+        ResponsePlan.new(reusable ? :drain : :skip, target, target_connection)
+      end
+
       def redirect_uri(uri, response, redirect_count)
         raise ArgumentError, 'Too many HTTP redirects' if redirect_count > MAX_REDIRECTS
 
@@ -143,7 +151,7 @@ module TerminalImage
         raise ArgumentError, 'Invalid HTTP proxy URL', cause: nil
       end
     end
-    private_constant :MAX_TIMEOUT, :BodyBudget, :HTTP, :ImageURI
+    private_constant :MAX_TIMEOUT, :ResponsePlan, :BodyBudget, :HTTP, :ImageURI
     extend ImageURI
 
     class << self
@@ -180,41 +188,52 @@ module TerminalImage
       def follow_redirects(uri, connection, budget, visited, http)
         reused = false
         loop do
-          response = receive(uri, budget, http, reused: reused) do |redirect|
-            uri = redirect_uri(uri, redirect, visited.size)
-            target_connection = redirect_connection(uri, visited)
-            # Leaving the response block early skips Net::HTTP's automatic body read.
-            return [uri, target_connection] if target_connection != connection || redirect.connection_close?
+          plan = receive(uri, budget, http, reused: reused) do |redirect|
+            redirect_plan(uri, redirect, visited, connection)
           end
-          return if response.is_a?(Net::HTTPSuccess)
+          return if plan.disposition == :save
+          return [plan.uri, plan.connection] if plan.disposition == :skip
 
+          uri = plan.uri
           reused = true
         end
       end
 
-      def receive(uri, budget, http, reused:)
+      def receive(uri, budget, http, reused:, &redirect)
+        plan = nil
         http.get_image(uri.request_uri, reused: reused) do |response|
-          raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
+          expected_bytes = checked_content_length(response)
+          plan = response_plan(response, &redirect)
+          # Exit the request block early to prevent Net::HTTP's automatic body read.
+          return plan if plan.disposition == :skip
 
-          expected_bytes = response.content_length
-          check_size(expected_bytes.to_i)
-          redirect = REDIRECT_CODES.include?(response.code) && response['location']
-          response.value unless redirect
-          yield response if redirect
           check_size(expected_bytes.to_i, budget.remaining)
-          write_body(response, budget, http, expected_bytes)
+          consume_body(response, budget, http, expected_bytes, plan.disposition)
         end
+        plan
       end
 
-      def write_body(response, budget, http, expected_bytes)
-        successful = response.is_a?(Net::HTTPSuccess)
+      def checked_content_length(response)
+        raise IOError, 'Image download returned HTTP 206 Partial Content' if response.is_a?(Net::HTTPPartialContent)
+
+        response.content_length.tap { |length| check_size(length.to_i) }
+      end
+
+      def response_plan(response)
+        return yield response if REDIRECT_CODES.include?(response.code) && response['location']
+
+        response.value
+        ResponsePlan.new(:save, nil, nil)
+      end
+
+      def consume_body(response, budget, http, expected_bytes, disposition)
         bytes = 0
         read_chunks(response, http) do |chunk|
           size = chunk.bytesize
           check_size(size, budget.remaining)
           budget.remaining -= size
           bytes += size
-          budget.file.write(chunk) if successful
+          budget.file.write(chunk) if disposition == :save
         end
         check_complete_body(response, bytes, expected_bytes)
       end
