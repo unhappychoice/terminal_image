@@ -265,6 +265,17 @@ RSpec.describe 'terminal_image command' do
     end
   end
 
+  it 'rejects an invalid size after a valid path before printing any batch labels or previews' do
+    stdout, stderr, status = run_command(image, '--size', '40x0', image, 'POSIXLY_CORRECT' => '1')
+
+    expect(status.exitstatus).to eq(1)
+    expect(stdout).to be_empty
+    expect(stderr).to eq(<<~USAGE)
+      terminal_image: invalid argument: --size COLSxROWS requires positive columns and rows
+      Usage: terminal_image [options] PATH_OR_URL [PATH_OR_URL ...]
+    USAGE
+  end
+
   it 'escapes control characters and invalid bytes in unknown options', if: RUBY_PLATFORM.include?('linux') do
     stdout, stderr, status = run_command("--bad\e[31m\n\xff".b, image, 'LC_ALL' => 'C.UTF-8')
 
