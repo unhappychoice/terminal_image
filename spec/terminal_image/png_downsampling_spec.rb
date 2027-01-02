@@ -542,6 +542,22 @@ RSpec.describe 'PNG preview decoding' do
       expect(selection.targets.to_a).to eq((0...2048).to_a)
     end
 
+    it 'represents every second pass column without materializing either coordinate map' do
+      selection = columns.samples(6_000_000, 1_500_000, axis.new(1, 0))
+
+      expect(selection).not_to be_full_source
+      expect(selection.sources).to be_an(Enumerator::ArithmeticSequence)
+      expect(selection.sources).to have_attributes(first: 1, step: 2, last: 2_999_999, size: 1_500_000)
+      expect(selection.targets).to eq(0...1_500_000)
+    end
+
+    it 'rejects a nonmatching regular pass after checking only the first column' do
+      pass = axis.new(1, 1)
+      expect(pass).to receive(:pass_index).once.with(2).and_call_original
+
+      expect(columns.samples(6_000_000, 1_500_000, pass)).to be_nil
+    end
+
     it 'samples final-pass source columns while covering the output row in order' do
       selection = columns.samples(120, 80, axis.new(0, 0))
 
@@ -608,7 +624,7 @@ RSpec.describe 'PNG preview decoding' do
         end
       end
 
-      [2048, 1731].each do |width|
+      [2048, 1024, 1731].each do |width|
         sampled_positions = false
         stream = TerminalImage.const_get(:BoundedPngDatastream).from_io(StringIO.new(blob))
         decoder = TerminalImage::PngDownsampler.new(stream, width, 5)
@@ -619,7 +635,7 @@ RSpec.describe 'PNG preview decoding' do
         expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
 
         expect(decoder.decode.pixels).to eq(decoded.resample_nearest_neighbor(width, 5).pixels)
-        expect(sampled_positions).to eq(width == 1731)
+        expect(sampled_positions).to eq(width != 2048)
       end
     end
   end
