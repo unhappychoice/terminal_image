@@ -159,8 +159,12 @@ module TerminalImage
       offsets = ChunkyPNG::Canvas.adam7_multiplier_offset(pass.index)
       return decode_full_pass(pixels, offsets, pass) if @unscaled
 
-      rows = PngPassRows.new(@header.height, @height, offsets.last(2))
-      columns = PngPassColumns.samples(@header.width, @width, offsets) if rows.next_row
+      sampled_pass_decoder(sampler, pass, pixels, offsets)
+    end
+
+    def sampled_pass_decoder(sampler, pass, pixels, (x_shift, x_offset, y_shift, y_offset))
+      rows = PngPassRows.new(@header.height, @height, PngPassAxis.new(y_shift, y_offset))
+      columns = PngPassColumns.samples(@header.width, @width, PngPassAxis.new(x_shift, x_offset)) if rows.next_row
       return PngScanline.method(:validate_filter) unless columns
 
       line_size = pass.line_size
@@ -272,45 +276,58 @@ module TerminalImage
     end
   end
 
-  class PngPassRows < PngRowSampler
-    def initialize(source_height, target_height, (shift, offset))
+  class PngPassAxis
+    attr_reader :stride
+
+    def initialize(shift, offset)
       @shift = shift
       @offset = offset
-      @mask = (1 << shift) - 1
+      @stride = 1 << shift
+      @mask = @stride - 1
+    end
+
+    def pass_index(source)
+      source >> @shift if (source & @mask) == @offset
+    end
+  end
+  private_constant :PngPassAxis
+
+  class PngPassRows < PngRowSampler
+    def initialize(source_height, target_height, axis)
+      @axis = axis
       super(source_height, target_height)
     end
 
     private
 
     def row_for(source)
-      source >> @shift if (source & @mask) == @offset
+      @axis.pass_index(source)
     end
   end
 
   PngPassColumns = Data.define(:sources, :targets, :full_source?) do
-    def self.samples(width, target_width, (shift, offset))
-      if shift.zero? && width != target_width
+    def self.samples(width, target_width, axis)
+      if axis.stride == 1 && width != target_width
         return new(PngSampling.indices(width, target_width), 0...target_width, false)
       end
 
-      stride = 1 << shift
-      return collect_samples(width, target_width, shift, offset) unless width == target_width * stride
+      return collect_samples(width, target_width, axis) unless width == target_width * axis.stride
 
       # Pixel centers coincide with every column of the pass at this offset.
-      return unless offset == PngSampling.source_index(0, width, target_width)
+      return unless axis.pass_index(PngSampling.source_index(0, width, target_width))
 
       new(0...target_width, 0...target_width, true)
     end
 
-    def self.collect_samples(width, target_width, shift, offset)
-      mask = (1 << shift) - 1
+    def self.collect_samples(width, target_width, axis)
       sources = []
       targets = []
       target_width.times do |target|
         source = PngSampling.source_index(target, width, target_width)
-        next unless (source & mask) == offset
+        column = axis.pass_index(source)
+        next unless column
 
-        sources << (source >> shift)
+        sources << column
         targets << target
       end
       new(sources, targets, false) unless sources.empty?
