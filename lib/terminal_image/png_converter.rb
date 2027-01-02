@@ -101,10 +101,13 @@ module TerminalImage
     @validations = ImageMagickValidation.new
 
     class << self # rubocop:disable Metrics/ClassLength
-      def prepare(file, type:, bounds:)
+      def prepare(file, type:, bounds:, check_target: nil)
+        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
+        target = fitted_dimensions(file, bounds)
+        check_target&.call(*target)
         Tempfile.create('terminal-image') do |png|
           png.binmode
-          convert_to_png(file, png, type, bounds)
+          convert_to_png(file, png, type, decoder, target)
           png.rewind
           yield png
         end
@@ -112,9 +115,7 @@ module TerminalImage
 
       private
 
-      def convert_to_png(file, png, type, bounds)
-        decoder = DECODERS.fetch(type) { raise UnsupportedFormat, supported_format_message }.downcase
-        target = fitted_dimensions(file, bounds)
+      def convert_to_png(file, png, type, decoder, target)
         with_verified_converter do |*converter|
           return convert(file, png, decoder: decoder, converter: converter, target: target)
         end
