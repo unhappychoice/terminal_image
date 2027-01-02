@@ -41,27 +41,43 @@ RSpec.describe TerminalImage::SixelInputSize do
   end
 
   describe '.hdr_dimensions' do
-    def dimensions(source)
-      described_class.hdr_dimensions(source, source.read(24))
-    end
-
     it 'reads width and height in raster order from an RGBE header' do
       source = StringIO.new("#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 17\n")
 
-      expect(dimensions(source)).to eq([17, 8])
+      expect(described_class.hdr_dimensions(source)).to eq([17, 8])
     end
 
-    it 'limits the header probe even if the metadata never ends' do
-      source = StringIO.new("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n" + ('x' * 32_768))
+    it 'skips a comment spanning multiple reads without treating its final newline as a separator' do
+      source = StringIO.new("#?RADIANCE\n#{'#' * 32_768}\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 3\n")
 
-      expect(dimensions(source)).to be_nil
-      expect(source.pos).to be <= 16 * 1024
+      expect(described_class.probe(source).dimensions).to eq([3, 2])
+    end
+
+    it 'rejects unterminated metadata in bounded reads before unsized conversion' do
+      source = StringIO.new("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n" + ('x' * 32_768))
+      source.pos = 3
+      expect(source).to receive(:gets).with("\n", 16 * 1024).at_least(3).times.and_call_original
+      expect(Process).not_to receive(:spawn)
+
+      expect { TerminalImage::SixelEncoder.render(source, 'img2sixel', nil) }
+        .to raise_error(TerminalImage::UnsupportedFormat, 'Could not determine image dimensions')
+      expect(source.pos).to eq(3)
+    end
+
+    it 'includes metadata reads in the conversion deadline' do
+      source = StringIO.new("#?RADIANCE\n" + ('x' * 32_768))
+      stub_const('TerminalImage::SixelEncoder::CONVERSION_TIMEOUT', 0.1)
+      allow(source).to receive(:gets) { sleep 1 }
+      expect(Process).not_to receive(:spawn)
+
+      expect { TerminalImage::SixelEncoder.render(source, 'img2sixel', nil) }
+        .to raise_error(TerminalImage::ConversionError, /timed out/)
     end
 
     ["\n-Y 8 +X 8\n", "FORMAT=32-bit_rle_rgbe\n-Y 8 +X 8\n",
      "FORMAT=32-bit_rle_rgbe\n\n-Y 0 +X 8\n", "FORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 8"].each do |header|
       it "rejects incomplete or invalid metadata #{header.inspect}" do
-        expect(dimensions(StringIO.new("#?RADIANCE\n#{header}"))).to be_nil
+        expect(described_class.hdr_dimensions(StringIO.new("#?RADIANCE\n#{header}"))).to be_nil
       end
     end
   end

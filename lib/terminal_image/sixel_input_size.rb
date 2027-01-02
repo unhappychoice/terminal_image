@@ -27,7 +27,32 @@ module TerminalImage
         file.pos = position if position
       end
 
+      def hdr_dimensions(file)
+        file.rewind
+        return unless hdr_format?(file)
+
+        resolution = file.gets("\n", BLOCK_SIZE)&.match(/\A-Y[ \t]+(\d{1,10})[ \t]+\+X[ \t]+(\d{1,10})\n/)
+        return unless resolution
+
+        height, width = resolution.captures.map(&:to_i)
+        [width, height] if width.positive? && height.positive?
+      end
+
       private
+
+      def hdr_format?(file)
+        found = false
+        continuation = false
+        while (part = file.gets("\n", BLOCK_SIZE))
+          unless continuation
+            return found if part == "\n"
+
+            found ||= part.chomp == 'FORMAT=32-bit_rle_rgbe'
+          end
+          continuation = !part.end_with?("\n")
+        end
+        false
+      end
 
       def detect_source(file, preview)
         header = PNMHeader.read(file)
@@ -64,7 +89,7 @@ module TerminalImage
     def self.header_dimensions(file)
       file.rewind
       header = file.read(PIC_HEADER_SIZE).to_s.b
-      return hdr_dimensions(file, header) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
+      return ImageDimensions.validate(hdr_dimensions(file)) if header.start_with?("#?RADIANCE\n", "#?RGBE\n")
       return if header.bytesize < 10
       return header.unpack('v2', offset: 6) if header.start_with?('GIF87a', 'GIF89a')
       return extended_bmp_dimensions(header) if header.start_with?('BM')
@@ -139,18 +164,6 @@ module TerminalImage
 
     def self.read_block(file, buffer) = file.read(BLOCK_SIZE, buffer) && !buffer.empty?
     private_class_method :read_block
-
-    def self.hdr_dimensions(file, prefix)
-      header = prefix + file.read((16 * 1024) - prefix.bytesize).to_s.b
-      metadata, _, raster = header.partition("\n\n")
-      return unless metadata.lines(chomp: true).include?('FORMAT=32-bit_rle_rgbe')
-
-      resolution = raster.match(/\A-Y[ \t]+(\d{1,10})[ \t]+\+X[ \t]+(\d{1,10})\n/)
-      return unless resolution
-
-      height, width = resolution.captures.map(&:to_i)
-      [width, height] if width.positive? && height.positive?
-    end
 
     def self.tga_dimensions(file)
       file.rewind
