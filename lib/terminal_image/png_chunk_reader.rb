@@ -14,11 +14,13 @@ module TerminalImage
     end
 
     def each_metadata_chunk(&)
-      header = read_ihdr
-      @indexed = header.color == ChunkyPNG::COLOR_INDEXED
       @seen = {}
-      yield header
-      each_remaining_chunk(&)
+      yield read_ihdr
+      loop do
+        length, type = read_header
+        process_chunk(length, type, &)
+        break if type == 'IEND'
+      end
       raise Zlib::BufError, 'Missing PNG image data' unless @has_image_data
     end
 
@@ -35,12 +37,14 @@ module TerminalImage
 
     private
 
-    def each_remaining_chunk(&)
-      loop do
-        length, type = read_header
-        process_chunk(length, type, &)
-        break if type == 'IEND'
-      end
+    def read_color_chunk(length, type)
+      validate_order!(type)
+      chunk = read_chunk(length, type)
+      return chunk unless type == 'PLTE'
+
+      raise ChunkyPNG::ExpectationFailed, "Invalid PNG palette length: #{length}" if length.zero? || length % 3 != 0
+
+      chunk
     end
 
     def process_chunk(length, type)
@@ -48,9 +52,7 @@ module TerminalImage
       when 'IHDR' then raise ChunkyPNG::ExpectationFailed, 'Duplicate IHDR chunk'
       when 'IDAT' then skip_idat(length)
       when *TEXT_CHUNK_TYPES then skip_chunk(length)
-      when 'PLTE', 'tRNS'
-        validate_order!(type)
-        yield read_chunk(length, type)
+      when 'PLTE', 'tRNS' then yield read_color_chunk(length, type)
       when 'IEND' then yield read_chunk(length, type)
       else discard_ancillary_chunk(length, type)
       end
@@ -75,7 +77,7 @@ module TerminalImage
         raise ChunkyPNG::ExpectationFailed, "Invalid IHDR length: expected #{expected} bytes, got #{length}"
       end
 
-      read_chunk(length, type)
+      read_chunk(length, type).tap { |header| @indexed = header.color == ChunkyPNG::COLOR_INDEXED }
     end
 
     def read_header

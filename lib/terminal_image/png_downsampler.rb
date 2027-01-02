@@ -412,11 +412,6 @@ module TerminalImage
     def indexed_palette(chunk, transparency)
       raise ChunkyPNG::ExpectationFailed, 'Missing PNG palette (PLTE)' unless chunk
 
-      length = chunk.content.bytesize
-      unless length.positive? && (length % 3).zero?
-        raise ChunkyPNG::ExpectationFailed, "Invalid PNG palette length: #{length}"
-      end
-
       palette = ChunkyPNG::Palette.from_chunks(chunk, transparency)
       raise ChunkyPNG::ExpectationFailed, 'Invalid PNG palette' unless palette&.can_decode?
 
