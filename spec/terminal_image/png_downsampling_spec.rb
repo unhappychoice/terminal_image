@@ -170,7 +170,7 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
-  it 'applies the Adam7 raster budget to fitted pixels and leaves streamed rows unrestricted' do
+  it 'applies the Adam7 raster budget to fitted pixels independently of streamed row limits' do
     stub_const('TerminalImage::PngDownsampler::ADAM7_MEMORY_BUDGET', 4 * 3 * 8)
     blob = image.to_blob(interlace: true)
     expected = encoder.encode(StringIO.new(image.to_blob), width: 4)
@@ -309,6 +309,37 @@ RSpec.describe 'PNG preview decoding' do
     end
   end
 
+  { grayscale: ChunkyPNG::COLOR_GRAYSCALE, indexed: ChunkyPNG::COLOR_INDEXED }.each do |format, color|
+    it "rejects wide 1-bit #{format} preview rows before inflating for ANSI and Kitty" do
+      source = ChunkyPNG::Image.new(8, 1, ChunkyPNG::Color::BLACK)
+      stream = source.to_datastream(color_mode: color, bit_depth: 1)
+      stream.header_chunk.width = 40_000_000
+      stream.data_chunks = ChunkyPNG::Chunk::ImageData.split_in_chunks("\x00".b * 5_000_001)
+      blob = stream.to_blob
+      expect(Zlib::Inflate).not_to receive(:new)
+
+      expect { encoder.each_row(StringIO.new(blob), width: 30_000_000, &:itself) }
+        .to raise_error(TerminalImage::ImageTooLarge, /decoded row budget/)
+      expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [30_000_000, 1]) }
+        .to raise_error(TerminalImage::ImageTooLarge, /decoded row budget/)
+    end
+  end
+
+  it 'counts the decoded slots, packed RGBA bytes and filter byte at the fitted width' do
+    blob = image.to_blob(color_mode: ChunkyPNG::COLOR_INDEXED, bit_depth: 2)
+    expected = image.resample_nearest_neighbor(4, 3)
+    budget = 1 + (4 * (8 + 4))
+    stub_const('TerminalImage::PngDownsampler::ROW_MEMORY_BUDGET', budget)
+
+    resized = TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [4, 3]) { |png| ChunkyPNG::Image.from_io(png) }
+    expect(resized).to eq(expected)
+    expect(encoder.encode(StringIO.new(blob), width: 4)).to eq(encoder.encode(StringIO.new(expected.to_blob), width: 4))
+
+    stub_const('TerminalImage::PngDownsampler::ROW_MEMORY_BUDGET', budget - 1)
+    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [4, 3]) }
+      .to raise_error(TerminalImage::ImageTooLarge, /decoded row budget/)
+  end
+
   it 'rejects oversized non-interlaced scanlines before mapping columns for ANSI and Kitty' do
     stream = image.to_datastream(color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA, bit_depth: 8)
     stream.header_chunk.width = 12_000_000
@@ -316,9 +347,9 @@ RSpec.describe 'PNG preview decoding' do
     blob = stream.to_blob
     expect(TerminalImage.const_get(:PngSampling)).not_to receive(:indices)
 
-    expect { encoder.encode(StringIO.new(blob), width: 10_000_000) }
+    expect { encoder.encode(StringIO.new(blob), width: 2_000_000) }
       .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
-    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [10_000_000, 1]) }
+    expect { TerminalImage::KittyEncoder.prepare(StringIO.new(blob), [2_000_000, 1]) }
       .to raise_error(TerminalImage::ImageTooLarge, /PNG scanline exceeds/)
   end
 

@@ -211,7 +211,10 @@ The ANSI fallback raises `TerminalImage::ImageTooLarge` if the source image exce
 before resizing, even if the resized image would fit.
 
 With the unreleased version from [Git](#install-from-git), PNG decoding for ANSI uses the same
-scanline budget as Kitty resizing. For interlaced (Adam7) PNGs, ANSI rendering and
+scanline budget as Kitty resizing. For non-interlaced PNGs, both paths also
+check a separate 32 MiB budget per fitted row before inflation. This allows
+8 bytes per decoded pixel array slot, 4 bytes per packed RGBA pixel and one
+filter byte per row. For interlaced (Adam7) PNGs, ANSI rendering and
 Kitty resizing also limit the fitted pixel array to 32 MiB (4,194,304 pixels at
 8 bytes per slot). Larger previews raise `TerminalImage::ImageTooLarge` before
 allocation. Use a smaller `size:` or `--size` to reduce the preview.
